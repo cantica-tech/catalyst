@@ -20,7 +20,7 @@ runs, once connected):
 
 The target and the credential's command are the server's meta (`serve landing
 connect`); the token is read from its command at each tick, never stored.
-Forges: `github` (REST) and `git` (any remote: the server runs `catalyst
+Forges: `github` (the GitHub provider, `catalyst.providers`) and `git` (any remote: the server runs `catalyst
 check` on the merge result, then merges itself).
 """
 
@@ -35,10 +35,11 @@ import subprocess
 import tempfile
 import threading
 import time
-import urllib.error
-import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from catalyst import providers
+from catalyst.providers import Opened
 
 TABLES = """
 CREATE TABLE IF NOT EXISTS held(seq INTEGER PRIMARY KEY, signer TEXT NOT NULL, roles TEXT NOT NULL,
@@ -54,7 +55,6 @@ PENDING = (*FOLLOWED, "conflict")  # a landing whose files the shared branch doe
 FORGES = ("github", "git")
 SERVER_NAME, SERVER_EMAIL = "catalyst serve", "serve@catalyst.invalid"
 ID_FIELD = re.compile(r"^\| \*\*ID\*\* \| `([^`]+)` \|", re.M)
-GITHUB = re.compile(r"github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$")
 
 
 class LandingError(Exception):
@@ -121,12 +121,6 @@ def tree_of(ws: Path, rev: str) -> dict[str, tuple[str, str]]:
 
 
 # --- forges --------------------------------------------------------------------------------------------------
-@dataclass
-class Opened:
-    number: str
-    url: str
-
-
 class GitForge:
     """Any git remote, no hosting service: a landing's "pull request" is its branch; the server runs `catalyst
     check` on the merge result and merges it itself."""
@@ -183,71 +177,36 @@ def catalyst_check(work: Path) -> bool:
 
 
 class GitHubForge:
-    """GitHub's REST API: pull requests, their check runs, merging (a token with `contents` and `pull requests`
-    write, a GitHub App's installation token being the recommended one, decision 33.4)."""
+    """A landing's pull requests on GitHub, through the GitHub provider (fw-STRUCTURE-000030) with the server's
+    token (`contents` and `pull requests` write, a GitHub App's installation token being the recommended one,
+    decision 33.4)."""
 
     def __init__(self, url: str, branch: str, token: str | None, transport=None, api: str | None = None):
-        m = GITHUB.search(url)
-        if not m:
-            raise LandingError(f"{url} is not a GitHub repository")
         if not token:
             raise LandingError("the github forge needs a token: `serve landing connect --token-command`")
-        self.owner, self.repo, self.branch, self.token = m.group(1), m.group(2), branch, token
-        self.api = (api or os.environ.get("CATALYST_GITHUB_API") or "https://api.github.com").rstrip("/")
-        self.transport = transport or _http
+        try:
+            self.provider = providers.for_remote(url, "github", token=token, api=api, transport=transport)
+        except providers.ProviderError as exc:
+            raise LandingError(str(exc)) from exc
+        self.branch = branch
 
-    def _call(self, method: str, path: str, body: dict | None = None) -> object:
-        headers = {
-            "Authorization": f"Bearer {self.token}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        }
-        status, data = self.transport(method, f"{self.api}/repos/{self.owner}/{self.repo}{path}", headers, body)
-        if status >= 400:
-            message = data.get("message") if isinstance(data, dict) else data
-            raise LandingError(f"GitHub {method} {path}: {status} {message}")
-        return data
+    def _do(self, what, *args):
+        try:
+            return what(*args)
+        except providers.ProviderError as exc:
+            raise LandingError(str(exc)) from exc
 
     def open(self, head_branch: str, title: str, body: str) -> Opened:
-        data = self._call("POST", "/pulls", {"title": title, "head": head_branch, "base": self.branch, "body": body})
-        return Opened(str(data["number"]), str(data["html_url"]))  # type: ignore[index]
+        return self._do(self.provider.open_pull_request, self.branch, head_branch, title, body)
 
     def state(self, number: str, head: str) -> str:
-        data = self._call("GET", f"/pulls/{number}")
-        if data.get("merged"):  # type: ignore[union-attr]
-            return "merged"
-        return "closed" if data.get("state") == "closed" else "open"  # type: ignore[union-attr]
+        return self._do(self.provider.pull_request_state, number)
 
     def checks(self, number: str, head: str) -> str:
-        runs = self._call("GET", f"/commits/{head}/check-runs").get("check_runs") or []  # type: ignore[union-attr]
-        if not runs:
-            return "pending"  # not registered yet: never taken for a pass
-        if any(r.get("conclusion") in ("failure", "cancelled", "timed_out", "action_required") for r in runs):
-            return "failure"
-        done = all(
-            r.get("status") == "completed" and r.get("conclusion") in ("success", "neutral", "skipped") for r in runs
-        )
-        return "success" if done else "pending"
+        return self._do(self.provider.checks, head)
 
     def merge(self, number: str, head: str) -> None:
-        self._call("PUT", f"/pulls/{number}/merge", {"merge_method": "merge", "sha": head})
-
-
-def _http(method: str, url: str, headers: dict, body: dict | None) -> tuple[int, object]:
-    data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(  # noqa: S310 (the forge's own API URL)
-        url, data=data, method=method, headers={**headers, "Content-Type": "application/json"}
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 (the forge's own API URL)
-            raw = resp.read()
-            return resp.status, json.loads(raw) if raw else {}
-    except urllib.error.HTTPError as exc:
-        raw = exc.read()
-        try:
-            return exc.code, json.loads(raw) if raw else {}
-        except ValueError:
-            return exc.code, {"message": raw.decode("utf-8", "replace")}
+        self._do(self.provider.merge, number, head)
 
 
 def _committer() -> dict:

@@ -2013,9 +2013,11 @@ order:
    and exits `0`.
 7. Pushes the topic branch with an explicit lease (the remote branch must
    still be what the push built on), shares the journal pins, and, unless
-   `--no-pr`, opens a pull request with `gh` (or reports the one
-   already open for the branch). Without `gh`, or when `gh` fails, it
-   prints the branch to open a pull request from, and the reason.
+   `--no-pr`, opens a pull request on the criterion repository's provider
+   (fw-STRUCTURE-000030; on GitHub through `gh`'s own login), or reports
+   the one already open for the branch. When the provider has no pull
+   requests (plain git), `gh` is missing, or the host refuses, it prints
+   the branch to open a pull request from, and the reason.
 
 Once the pull request is merged, `sync` brings the result back.
 
@@ -2047,16 +2049,19 @@ is a merge.
 
 #### `catalyst criterion protect [--yes]`
 
-Branch protection for the shared branch on GitHub: pull requests
+Branch protection for the shared branch, on a provider that can protect
+a branch (GitHub today, through `gh`'s own login): pull requests
 required (with no minimum number of approving reviews — raise it on the
 host to require review), the `catalyst` status check required (strict:
 up to date with the branch), no force-push, no deletion. Repository
 administrators keep their override. Without `--yes`, prints the API call it
 would make, changes nothing and exits `3` (INV-4; on a terminal it asks);
-with `--yes`, applies it with `gh api`.
-Fails for a non-GitHub remote: on another host, set the equivalent by
-hand. Protection is what makes the gates real — without it, anyone with
-write access can push to the shared branch directly.
+with `--yes`, applies it.
+Fails on a provider without branch protection, naming the provider and
+the capability (`the git provider cannot do branch-protection`): there,
+set the equivalent by hand. Protection is what makes the gates real —
+without it, anyone with write access can push to the shared branch
+directly.
 
 #### Merge-safe storage: `.gitattributes`
 
