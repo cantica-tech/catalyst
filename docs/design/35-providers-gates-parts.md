@@ -74,9 +74,16 @@ contributes its default rules**, as it adds commands to roles. The project may
 change them. software-engineering's defaults (REQ-000127):
 
 - (iii): every commit cites an artifact (today's trace), and no cited artifact
-  is `Draft`, `Rejected` or `Closed`.
-- (ii): a merge proposes a cited STEP → `Done` and a cited BUG → `Fixed`. A REQ
+  was already finished or turned down when the commit was made (REQ and FEAT
+  `Completed` or `Abandoned`, STEP `done` or `abandoned`, BUG `Closed` or
+  `WontFix`, HK `Completed`, ADR `Rejected` or `Superseded`), judged by its
+  status in the journal at the commit's date.
+- (ii): a merge proposes a cited STEP → `done` and a cited BUG → `Fixed`. A REQ
   is closed by hand.
+
+The defaults are read from the installed module at each use; `IAM/gates.json`
+holds only the project's changes (a rule with a default's `id` replaces it,
+`off` turns one off), so a sync brings new defaults and keeps those changes.
 
 knowledge-base may contribute its own (for example, a merged build proposes
 KBUILD → `Published`).
@@ -215,7 +222,7 @@ catalyst criterion move --parts web --to shop-backend
 | 3 | What "PRs as gates" means | All three: (i) criterion PRs, (ii) product merges move artifacts, (iii) artifacts gate product merges |
 | 4 | Who signs a status move from a merge | Nobody automatically: proposed in the inbox, confirmed by the artifact's owner |
 | 5 | Where the gate rules live | A `pull_requests` section in `IAM/gates.json` |
-| 6 | The default rules | (iii) every commit cites an artifact, none `Draft`, `Rejected` or `Closed`; (ii) STEP → `Done`, BUG → `Fixed`, REQ by hand. Contributed by the module (L9) |
+| 6 | The default rules | (iii) every commit cites an artifact, none already finished or turned down when the commit was made (revised 2026-11-22: `Draft` is not blocked, a REQ being `Draft` while it is worked on); (ii) STEP → `done`, BUG → `Fixed`, REQ by hand. Contributed by the module (L9) |
 | 7 | Where the parts map lives | The root `catalyst.toml` |
 | 8 | References across criteria | Allowed, read only, by full ID |
 | 9 | Paths no part claims | Ignored by `check`, listed by `status` |

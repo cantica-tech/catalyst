@@ -122,6 +122,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst badge` | a README badge: an SVG of check's result or of the rules in use | `--metric`, `--out` |
 | `catalyst unrecorded <range>` | commits whose product changes the journal does not record | `--json`, `--strict` |
 | `catalyst trace <range>` | check that every commit in a range cites an artifact or rule ID | `--pattern-only` |
+| `catalyst gate <range>` | pull requests as gates: fail a range of commits that break the block rules (fw-STRUCTURE-000031) | `--json`, `--rules` |
 | `catalyst recompose` | merge kernel/module template changes into the deployed documents, keeping local edits (three-way) | `--base-kernel`, `--base-module`, `--check`, `--force`, `--kernel`, `--module-dir` |
 | `catalyst spec <command> <part>` | print only what one command needs from CODE-OF-CONDUCT §4 | `--budget`, `--general`, `--json` |
 | `catalyst id next <prefix>` | next <PREFIX>-NNNNNN-<userid> for an entity type | `--as`, `--count`, `--json`, `--peek` |
@@ -708,6 +709,42 @@ with `EVENT`, `BASE_SHA`, `HEAD_SHA`, `BEFORE` and `SHA` set from
 `github.sha`. `catalyst` is the criterion's vendored CLI
 (`$CATALYST_HOME/projects/<name>/criterion/bin/catalyst.pyz`) or, without a
 criterion, the zipapp of a catalyst release.
+
+### `catalyst gate [<range>] [--rules] [--json]`
+
+Pull requests as gates (design 35 §4, fw-STRUCTURE-000031): fails a range
+of commits (a pull request's, or a push's) that breaks the block rules.
+`<range>` and the commits checked are `trace`'s: merges are skipped, and
+with a working copy so are commits that change no file the deployment
+governs. Prints one `ERROR <sha> '<subject>': <rule>: <reason>` line per
+rule a commit breaks, then a summary naming the rules applied; exits `1`
+if any is broken, if the rules are malformed, and on a bad range. `--json`
+prints `{passed, checked, rules, breaches, problems}`. Run it in any
+provider's CI as a required check.
+
+The rules come from each installed module's `module.yaml`
+(`pull_requests: {block: [...], propose: [...]}`, read from the installed
+module, so a sync brings its new defaults), overlaid by the
+`pull_requests` section of `IAM/gates.json`: a rule with a default's `id`
+replaces it, a new `id` adds one, and `off: [<id>, …]` turns defaults off.
+Only the project's own changes are stored there, so they survive every
+sync. The kernel names no type or status (L9):
+
+- a `block` rule's `check` is `cites` (every commit cites an artifact or
+  rule ID, or is marked as a tier that needs none: `trace`'s rule) or
+  `cited-state` (no artifact a commit cites was, for one of the rule's
+  `types` (any, when absent), in one of its `states` when the commit was
+  made: its Status in the last version the journal holds at the commit's
+  committer date. An artifact closed after the commit does not fail it,
+  nor does one with no journaled version by then; a commit marked as such
+  a tier is not checked);
+- a `propose` rule (`id`, `type`, `to`) is what a merge proposes for each
+  artifact of `type` its commits cite, for the artifact's owner to confirm
+  (L4).
+
+`catalyst check` reports a malformed rule, a module's or the project's, as
+an error. `--rules` lists the rules in force and where each comes from
+(`module:<id>` or `project`), and exits `1` while any is malformed.
 
 ### `catalyst badge [--metric check|chain] [--out <file>]`
 
@@ -2124,6 +2161,7 @@ What each command prints with `--json`, and the JSON Schema in `spec/` that desc
 | `catalyst report` | `spec/report.schema.json` |
 | `catalyst audit` | `spec/audit.schema.json` |
 | `catalyst unrecorded` | `spec/unrecorded.schema.json` |
+| `catalyst gate` | `spec/gate.schema.json`, `spec/gate-rules.schema.json` |
 | `catalyst spec` | `spec/commands.schema.json`, `spec/command-spec.schema.json` |
 | `catalyst id next` | `spec/id-next.schema.json` |
 | `catalyst id next-rule` | `spec/id-next.schema.json` |
@@ -2239,6 +2277,9 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst trace` | `<range>` | git revision range (default: HEAD~1..HEAD) |
 |  | `--pattern-only` | no working copy (e.g. CI of a local-only deployment): accept any well-formed ID |
+| `catalyst gate` | `<range>` | git revision range (default: HEAD~1..HEAD) |
+|  | `--rules` | list the rules in force and where each comes from |
+|  | `--json` | machine-readable output |
 | `catalyst recompose` | `--base-kernel` `BASE_KERNEL` | framework/kernel the deployment was composed from (the old version) |
 |  | `--base-module` `BASE_MODULE` | the module directory it was composed from |
 |  | `--kernel` `KERNEL` | the new framework/kernel |

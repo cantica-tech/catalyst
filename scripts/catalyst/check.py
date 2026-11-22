@@ -132,6 +132,9 @@ def run(dep: Deployment) -> Report:
     from catalyst import gates
 
     report.errors += [f"gates: {p}" for p in gates.problems(dep, corpus)]
+    from catalyst import pr_gates
+
+    report.errors += [f"pull-request gates: {p}" for p in pr_gates.problems(dep)]
     from catalyst import landing
 
     report.errors += [f"landing: {p}" for p in landing.problems(dep, corpus)]

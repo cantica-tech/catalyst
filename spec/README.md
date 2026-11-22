@@ -26,6 +26,8 @@ against its schema, with the checker in `tests/schema_check.py`.
 | `landing-init.schema.json` | `catalyst landing init --json` | — (an admin's choice) |
 | `landing-show.schema.json` | `catalyst landing show --json` | — |
 | `try.schema.json` | `catalyst try <verb …> --json` | — (the host runs it, design 27) |
+| `gate.schema.json` | `catalyst gate [<range>] --json` | — (CI runs it as a required check) |
+| `gate-rules.schema.json` | `catalyst gate --rules --json` | — |
 | `analyses.schema.json` | `catalyst analysis list --json` | `GET /v1/analyses` |
 | `analysis.schema.json` | `catalyst analysis status <id> --json` | `GET /v1/analyses/<id>` |
 | `analysis-change.schema.json` | `catalyst analysis start --json`, `catalyst analysis record --json`, `catalyst analysis diff --json`, `catalyst analysis reconcile --json`, `catalyst analysis decide --json`, `catalyst analysis close --json`, `catalyst analysis abandon --json` | — (the host runs the verb, decision W1) |

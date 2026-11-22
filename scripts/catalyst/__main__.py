@@ -5,6 +5,7 @@ output, or JSON with `--json`, and exits non-zero on failure."""
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import re
@@ -1769,6 +1770,68 @@ def cmd_trace(args) -> int:
     return 1 if failed else 0
 
 
+def cmd_gate(args) -> int:
+    """`catalyst gate`: gate (iii) of design 35 §4. Exit 1 when a commit breaks a block rule, naming each commit and
+    rule (L10), or when the rules themselves are malformed; `--rules` lists them instead."""
+    from catalyst import pr_gates
+    from catalyst.corpus import load_corpus
+
+    dep = open_deployment(args)
+    corpus = load_corpus(dep)
+    if args.rules:
+        found = pr_gates.rules(dep)
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "block": [dataclasses.asdict(r) for r in found.block],
+                        "propose": [dataclasses.asdict(r) for r in found.propose],
+                        "problems": found.problems,
+                    }
+                )
+            )
+        else:
+            print("block (a pull request fails when a commit breaks one):")
+            print("\n".join(f"  {r.describe()}" for r in found.block) or "  none")
+            print("propose (a merge proposes, the artifact's owner confirms):")
+            print("\n".join(f"  {r.describe()}" for r in found.propose) or "  none")
+            for problem in found.problems:
+                print(f"ERROR   {problem}")
+        return 1 if found.problems else 0
+    try:
+        checked, breaches, found = pr_gates.gate(dep.project_root, args.range, dep, corpus, scoped=not dep.standalone)
+    except ValueError as exc:
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return 1
+    failed = bool(breaches or found.problems)
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "passed": not failed,
+                    "checked": checked,
+                    "rules": [r.id for r in found.block],
+                    "breaches": [dataclasses.asdict(b) for b in breaches],
+                    "problems": found.problems,
+                }
+            )
+        )
+        return 1 if failed else 0
+    for problem in found.problems:
+        print(f"ERROR   rules: {problem}")
+    for b in breaches:
+        print(f"ERROR   {b.sha} {b.subject[:60]!r}: {b.rule}: {b.reason}")
+    if found.problems:
+        print("catalyst gate FAILED: the pull-request rules are malformed (`catalyst check` says the same)")
+    else:
+        rules = ", ".join(r.id for r in found.block) or "none"
+        print(
+            f"catalyst gate {'FAILED' if failed else 'passed'}: {checked} commit(s) checked against {rules}, "
+            f"{len(breaches)} breach(es)"
+        )
+    return 1 if failed else 0
+
+
 def cmd_unrecorded(args) -> int:
     from catalyst import unrecorded
 
@@ -3110,6 +3173,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="no working copy (e.g. CI of a local-only deployment): accept any well-formed ID",
     )
     p.set_defaults(func=cmd_trace)
+
+    p = sub.add_parser(
+        "gate", help="pull requests as gates: fail a range of commits that break the block rules (fw-STRUCTURE-000031)"
+    )
+    p.add_argument("range", nargs="?", default="HEAD~1..HEAD", help="git revision range (default: HEAD~1..HEAD)")
+    p.add_argument("--rules", action="store_true", help="list the rules in force and where each comes from")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
+    p.set_defaults(func=cmd_gate)
 
     p = sub.add_parser(
         "recompose",

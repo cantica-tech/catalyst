@@ -74,7 +74,9 @@ def _raw(dep: Deployment) -> list | None:
         data = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise GateError(f"{GATES.as_posix()}: not JSON ({exc})") from None
-    gates = data.get("gates") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        raise GateError(f"{GATES.as_posix()}: an object is expected")
+    gates = data.get("gates", [] if "pull_requests" in data else None)  # a file of pull-request rules alone
     if not isinstance(gates, list):
         raise GateError(f'{GATES.as_posix()}: a "gates" list is expected')
     return gates
