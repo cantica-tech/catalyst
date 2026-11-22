@@ -203,7 +203,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst share login <url>` | keep this user's token for a catalyst serve server (in catalyst's home) | `--token` |
 | `catalyst serve token <action> <who>` | issue, list or revoke the tokens users sign with | — |
 | `catalyst serve key <action>` | the master key of the membership ledger: init, escrow, recover (fw-IDENTITY-000013) | `--holder`, `--key-command`, `--out`, `--reason`, `--share`, `--threshold` |
-| `catalyst serve landing <action> <target>` | where the server lands what it accepted: connect, tick, list, retry (fw-STRUCTURE-000024) | `--branch`, `--forge`, `--json`, `--name`, `--token-command`, `--yes` |
+| `catalyst serve landing <action> <target>` | where the server lands what it accepted: connect, tick, list, retry (fw-STRUCTURE-000024) | `--api`, `--branch`, `--forge`, `--json`, `--name`, `--token-command`, `--yes` |
 | `catalyst serve members <action>` | the membership ledger: open, check, fingerprint (fw-IDENTITY-000012) | `--json`, `--reason`, `--yes` |
 | `catalyst members <action> <member>` | a served criterion's members, through its server: list, add, remove, adopt (design 32) | `--json`, `--reason` |
 | `catalyst criterion status` | the working copy against the shared branch | `--fetch` |
@@ -1799,9 +1799,15 @@ Landing (design 33 phase 2, fw-STRUCTURE-000024): the server holds every batch
 it accepts and lands it in the criterion's repository as the landing policy
 says (`IAM/landing.json`, `catalyst landing show`).
 
-- `serve landing connect <repository> [--forge github|git] [--token-command
-  <cmd>] [--name <credential>] [--branch <branch>] [--yes]`: where the server
-  lands, and the command printing its token (read at each tick, never stored).
+- `serve landing connect <repository> [--forge github|gitlab|forgejo|git]
+  [--api <url>] [--token-command <cmd>] [--name <credential>] [--branch
+  <branch>] [--yes]`: where the server lands, and the command printing its
+  token (read at each tick, never stored). A hosted forge (the repository
+  providers, fw-STRUCTURE-000030; `forgejo` serves Gitea too) needs the
+  token; `--api` is a self-hosted server's REST root
+  (`https://git.example.org/api/v4` for GitLab, `…/api/v1` for Forgejo),
+  github.com, gitlab.com and codeberg.org being the defaults. On `git` the
+  server checks and merges itself.
   Without `--yes` it says what it would push where and exits `3`. `--name` is
   the credential the policy's `target.credential` names (default
   `serve-landing`).
@@ -2576,7 +2582,8 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--reason` `REASON` | recover: why the break-glass copy is used (default ``) |
 | `catalyst serve landing` | `<action>` | One of `connect`, `tick`, `list`, `retry` |
 |  | `<target>` | connect: the criterion repository's URL; retry: the landing's number |
-|  | `--forge` `FORGE` | connect: the repository's host (one of `github`, `git`; default `git`) |
+|  | `--forge` `FORGE` | connect: the repository's host (one of `github`, `gitlab`, `forgejo`, `git`; default `git`) |
+|  | `--api` `API` | connect: a self-hosted forge's REST root (its `/api/v4` or `/api/v1` URL) |
 |  | `--token-command` `TOKEN_COMMAND` | connect: a command printing the push and API token (never stored) |
 |  | `--name` `NAME` | connect: the credential's name, as the policy names it (default `serve-landing`) |
 |  | `--branch` `BRANCH` | connect: the shared branch (default: criterion) (default `criterion`) |

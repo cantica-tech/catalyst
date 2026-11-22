@@ -9,8 +9,8 @@ never failed silently: a caller that can do without it says so (L10), and one th
 
 Groups (design 35 §3):
 
-- `full`: the host's pull requests, reviews, required checks and protection (GitHub today; GitLab, Bitbucket,
-  Azure DevOps, Gitea / Forgejo to come);
+- `full`: the host's pull requests, reviews, required checks and protection (GitHub, GitLab, Forgejo / Gitea;
+  Bitbucket and Azure DevOps to come);
 - `review`: changes and votes mapped onto the same gates (Gerrit, to come);
 - `plain`: a bare repository on disk or over SSH; catalyst supplies what the host lacks.
 """
@@ -120,27 +120,42 @@ class Provider:
         return f"{self.name} ({self.group}): {can}"
 
 
-#: The provider kinds catalyst knows, by name.
-KINDS = ("github", "git")
+#: The provider kinds catalyst knows, by name (`forgejo` serves Gitea too: they share one API).
+KINDS = ("github", "gitlab", "forgejo", "git")
+#: The kinds reached over a host's REST API: everything but plain git.
+HOSTED = ("github", "gitlab", "forgejo")
 
 
 def detect(url: str) -> str:
-    """The provider kind a remote URL names by its host: `github` for github.com, else `git` (plain git). A
-    self-hosted server (GitHub Enterprise Server, …) is never guessed from its URL: it is named explicitly."""
-    from catalyst.providers.github import repo_of
+    """The provider kind a remote URL names by its public host: github.com, gitlab.com, codeberg.org (Forgejo),
+    else `git` (plain git). A self-hosted server (GitHub Enterprise Server, a GitLab or Forgejo of one's own, the
+    local server) is never guessed from its URL: it is named explicitly."""
+    from catalyst.providers import forgejo, github, gitlab
 
-    return "github" if repo_of(url) else "git"
+    if github.repo_of(url):
+        return "github"
+    if gitlab.project_of(url):
+        return "gitlab"
+    return "forgejo" if forgejo.repo_of(url) else "git"
 
 
 def for_remote(url: str, kind: str | None = None, *, token: str | None = None, api: str | None = None, transport=None):
-    """The provider for the repository at `url`: of `kind`, else the kind `detect` reads from the URL. GitHub
-    authenticates with `token` when one is given (the server's), else through the `gh` CLI's own login (the
-    person's); `api` is a self-hosted server's API root."""
+    """The provider for the repository at `url`: of `kind`, else the kind `detect` reads from the URL. A hosted
+    provider authenticates with `token` when one is given (the server's), else as its module says (the person's
+    CLI login or a token from the environment); `api` is a self-hosted server's REST root."""
     kind = kind or detect(url)
     if kind == "github":
         from catalyst.providers import github
 
         return github.GitHub.for_url(url, token=token, api=api, transport=transport)
+    if kind == "gitlab":
+        from catalyst.providers import gitlab
+
+        return gitlab.GitLab.for_url(url, token=token, api=api, transport=transport)
+    if kind == "forgejo":
+        from catalyst.providers import forgejo
+
+        return forgejo.Forgejo.for_url(url, token=token, api=api, transport=transport)
     if kind == "git":
         from catalyst.providers.git import PlainGit
 

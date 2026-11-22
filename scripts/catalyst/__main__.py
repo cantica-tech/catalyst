@@ -2472,14 +2472,17 @@ def _serve_landing(serve, db: Path, args) -> int:
             if not args.target:
                 raise SystemExit("catalyst: serve landing connect needs the criterion repository's URL")
             plan = (
-                f"land {db}'s accepted changes in {args.target} (branch {args.branch}, forge {args.forge}, credential "
+                f"land {db}'s accepted changes in {args.target} (branch {args.branch}, forge {args.forge}"
+                f"{' at ' + args.api if args.api else ''}, credential "
                 f"{args.name}{', its token read by ' + repr(args.token_command) if args.token_command else ''}), "
                 "as the criterion's landing policy allows"
             )
             if not args.yes:
                 print(f"would {plan}\n(re-run with --yes: the server will push to that repository, INV-4)")
                 return 3
-            out = serve_landing.Lander.connect(app, args.target, args.forge, args.token_command, args.name, args.branch)
+            out = serve_landing.Lander.connect(
+                app, args.target, args.forge, args.token_command, args.name, args.branch, args.api
+            )
             print(json.dumps(out) if args.json else f"connected: {plan}")
             return 0
         lander = serve_landing.Lander(app)
@@ -3923,7 +3926,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     q.add_argument("action", choices=("connect", "tick", "list", "retry"))
     q.add_argument("target", nargs="?", help="connect: the criterion repository's URL; retry: the landing's number")
-    q.add_argument("--forge", choices=("github", "git"), default="git", help="connect: the repository's host")
+    q.add_argument(
+        "--forge", choices=("github", "gitlab", "forgejo", "git"), default="git", help="connect: the repository's host"
+    )
+    q.add_argument("--api", help="connect: a self-hosted forge's REST root (its `/api/v4` or `/api/v1` URL)")
     q.add_argument("--token-command", help="connect: a command printing the push and API token (never stored)")
     q.add_argument("--name", default="serve-landing", help="connect: the credential's name, as the policy names it")
     q.add_argument("--branch", default="criterion", help="connect: the shared branch (default: criterion)")
