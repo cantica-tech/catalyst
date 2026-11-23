@@ -754,3 +754,54 @@ def test_a_pull_request_that_could_not_be_opened_says_why(tmp_path, monkeypatch)
     assert [c[0] for c in calls] == ["GET"]
     monkeypatch.setattr(github.proc, "run", answers([]))
     assert cr.open_pull_request(tmp_path, "criterion", "topic", "t") == ("https://example.test/pr/2", None)
+
+
+def _solo(project, value=False):
+    """The landing policy `open`, with `pull_requests` set to `value` (gate i, design 35 §4)."""
+    from catalyst import landing
+
+    doc = {**landing.policy("open"), "pull_requests": value}
+    write(load(project).root / landing.LANDING, json.dumps(doc))
+
+
+def test_with_no_pull_requests_a_push_lands_straight_on_the_shared_branch(world):
+    """REQ-000125 Requirement 4: after the check, the batch fast-forwards the shared branch; no topic, no PR."""
+    bob = world["bob"]
+    _solo(bob)
+    add_item(bob, "bob", "Solo work")
+    pv = cr.preview(load(bob))
+    said = pv.describe()
+    assert pv.direct and "landed straight on criterion" in said and "topic branch" not in said
+    res = push(world, "bob", "Bob lands alone")
+    assert (res.direct, res.branch, res.pr) == (True, "criterion", None) and res.commits >= 1
+    wc = load(bob).root
+    assert git(wc, "symbolic-ref", "--short", "HEAD") == "criterion"
+    assert git(wc, "rev-parse", "HEAD") == git(world["remote"], "rev-parse", "refs/heads/criterion")
+    heads = git(world["remote"], "for-each-ref", "--format=%(refname:short)", "refs/heads/")
+    assert heads.split() == ["criterion"]  # no topic branch was pushed
+    assert git(wc, "branch", "--format=%(refname:short)").split() == ["criterion"]
+
+
+def test_a_host_that_refuses_the_fast_forward_lands_nothing_and_says_why(world):
+    hook = world["remote"] / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\necho 'protected branch: pull requests required' >&2\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    bob = world["bob"]
+    _solo(bob)
+    add_item(bob, "bob", "Refused")
+    before = git(world["remote"], "rev-parse", "refs/heads/criterion")
+    with pytest.raises(cr.CriterionError, match=r"could not be fast-forwarded — nothing landed .*pull_requests: true"):
+        push(world, "bob", "Bob tries to land")
+    assert git(world["remote"], "rev-parse", "refs/heads/criterion") == before
+
+
+def test_pull_requests_must_be_true_or_false_and_stay_on_when_malformed(world):
+    from catalyst import landing
+
+    bob = world["bob"]
+    _solo(bob, "no")
+    dep = load(bob)
+    assert "IAM/landing.json: `pull_requests` is true or false" in landing.problems(dep)
+    assert landing.pull_requests(dep) is True
+    _solo(bob, True)
+    assert landing.problems(load(bob)) == [] and not cr.preview(load(bob)).direct

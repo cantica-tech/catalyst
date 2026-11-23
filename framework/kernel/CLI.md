@@ -2084,6 +2084,17 @@ order:
 
 Once the pull request is merged, `sync` brings the result back.
 
+With `"pull_requests": false` in the landing policy (`IAM/landing.json`;
+gate (i) of design 35 §4, a solo project), step 7 lands the batch straight
+on the shared branch instead: after the same check and integrity, it
+fast-forwards the shared branch from the tip the batch was rebased on (a
+branch someone moved meanwhile, or a host that protects it, refuses the
+push, and nothing lands), shares the journal pins and leaves the working
+copy on the shared branch. No topic branch is pushed and no pull request
+is opened. The preview says so, and the push still needs `--yes` (INV-4).
+A value other than `true` or `false` is an error `check` reports, and
+pull requests stay.
+
 #### `catalyst criterion sync [--url <url>]`
 
 Fast-forwards the working copy to the shared branch; a local-only

@@ -563,6 +563,7 @@ class Preview:
     dirty: list[str]  # uncommitted changes, committed by the push
     commits: list[str]  # local commits no remote has ("<short> <subject>")
     topic: str | None  # an open topic branch the push adds to (its pull request), else None: a new one
+    direct: bool = False  # the landing policy's `pull_requests: false`: straight on the shared branch (gate i)
 
     @property
     def empty(self) -> bool:
@@ -579,11 +580,17 @@ class Preview:
             lines.append(f"  commit {c}")
         if len(self.commits) > 10:
             lines.append(f"  (+{len(self.commits) - 10} more commits)")
-        lines.append(
-            f"  added to the open topic branch {self.topic} (its pull request), in one batch"
-            if self.topic
-            else "  on a new topic branch, one pull request for the whole batch"
-        )
+        if self.direct:
+            lines.append(
+                f"  landed straight on {self.branch} once `catalyst check` and `criterion integrity` pass, with no "
+                "pull request (IAM/landing.json `pull_requests: false`)"
+            )
+        else:
+            lines.append(
+                f"  added to the open topic branch {self.topic} (its pull request), in one batch"
+                if self.topic
+                else "  on a new topic branch, one pull request for the whole batch"
+            )
         return "\n".join(lines)
 
 
@@ -611,7 +618,9 @@ def preview(dep: Deployment, fetch: bool = True) -> Preview:
             run(wc, "merge-base", "--is-ancestor", remote_topic, f"origin/{branch}", check=False).returncode == 0
         )
         topic = current if remote_topic and not merged else None
-    return Preview(remote, branch, dirty(wc), commits, topic)
+    from catalyst import landing
+
+    return Preview(remote, branch, dirty(wc), commits, topic, direct=not landing.pull_requests(dep))
 
 
 # --- push -------------------------------------------
@@ -622,6 +631,7 @@ class PushResult:
     pr: str | None
     regenerated: list[str]
     pr_note: str | None = None  # why no pull request was opened, when one was asked for
+    direct: bool = False  # landed straight on the shared branch (gate i): `branch` is the shared branch
 
 
 def _topic(user: str) -> str:
@@ -639,8 +649,18 @@ def _ident(wc: Path, user: str) -> list[str]:
     return args
 
 
-def push(dep: Deployment, signer: dict, message: str, open_pr: bool = True, checker=None) -> PushResult:
+def push(
+    dep: Deployment, signer: dict, message: str, open_pr: bool = True, checker=None, direct: bool | None = None
+) -> PushResult:
+    """Commit, rebase onto the shared branch, regenerate, check, then publish: a topic branch and its pull request,
+    or, `direct` (by default the landing policy's `pull_requests: false`, gate i of design 35 §4), straight on the
+    shared branch, fast-forwarded only from the tip the batch was rebased on. Nothing is pushed when the check or
+    the integrity check fails."""
+    from catalyst import landing
     from catalyst.corpus import load_corpus
+
+    if direct is None:
+        direct = not landing.pull_requests(dep)
     from catalyst.deployment import load, load_working_copy
     from catalyst.indexes import regenerate
 
@@ -787,6 +807,8 @@ def push(dep: Deployment, signer: dict, message: str, open_pr: bool = True, chec
                 f"{len(left)} change(s) were not committed — nothing was pushed: {', '.join(left[:8])}"
             )
         return PushResult(topic, 0, None, regenerated)
+    if direct:
+        return _land_directly(dep, branch, base if has_base else None, topic, remote_topic, commits, regenerated)
     # An explicit lease: the remote branch must still be what we built on.
     run(
         wc,
@@ -804,6 +826,36 @@ def push(dep: Deployment, signer: dict, message: str, open_pr: bool = True, chec
         print(f"catalyst: journal pins not shared yet ({exc})")
     pr, note = open_pull_request(wc, branch, topic, message) if open_pr else (None, None)
     return PushResult(topic, commits, pr, regenerated, note)
+
+
+def _land_directly(
+    dep: Deployment, branch: str, base: str | None, topic: str, remote_topic: str, commits: int, regenerated: list
+) -> PushResult:
+    """Gate (i): fast-forward the shared branch to the checked batch. The lease is the tip the batch was rebased on,
+    so a branch someone moved meanwhile refuses the push (fetch, push again); a host that protects the branch
+    refuses it too, and says so."""
+    wc = dep.root
+    tip = out(wc, "rev-parse", base) if base else ""
+    res = run(
+        wc, "push", "-q", f"--force-with-lease=refs/heads/{branch}:{tip}", "--", "origin", f"HEAD:refs/heads/{branch}",
+        check=False,
+    )  # fmt: skip
+    if res.returncode != 0:
+        said = (res.stderr or res.stdout).strip().splitlines()
+        raise CriterionError(
+            f"{branch} could not be fast-forwarded — nothing landed ({said[-1] if said else 'git push failed'}); "
+            "if the host protects it, land through a pull request (`pull_requests: true`)"
+        )
+    try:
+        share_pins(wc)
+    except CriterionError as exc:
+        print(f"catalyst: journal pins not shared yet ({exc})")
+    run(wc, "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}", check=False)
+    run(wc, "checkout", "-q", "-B", branch, "HEAD")
+    run(wc, "branch", "-q", f"--set-upstream-to=origin/{branch}", branch, check=False)
+    if topic != branch and not remote_topic:
+        run(wc, "branch", "-q", "-D", topic, check=False)  # the local topic the batch was built on, never pushed
+    return PushResult(branch, commits, None, regenerated, direct=True)
 
 
 def _check(dep: Deployment) -> str:

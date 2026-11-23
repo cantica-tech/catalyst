@@ -2320,6 +2320,12 @@ def cmd_criterion(args) -> int:
         if res.commits == 0:
             print("nothing to push: the working copy matches the shared branch")
             return 0
+        if res.direct:
+            print(
+                f"landed {res.commits} commit(s) on {res.branch}, with no pull request (IAM/landing.json "
+                "`pull_requests: false`)" + (f" (regenerated {', '.join(res.regenerated)})" if res.regenerated else "")
+            )
+            return 0
         print(
             f"pushed {res.commits} commit(s) to {res.branch}"
             + (f" (regenerated {', '.join(res.regenerated)})" if res.regenerated else "")
