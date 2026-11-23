@@ -375,3 +375,46 @@ def _commit_dates(repo, rev_range: str) -> dict[str, datetime]:
         if moment is not None:
             out[sha] = moment
     return out
+
+
+# --- the gate as a required check (REQ-000125 Requirement 6) ------------------------------------------------------
+#: The status check a product's CI reports `catalyst gate` under, and that `protect` makes required.
+GATE_CHECK = "catalyst-gate"
+
+
+def _product_provider(dep: Deployment):
+    from catalyst import proc, providers
+
+    url = proc.git(dep.project_root, "remote", "get-url", "origin").stdout.strip()
+    if not url:
+        raise providers.ProviderError("the product repository has no `origin` remote")
+    provider = providers.for_remote(url)
+    provider.require(providers.BRANCH_PROTECTION)
+    return provider, url
+
+
+def protect(dep: Deployment, branch: str | None, apply: bool, check: str = GATE_CHECK) -> str:
+    """Make `check` a required status check on the product's `branch` (its main one by default), through the
+    product repository's provider: pull requests required, the check required. Without `apply`, what it would do
+    (L3). A provider that cannot protect a branch is said, never skipped; catalyst writes no CI job into the
+    project (L5): the project's CI must report `check` itself."""
+    from catalyst import pr_merges
+
+    provider, url = _product_provider(dep)
+    target = branch or pr_merges.default_branch(dep.project_root).removeprefix("origin/")
+    if target == "HEAD":
+        target = proc_branch(dep)
+    if not apply:
+        return (
+            f"protect the product's {target} on {provider.name} ({url}): would {provider.protection_plan(target, check)}"
+            f"\nits CI must report the status check {check!r} (`catalyst gate <base>..<head>`), or every pull "
+            "request waits on it\n(re-run with --yes to apply)"
+        )
+    return provider.protect(target, check)
+
+
+def proc_branch(dep: Deployment) -> str:
+    """The product repository's current branch."""
+    from catalyst import proc
+
+    return proc.git(dep.project_root, "symbolic-ref", "-q", "--short", "HEAD").stdout.strip() or "main"

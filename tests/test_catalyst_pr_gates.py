@@ -208,3 +208,28 @@ def test_a_gates_file_of_both_sections_matches_the_schema():
     )
     assert schema_check.problems(doc, kernel) == []
     assert schema_check.problems({"pull_requests": {"block": [{"id": "x", "check": "vibes"}]}}, kernel) != []
+
+
+def test_protect_makes_the_gate_a_required_check_after_the_owners_yes(project, monkeypatch, capsys):
+    """REQ-000125 Requirement 6: the product's provider protects its main branch with `catalyst-gate` required."""
+    from catalyst import providers
+    from test_catalyst_providers import Recorded
+
+    subprocess.run(["git", "-C", str(project), "branch", "-M", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(project), "remote", "add", "origin", "/srv/plain.git"], check=True)
+    assert main(["--project", str(project), "gate", "--protect"]) == 1
+    assert "the git provider cannot do branch-protection" in capsys.readouterr().err
+
+    subprocess.run(["git", "-C", str(project), "remote", "set-url", "origin", "git@github.com:o/r.git"], check=True)
+    rec = Recorded({("PUT", "/branches/main/protection"): (200, {})})
+    real = providers.for_remote
+    monkeypatch.setattr(
+        providers, "for_remote", lambda url, *a, **kw: real(url, token="t", api="https://api", transport=rec)
+    )
+    assert main(["--project", str(project), "gate", "--protect"]) == 3  # the preview: nothing sent
+    said = capsys.readouterr().out
+    assert "protect the product's main on github (git@github.com:o/r.git)" in said and "'catalyst-gate'" in said
+    assert rec.calls == []
+    assert main(["--project", str(project), "gate", "--protect", "--yes"]) == 0
+    assert "status check 'catalyst-gate' required" in capsys.readouterr().out
+    assert rec.calls[0][2]["required_status_checks"]["contexts"] == [pr_gates.GATE_CHECK]

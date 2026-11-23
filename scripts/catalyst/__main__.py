@@ -1780,6 +1780,18 @@ def cmd_gate(args) -> int:
     corpus = load_corpus(dep)
     if args.proposals or args.decline:
         return _gate_proposals(args, dep, corpus)
+    if args.protect:
+        from catalyst import providers
+
+        try:
+            plan = pr_gates.protect(dep, args.branch, apply=False)
+            if not _assented(args, plan, "Protect the product's branch?", "branch protection"):
+                return NEEDS_ASSENT
+            print(pr_gates.protect(dep, args.branch, apply=True))
+        except providers.ProviderError as exc:
+            print(f"catalyst: gate --protect: {exc}", file=sys.stderr)
+            return 1
+        return 0
     if args.rules:
         found = pr_gates.rules(dep)
         if args.json:
@@ -3234,7 +3246,13 @@ def build_parser() -> argparse.ArgumentParser:
         metavar=("MERGE", "ARTIFACT"),
         help="the artifact's owner declines the move a merge proposes for it, journaled (L4)",
     )
-    p.add_argument("--branch", help="--proposals, --decline: the branch merges are read on (default: the main one)")
+    p.add_argument(
+        "--protect",
+        action="store_true",
+        help="make the gate a required check (catalyst-gate) on the product's main branch, through its provider",
+    )
+    p.add_argument("--branch", help="--proposals, --decline, --protect: the product branch (default: the main one)")
+    p.add_argument("--yes", action="store_true", help="--protect: the user agreed (INV-4)")
     p.add_argument("--intent", action="append", help="--decline: why (repeatable; journaled)")
     p.add_argument("--as", dest="as_user", help="--decline: you, as logged in (fw-IDENTITY-000002)")
     p.add_argument("--json", action="store_true", help="machine-readable output")

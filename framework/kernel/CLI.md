@@ -122,7 +122,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst badge` | a README badge: an SVG of check's result or of the rules in use | `--metric`, `--out` |
 | `catalyst unrecorded <range>` | commits whose product changes the journal does not record | `--json`, `--strict` |
 | `catalyst trace <range>` | check that every commit in a range cites an artifact or rule ID | `--pattern-only` |
-| `catalyst gate <range>` | pull requests as gates: fail a range of commits that break the block rules (fw-STRUCTURE-000031) | `--as`, `--branch`, `--decline`, `--intent`, `--json`, `--proposals`, `--rules` |
+| `catalyst gate <range>` | pull requests as gates: fail a range of commits that break the block rules (fw-STRUCTURE-000031) | `--as`, `--branch`, `--decline`, `--intent`, `--json`, `--proposals`, `--protect`, `--rules`, `--yes` |
 | `catalyst recompose` | merge kernel/module template changes into the deployed documents, keeping local edits (three-way) | `--base-kernel`, `--base-module`, `--check`, `--force`, `--kernel`, `--module-dir` |
 | `catalyst spec <command> <part>` | print only what one command needs from CODE-OF-CONDUCT §4 | `--budget`, `--general`, `--json` |
 | `catalyst id next <prefix>` | next <PREFIX>-NNNNNN-<userid> for an entity type | `--as`, `--count`, `--json`, `--peek` |
@@ -761,6 +761,27 @@ proposal for an artifact already in that state, or closed, is not listed.
 A squash or rebase merge leaves no merge commit and is not seen yet.
 `--proposals --json` prints `spec/gate-proposals.schema.json`; the inbox
 lists the same moves (kind `merge-proposal`).
+
+`--protect [--branch <b>] [--yes]` makes the gate a required check: through
+the product repository's provider (`origin`'s: GitHub, GitLab, Forgejo), it
+protects the main branch (`--branch`, else the one `--proposals` reads),
+with pull requests and the status check `catalyst-gate` required. Without
+`--yes` it prints what it would send and exits `3` (INV-4); a provider that
+cannot protect a branch is named and nothing happens. On GitLab the whole
+pipeline must succeed, as the provider says. catalyst writes no CI job into
+the project (L5): the project's own CI reports the check, a job named
+`catalyst-gate` that fetches the history (as `trace`'s CI does), readies
+the criterion (`catalyst open`) and runs, for a pull request,
+
+```sh
+catalyst gate "$BASE_SHA..$HEAD_SHA"
+```
+
+with `BASE_SHA` and `HEAD_SHA` the pull request's base and head: on GitHub
+Actions `github.event.pull_request.base.sha` and `.head.sha`; on GitLab CI
+`CI_MERGE_REQUEST_DIFF_BASE_SHA` and `CI_COMMIT_SHA`; on Forgejo Actions
+the same expressions as GitHub's. Until it reports, every pull request
+waits on the check.
 
 ### `catalyst badge [--metric check|chain] [--out <file>]`
 
@@ -2312,7 +2333,9 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--rules` | list the rules in force and where each comes from |
 |  | `--proposals` | list the moves merges on the main branch propose (gate ii) |
 |  | `--decline` | the artifact's owner declines the move a merge proposes for it, journaled (L4) |
-|  | `--branch` `BRANCH` | --proposals, --decline: the branch merges are read on (default: the main one) |
+|  | `--protect` | make the gate a required check (catalyst-gate) on the product's main branch, through its provider |
+|  | `--branch` `BRANCH` | --proposals, --decline, --protect: the product branch (default: the main one) |
+|  | `--yes` | --protect: the user agreed (INV-4) |
 |  | `--intent` `INTENT` | --decline: why (repeatable; journaled) |
 |  | `--as` `AS_USER` | --decline: you, as logged in (fw-IDENTITY-000002) |
 |  | `--json` | machine-readable output |
