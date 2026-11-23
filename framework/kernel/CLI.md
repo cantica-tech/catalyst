@@ -122,7 +122,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst badge` | a README badge: an SVG of check's result or of the rules in use | `--metric`, `--out` |
 | `catalyst unrecorded <range>` | commits whose product changes the journal does not record | `--json`, `--strict` |
 | `catalyst trace <range>` | check that every commit in a range cites an artifact or rule ID | `--pattern-only` |
-| `catalyst gate <range>` | pull requests as gates: fail a range of commits that break the block rules (fw-STRUCTURE-000031) | `--json`, `--rules` |
+| `catalyst gate <range>` | pull requests as gates: fail a range of commits that break the block rules (fw-STRUCTURE-000031) | `--as`, `--branch`, `--decline`, `--intent`, `--json`, `--proposals`, `--rules` |
 | `catalyst recompose` | merge kernel/module template changes into the deployed documents, keeping local edits (three-way) | `--base-kernel`, `--base-module`, `--check`, `--force`, `--kernel`, `--module-dir` |
 | `catalyst spec <command> <part>` | print only what one command needs from CODE-OF-CONDUCT §4 | `--budget`, `--general`, `--json` |
 | `catalyst id next <prefix>` | next <PREFIX>-NNNNNN-<userid> for an entity type | `--as`, `--count`, `--json`, `--peek` |
@@ -745,6 +745,22 @@ sync. The kernel names no type or status (L9):
 `catalyst check` reports a malformed rule, a module's or the project's, as
 an error. `--rules` lists the rules in force and where each comes from
 (`module:<id>` or `project`), and exits `1` while any is malformed.
+
+`--proposals` lists the moves merges propose (gate ii): each merge commit
+on the main branch's first-parent line (`--branch`, else the remote's
+default branch, else `main` or `master`) after the deployment's baseline
+(`journal_since`; none, nothing is read), its own commits being
+`<merge>^1..<merge>^2` after the baseline, proposes for each artifact
+they cite the move a `propose` rule gives its type. Nothing moves (L4):
+the artifact's owner (its `Assignee`, else who signed it) confirms with
+`catalyst status set`,
+or declines with `--decline <merge> <artifact> --intent <why>`, which
+journals the decision (`merge`, `merge_rule`, `merge_decision: declined`)
+so that merge never proposes it again; only the owner may decline. A
+proposal for an artifact already in that state, or closed, is not listed.
+A squash or rebase merge leaves no merge commit and is not seen yet.
+`--proposals --json` prints `spec/gate-proposals.schema.json`; the inbox
+lists the same moves (kind `merge-proposal`).
 
 ### `catalyst badge [--metric check|chain] [--out <file>]`
 
@@ -1391,7 +1407,7 @@ generate its types from.
   unknown ID exits `1`. The payload is described by
   `spec/impact.schema.json` in the catalyst repository.
 - `catalyst inbox`: what waits for a person, each item with its `evidence`
-  and `settle`, the commands that settle it. Seven kinds: a commit made
+  and `settle`, the commands that settle it. Eight kinds: a commit made
   outside catalyst whose changes the journal does not record
   (`unrecorded-commit`: adopt it or revert it); a changed or new project
   file not journaled yet (`unrecorded-change`); a reconciliation case that
@@ -1403,9 +1419,13 @@ generate its types from.
   being decided (`proposal`: its entity, file, base, proposed blob and
   author; the `reconcile` decisions settle it), listed apart from the
   disputes; an open entity past its type's due date (`overdue`: moving it
-  on, or a new date, settles it). It lists and
+  on, or a new date, settles it); a move a merge proposes
+  (`merge-proposal`: the merge, the artifact's status, the state proposed,
+  the rule and the owner; `status set` or `gate --decline` settles it, see
+  [`catalyst gate`](#catalyst-gate-range---rules---json)). It lists and
   settles nothing, and exits `0` whether or not anything waits. A bare
-  working copy has no project history and lists the last four kinds only.
+  working copy has no project history: it lists neither the two
+  unrecorded kinds nor `merge-proposal`.
   The payload is described by `spec/inbox.schema.json`.
 
 ### `catalyst unrecorded [<range>] [--strict] [--json]`
@@ -2161,7 +2181,7 @@ What each command prints with `--json`, and the JSON Schema in `spec/` that desc
 | `catalyst report` | `spec/report.schema.json` |
 | `catalyst audit` | `spec/audit.schema.json` |
 | `catalyst unrecorded` | `spec/unrecorded.schema.json` |
-| `catalyst gate` | `spec/gate.schema.json`, `spec/gate-rules.schema.json` |
+| `catalyst gate` | `spec/gate.schema.json`, `spec/gate-rules.schema.json`, `spec/gate-proposals.schema.json` |
 | `catalyst spec` | `spec/commands.schema.json`, `spec/command-spec.schema.json` |
 | `catalyst id next` | `spec/id-next.schema.json` |
 | `catalyst id next-rule` | `spec/id-next.schema.json` |
@@ -2279,6 +2299,11 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--pattern-only` | no working copy (e.g. CI of a local-only deployment): accept any well-formed ID |
 | `catalyst gate` | `<range>` | git revision range (default: HEAD~1..HEAD) |
 |  | `--rules` | list the rules in force and where each comes from |
+|  | `--proposals` | list the moves merges on the main branch propose (gate ii) |
+|  | `--decline` | the artifact's owner declines the move a merge proposes for it, journaled (L4) |
+|  | `--branch` `BRANCH` | --proposals, --decline: the branch merges are read on (default: the main one) |
+|  | `--intent` `INTENT` | --decline: why (repeatable; journaled) |
+|  | `--as` `AS_USER` | --decline: you, as logged in (fw-IDENTITY-000002) |
 |  | `--json` | machine-readable output |
 | `catalyst recompose` | `--base-kernel` `BASE_KERNEL` | framework/kernel the deployment was composed from (the old version) |
 |  | `--base-module` `BASE_MODULE` | the module directory it was composed from |

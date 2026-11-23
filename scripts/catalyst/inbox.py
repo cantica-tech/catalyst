@@ -1,7 +1,7 @@
 """`catalyst inbox` (roadmap R5.7): what waits for a person, each item with
 its evidence and the commands that settle it.
 
-Six sources, each of which already has a verb that settles it:
+Seven sources, each of which already has a verb that settles it:
 
 - commits made outside catalyst whose changes the journal does not record
   (`catalyst journal adopt`, or a revert);
@@ -13,7 +13,11 @@ Six sources, each of which already has a verb that settles it:
 - gated changes waiting for their approvals, a gated rule's text or an
   entity one move away from a gated state (`catalyst approve`; design 25);
 - open entities past their type's due date, with the role a governing
-  workflow escalates to (`catalyst status set`, or a new date; W2).
+  workflow escalates to (`catalyst status set`, or a new date; W2);
+- moves a merged product pull request proposes, for each artifact its
+  commits cite, by the pull-request gate rules, each for the artifact's
+  owner (`catalyst status set`, or `catalyst gate --decline`; design 35
+  §4, gate ii).
 
 The inbox lists; it settles nothing and proposes no decision. A bare working
 copy or a served criterion has no project history, so it lists the cases
@@ -26,7 +30,16 @@ from catalyst import analysis, gates, proposals, unrecorded
 from catalyst.corpus import Corpus
 from catalyst.deployment import Deployment
 
-KINDS = ("unrecorded-commit", "unrecorded-change", "reconciliation", "analysis", "approval", "proposal", "overdue")
+KINDS = (
+    "unrecorded-commit",
+    "unrecorded-change",
+    "reconciliation",
+    "analysis",
+    "approval",
+    "proposal",
+    "overdue",
+    "merge-proposal",
+)
 RECONCILIATION = "RECON"
 DECISIONS = ("accept", "accept-with-edits", "reject", "propose")
 
@@ -91,6 +104,23 @@ def inbox(dep: Deployment, corpus: Corpus) -> dict:
         title = f"{o['title']}: due {o['due']}, {o['days']} day(s) over"
         settle = [f"catalyst status set {o['id']} <state> --intent <why>", f"a new `{o['field']}`, journaled"]
         items.append(_item(KINDS[6], o["id"], title, evidence, settle))
+    from catalyst import pr_merges
+
+    try:
+        moves = pr_merges.proposals(dep, corpus)
+    except pr_merges.MergeError:
+        moves = []  # a branch that cannot be read proposes nothing; `catalyst gate --proposals` says why
+    for m in moves:
+        evidence = {
+            "merge": m.merge,
+            "subject": m.subject,
+            "status": m.status,
+            "to": m.to,
+            "rule": m.rule,
+            "owner": m.owner,
+        }
+        title = f"merge {m.short} proposes {m.status or '?'} → {m.to} ({m.subject[:60]})"
+        items.append(_item(KINDS[7], m.artifact, title, evidence, m.settle()))
     counts = {kind: sum(1 for i in items if i["kind"] == kind) for kind in KINDS}
     return {"items": items, "counts": counts}
 
@@ -106,6 +136,7 @@ def render(found: dict) -> str:
         KINDS[4]: "approvals waiting",
         KINDS[5]: "proposals to decide",
         KINDS[6]: "overdue",
+        KINDS[7]: "moves merges propose",
     }
     lines = []
     for kind in KINDS:
@@ -115,7 +146,9 @@ def render(found: dict) -> str:
         lines.append(f"{titles[kind]}: {len(mine)}")
         for i in mine:
             ev = i["evidence"]
-            about = ev.get("entity") or ev.get("author") or ev.get("gate") or ev.get("escalate_to") or ""
+            about = (
+                ev.get("entity") or ev.get("author") or ev.get("gate") or ev.get("escalate_to") or ev.get("owner") or ""
+            )
             lines.append(f"  {i['id']}  {i['title']}" + (f"  ({about})" if about else ""))
             lines.append(f"      {'  |  '.join(i['settle'])}")
     total = len(found["items"])

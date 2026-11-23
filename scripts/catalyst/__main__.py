@@ -1778,6 +1778,8 @@ def cmd_gate(args) -> int:
 
     dep = open_deployment(args)
     corpus = load_corpus(dep)
+    if args.proposals or args.decline:
+        return _gate_proposals(args, dep, corpus)
     if args.rules:
         found = pr_gates.rules(dep)
         if args.json:
@@ -1830,6 +1832,44 @@ def cmd_gate(args) -> int:
             f"{len(breaches)} breach(es)"
         )
     return 1 if failed else 0
+
+
+def _gate_proposals(args, dep, corpus) -> int:
+    """`catalyst gate --proposals` and `--decline`: gate (ii) of design 35 §4 (`catalyst.pr_merges`)."""
+    from catalyst import pr_merges
+
+    try:
+        if args.decline:
+            if not args.intent:
+                raise SystemExit("catalyst: --decline needs an --intent: why the move is declined")
+            from catalyst.ids import resolve_signer
+
+            merge, artifact = args.decline
+            proposal = pr_merges.find(dep, corpus, merge, artifact, args.branch)
+            signer = resolve_signer(dep, corpus, args.as_user, "gate")
+            entry = pr_merges.decline(dep, corpus, proposal, signer, args.intent)
+            print(
+                json.dumps(entry, ensure_ascii=False)
+                if args.json
+                else f"declined: merge {proposal.short} proposes {proposal.artifact} → {proposal.to} no more"
+            )
+            return 0
+        found = pr_merges.proposals(dep, corpus, args.branch)
+    except pr_merges.MergeError as exc:
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps({"proposals": [{**dataclasses.asdict(p), "settle": p.settle()} for p in found]}))
+        return 0
+    if not found:
+        print("no merge proposes a move")
+    for p in found:
+        owner = f", for {p.owner}" if p.owner else ""
+        print(
+            f"{p.artifact}: merge {p.short} ({p.subject[:60]!r}) proposes {p.status or '?'} → {p.to} [{p.rule}]{owner}"
+        )
+        print(f"    {'  |  '.join(p.settle())}")
+    return 0
 
 
 def cmd_unrecorded(args) -> int:
@@ -3179,6 +3219,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("range", nargs="?", default="HEAD~1..HEAD", help="git revision range (default: HEAD~1..HEAD)")
     p.add_argument("--rules", action="store_true", help="list the rules in force and where each comes from")
+    p.add_argument(
+        "--proposals", action="store_true", help="list the moves merges on the main branch propose (gate ii)"
+    )
+    p.add_argument(
+        "--decline",
+        nargs=2,
+        metavar=("MERGE", "ARTIFACT"),
+        help="the artifact's owner declines the move a merge proposes for it, journaled (L4)",
+    )
+    p.add_argument("--branch", help="--proposals, --decline: the branch merges are read on (default: the main one)")
+    p.add_argument("--intent", action="append", help="--decline: why (repeatable; journaled)")
+    p.add_argument("--as", dest="as_user", help="--decline: you, as logged in (fw-IDENTITY-000002)")
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.set_defaults(func=cmd_gate)
 
