@@ -6,6 +6,25 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.126.0 — 2026-11-29
+
+- Added: hand-made source changes onboarded on their own (REQ-000129, fw-STRUCTURE-000035, 000036, ADR-000051). The
+  commit hook writes catalyst's signals into every source commit's message as trailers (`Catalyst-Note: -1` always,
+  `Catalyst-Warning: 0`, `Catalyst-Break: 1`) and needs no ID or `chore:` any more; a break stops only a holder of the
+  rule grant, who may acknowledge it (`Catalyst-Ack:`). `catalyst monitor` onboards the source's new commits for a
+  Criterion Admin, an Admin or the jōshi; `--review` has the agent judge each against the rules its files serve
+  (`/review-changes`, `catalyst review`, `catalyst signal add`). `catalyst signal settle`. The inbox gains
+  `commit-warning`, `commit-break` and `criterion-behind`.
+- Added: the rule grant (fw-IDENTITY-000017): the kernel's `/rule` command (create, amend, retire), `cmd:rule` for the
+  Tech Lead.
+- Added: single-user mode (REQ-000128, fw-IDENTITY-000016, ADR-000050): one jōshi (or duke, or duchess), verified by
+  the operating system and bound to a local account and machine, holding every right; `init --mode`, `identity
+  single|multi|rebind`; their own approvals and acceptances count, marked `single_user_assent`.
+- Added: repository providers and pull requests as gates (REQ-000125, design 35): GitHub, GitLab and Forgejo through
+  one interface; `catalyst gate` with block rules, merge proposals, `--decline`, `--protect` and `--from-provider`
+  (squash and rebase merges); a criterion that lands without pull requests.
+- Changed: laws L1, L2 and L4 reworded for the above. Migration: `migrations/0.126.0/hand-made-changes-and-single-user.md`.
+
 ## 0.125.1 — 2026-11-06
 
 - Fixed: a project moved to a folder with another name keeps a valid journal chain (BUG-000067, fw-STRUCTURE-000009).
