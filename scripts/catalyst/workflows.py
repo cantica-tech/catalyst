@@ -29,7 +29,7 @@ import datetime
 import re
 from dataclasses import dataclass, field
 
-from catalyst import conditions
+from catalyst import conditions, joshi
 from catalyst.corpus import Artifact, Corpus, is_empty
 from catalyst.deployment import Deployment
 
@@ -171,7 +171,7 @@ def refusal(dep: Deployment, corpus: Corpus, art: Artifact, old: str, new: str, 
     held = {str(r) for r in signer.get("roles") or []}
     why = []
     for m in rows:
-        if m.role and ADMIN not in held and m.role not in held:
+        if m.role and ADMIN not in held and joshi.ROLE not in held and m.role not in held:
             why.append(f"it needs the role {m.role}")
             continue
         if m.when and etd is not None and not conditions.holds(conditions.parse(m.when), art, etd):

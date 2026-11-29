@@ -156,6 +156,9 @@ def run(dep: Deployment) -> Report:
     report.warnings += [f"identity: {w}" for w in warnings]
     report.errors += [f"identity: {p}" for p in provider.ledger_problems(dep.root)]
     report.errors += [f"identity: {p}" for p in provider.ledger_history_problems(dep)]
+    from catalyst import joshi
+
+    report.errors += [f"identity: {p}" for p in joshi.problems(dep)]  # only the jōshi signs (fw-IDENTITY-000016)
     for kept in ("users/users.json", "roles/roles.json"):  # migrated (a pointer) but not retired
         if (dep.root / provider.POINTER).is_file() and (dep.root / "IAM" / kept).is_file():
             report.warnings.append(

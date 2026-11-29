@@ -243,8 +243,11 @@ def apply(dep: Deployment, corpus: Corpus, art: Artifact, signer: dict, edited: 
             "with edits"
         )
     content = proposed.read_text(encoding="utf-8") if edited is None else edited
+    from catalyst import joshi
+
+    alone = joshi.assent(dep, signer)  # law L4's single-user exception (fw-IDENTITY-000016)
     if edited is None:
-        if gates._same(signer, p["author"]):
+        if gates._same(signer, p["author"]) and not alone:
             raise ProposalError(
                 f"{signer.get('name')} wrote this proposal's version of {p['entity']}: an author never accepts "
                 "their own proposal"
@@ -252,7 +255,9 @@ def apply(dep: Deployment, corpus: Corpus, art: Artifact, signer: dict, edited: 
         _check_gated_move(dep, corpus, p, content)
     target.write_text(content, encoding="utf-8")
     recompute_derived(dep, p["entity"], target)
-    extra = {"proposal": art.id}
+    extra: dict = {"proposal": art.id}
+    if alone and gates._same(signer, p["author"]):
+        extra[joshi.ASSENT] = True
     if edited is None and p["author"] and _hash(dep, target) == p["proposed"]:
         extra["proposed_by"] = p["author"]  # the version's author, for the gates: not the acceptor
     return target, extra
