@@ -13,6 +13,9 @@ vendored):
   signature; an edited one is discarded and the person authenticated anew.
 
 The `static` backend, which verifies nobody, is accepted only with `CATALYST_ALLOW_STATIC_IDENTITY=1`.
+
+A single-user criterion (`fw-IDENTITY-000016`, `catalyst.joshi`) is the one exception to catalyst-users: its pointer
+names the provider `jōshi`, and its one person is verified by the operating system.
 """
 
 from __future__ import annotations
@@ -103,6 +106,10 @@ def problems(dep: Deployment) -> tuple[list[str], list[str]]:
             f"{POINTER.as_posix()} is missing: point the deployment at catalyst-users "
             "(`catalyst identity configure --issuer <url>`)"
         ], []
+    from catalyst import joshi
+
+    if joshi.is_single(doc):  # verified by the operating system (fw-IDENTITY-000016), not catalyst-users
+        return [f"{POINTER.as_posix()}: {p}" for p in joshi.pointer_problems(doc)], []
     from catalyst.identity.provider import pointer_problems
 
     found = pointer_problems(doc)
@@ -122,8 +129,12 @@ def credentials_path(doc: dict[str, Any]) -> Path:
     its issuer as one provider is named (`canonical_issuer`), whichever shape or spelling the pointer has
     (BUG-000057)."""
     import project_file
+    from catalyst import joshi
     from catalyst.identity.config import canonical_issuer
 
+    if joshi.is_single(doc):  # no tokens: only the jōshi's snapshot, one per jōshi
+        key = hashlib.sha256(f"jōshi\n{(doc.get('signer') or {}).get('sub')}".encode()).hexdigest()[:16]
+        return project_file.home() / "identity" / f"{key}.json"
     issuer = canonical_issuer(issuer_of(doc)) if issuer_of(doc) else ""
     key = hashlib.sha256(f"{issuer}\n{doc.get('client') or DEFAULT_CLIENT}".encode()).hexdigest()[:16]
     return project_file.home() / "identity" / f"{key}.json"
@@ -227,9 +238,15 @@ def lapsed(doc: dict[str, Any]) -> str:
 
 def facade(doc: dict[str, Any], transport: Any = None):
     """The catalyst-users backend the pointer names."""
+    from catalyst import joshi
     from catalyst.identity.errors import CatalystUsersError
     from catalyst.identity.provider import from_pointer
 
+    if joshi.is_single(doc):
+        raise ProviderError(
+            "this criterion is single-user: its jōshi is verified by the operating system, with no login and no "
+            "provider (fw-IDENTITY-000016)"
+        )
     doc = normalised(doc)
     try:
         return from_pointer(doc, store=token_store(doc), transport=transport)
@@ -245,9 +262,16 @@ def facade_of(dep: Deployment, transport: Any = None):
 
 
 def verify(doc: dict[str, Any], as_user: str | None = None, transport: Any = None):
-    """The identity the facade says is logged in, now; ProviderError if there is none."""
+    """The identity the facade says is logged in, now; ProviderError if there is none. In a single-user criterion,
+    the jōshi, verified by the operating system (fw-IDENTITY-000016)."""
+    from catalyst import joshi
     from catalyst.identity.errors import CatalystUsersError, NotLoggedInError
 
+    if joshi.is_single(doc):
+        try:
+            return joshi.verify(doc, as_user)
+        except joshi.JoshiError as exc:
+            raise ProviderError(str(exc)) from None
     backend = facade(doc, transport)
     try:
         # a stored login whose access token expired is refreshed here (catalyst-users' Session.tokens)
@@ -343,7 +367,10 @@ def access_token(doc: dict[str, Any]) -> str | None:
     """A fresh provider access token (a served criterion's client sends it), or None."""
     from catalyst.identity.errors import CatalystUsersError
 
-    backend = facade(doc)
+    try:
+        backend = facade(doc)
+    except ProviderError:  # a single-user criterion has no provider token
+        return None
     if backend.kind != "keycloak":
         return None
     try:
@@ -461,7 +488,8 @@ def ledger_problems(root: Path) -> list[str]:
     path = root / SIGNERS
     if not path.is_file():
         return []
-    found, seen = [], {}
+    found: list[str] = []
+    seen: dict[str, set] = {}  # userid -> the identities it names: one, or a chain through `succeeds`
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         if not line.strip():
             continue
@@ -475,9 +503,14 @@ def ledger_problems(root: Path) -> list[str]:
             found.append(f"{SIGNERS.as_posix()}:{number}: missing {', '.join(missing)}")
             continue
         person = (canonical_issuer(str(entry["iss"])), entry["sub"])  # one provider, however spelled (BUG-000057)
-        other = seen.setdefault(entry["userid"], person)
-        if other != person:
-            found.append(f"{SIGNERS.as_posix()}:{number}: userid {entry['userid']} names two identities")
+        known = seen.setdefault(entry["userid"], {person})
+        if person in known:
+            continue
+        before = entry.get("succeeds")  # a jōshi moved to catalyst-users keeps their userid (fw-IDENTITY-000016)
+        if isinstance(before, dict) and (canonical_issuer(str(before.get("iss") or "")), before.get("sub")) in known:
+            known.add(person)
+            continue
+        found.append(f"{SIGNERS.as_posix()}:{number}: userid {entry['userid']} names two identities")
     return found
 
 
@@ -683,6 +716,11 @@ def signer(dep: Deployment, as_user_name: str | None = None, transport: Any = No
     user.update({"groups": list(who.groups), "grants": grants, "reconciliation": level})
     user["administers"] = list(who.administers)
     user["provider_roles"] = list(who.roles)
+    from catalyst import joshi
+
+    if joshi.is_single(doc):  # the jōshi administers the criterion it is the one person of
+        user["administers"] = [n for n in [(dep.pointer or {}).get("project_name")] if n]
+        user["mode"] = doc.get("mode")
     write_snapshot(doc, user)
     return user
 

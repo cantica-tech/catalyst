@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cantica-tech/catalyst/spec/monitor.schema.json",
+  "title": "catalyst monitor",
+  "description": "What `catalyst monitor --json` prints (fw-STRUCTURE-000035): each source commit it onboarded, oldest first, with the signals recorded for it.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "commit",
+      "subject",
+      "entries",
+      "signals"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "commit": {
+        "type": "string",
+        "description": "The commit's full sha."
+      },
+      "subject": {
+        "type": "string",
+        "description": "The commit's subject line."
+      },
+      "entries": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "The journal entries its adoption wrote (0: nothing was left unrecorded)."
+      },
+      "signals": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "kind",
+            "level",
+            "subject",
+            "text"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "note",
+                "warning",
+                "break"
+              ],
+              "description": "The signal: a note informs, a warning asks for a look, a break says a rule does not hold."
+            },
+            "level": {
+              "type": "integer",
+              "enum": [
+                -1,
+                0,
+                1
+              ],
+              "description": "Its value: -1 note, 0 warning, 1 break."
+            },
+            "subject": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The rule, gate rule or ID it is about, when it names one."
+            },
+            "text": {
+              "type": "string",
+              "description": "What it says."
+            }
+          }
+        },
+        "description": "What it carries: its trailers, then the monitor's own findings."
+      }
+    }
+  }
+}

@@ -275,9 +275,7 @@ def test_a_push_that_commits_nothing_with_changes_left_fails(world, monkeypatch)
 def test_status_and_protection_payload(world):
     st = cr.status(load(world["bob"]), fetch=True)
     assert st.mode == "submodule" and st.branch == "criterion" and st.ahead == 0
-    assert cr.github_repo("git@github.com:o/criterion.git") == "o/criterion"
-    assert cr.protection_payload()["required_status_checks"]["contexts"] == ["catalyst"]
-    with pytest.raises(cr.CriterionError, match="GitHub remotes only"):
+    with pytest.raises(cr.CriterionError, match="the git provider cannot do branch-protection"):
         cr.protect(load(world["bob"]), apply=False)
 
 
@@ -716,20 +714,94 @@ def test_ordinary_urls_are_accepted():
 
 def test_a_pull_request_that_could_not_be_opened_says_why(tmp_path, monkeypatch):
     """BUG-000009: the branch is pushed either way; the caller must be able
-    to say that no pull request exists, and why."""
-    monkeypatch.setattr(cr.shutil, "which", lambda name: None)
+    to say that no pull request exists, and why. It goes through the
+    provider (fw-STRUCTURE-000030): a plain git remote has no pull requests,
+    a missing `gh` is said, and an open pull request from the branch is
+    reused, never doubled."""
+    from catalyst.providers import github
+
+    assert cr.open_pull_request(tmp_path, "criterion", "topic", "t") == (
+        None,
+        "the git provider cannot do pull-requests",
+    )
+    monkeypatch.setattr(cr, "remote_url", lambda wc: "git@github.com:o/criterion.git")
+    monkeypatch.setattr(github.shutil, "which", lambda name: None)
     assert cr.open_pull_request(tmp_path, "criterion", "topic", "t") == (None, "the GitHub CLI `gh` is not installed")
-    monkeypatch.setattr(cr.shutil, "which", lambda name: "/usr/bin/gh")
+    monkeypatch.setattr(github.shutil, "which", lambda name: "/usr/bin/gh")
     calls = []
 
-    def fake(cmd, **kw):
-        calls.append(cmd[:3])
-        return subprocess.CompletedProcess(cmd, 1, "", "no pull requests found\nerror connecting to api.github.com\n")
+    def unreachable(cmd, **kw):
+        calls.append(cmd[3:5])
+        return subprocess.CompletedProcess(cmd, 1, "", "error connecting to api.github.com\n")
 
-    monkeypatch.setattr(cr.subprocess, "run", fake)
+    monkeypatch.setattr(github.proc, "run", unreachable)
     assert cr.open_pull_request(tmp_path, "criterion", "topic", "t") == (None, "error connecting to api.github.com")
-    assert calls == [["gh", "pr", "view"], ["gh", "pr", "create"]]
-    monkeypatch.setattr(
-        cr.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "https://example.test/pr/1\n", "")
-    )
+    assert calls == [["GET", "repos/o/criterion/pulls?state=open&head=o:topic"]]
+
+    def answers(found):
+        def run(cmd, **kw):
+            calls.append(cmd[3:5])
+            if cmd[3] == "GET":
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(found), "")
+            assert json.loads(kw["input"])["head"] == "topic"
+            return subprocess.CompletedProcess(cmd, 0, '{"number": 2, "html_url": "https://example.test/pr/2"}', "")
+
+        return run
+
+    calls.clear()
+    monkeypatch.setattr(github.proc, "run", answers([{"number": 1, "html_url": "https://example.test/pr/1"}]))
     assert cr.open_pull_request(tmp_path, "criterion", "topic", "t") == ("https://example.test/pr/1", None)
+    assert [c[0] for c in calls] == ["GET"]
+    monkeypatch.setattr(github.proc, "run", answers([]))
+    assert cr.open_pull_request(tmp_path, "criterion", "topic", "t") == ("https://example.test/pr/2", None)
+
+
+def _solo(project, value=False):
+    """The landing policy `open`, with `pull_requests` set to `value` (gate i, design 35 §4)."""
+    from catalyst import landing
+
+    doc = {**landing.policy("open"), "pull_requests": value}
+    write(load(project).root / landing.LANDING, json.dumps(doc))
+
+
+def test_with_no_pull_requests_a_push_lands_straight_on_the_shared_branch(world):
+    """REQ-000125 Requirement 4: after the check, the batch fast-forwards the shared branch; no topic, no PR."""
+    bob = world["bob"]
+    _solo(bob)
+    add_item(bob, "bob", "Solo work")
+    pv = cr.preview(load(bob))
+    said = pv.describe()
+    assert pv.direct and "landed straight on criterion" in said and "topic branch" not in said
+    res = push(world, "bob", "Bob lands alone")
+    assert (res.direct, res.branch, res.pr) == (True, "criterion", None) and res.commits >= 1
+    wc = load(bob).root
+    assert git(wc, "symbolic-ref", "--short", "HEAD") == "criterion"
+    assert git(wc, "rev-parse", "HEAD") == git(world["remote"], "rev-parse", "refs/heads/criterion")
+    heads = git(world["remote"], "for-each-ref", "--format=%(refname:short)", "refs/heads/")
+    assert heads.split() == ["criterion"]  # no topic branch was pushed
+    assert git(wc, "branch", "--format=%(refname:short)").split() == ["criterion"]
+
+
+def test_a_host_that_refuses_the_fast_forward_lands_nothing_and_says_why(world):
+    hook = world["remote"] / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\necho 'protected branch: pull requests required' >&2\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    bob = world["bob"]
+    _solo(bob)
+    add_item(bob, "bob", "Refused")
+    before = git(world["remote"], "rev-parse", "refs/heads/criterion")
+    with pytest.raises(cr.CriterionError, match=r"could not be fast-forwarded — nothing landed .*pull_requests: true"):
+        push(world, "bob", "Bob tries to land")
+    assert git(world["remote"], "rev-parse", "refs/heads/criterion") == before
+
+
+def test_pull_requests_must_be_true_or_false_and_stay_on_when_malformed(world):
+    from catalyst import landing
+
+    bob = world["bob"]
+    _solo(bob, "no")
+    dep = load(bob)
+    assert "IAM/landing.json: `pull_requests` is true or false" in landing.problems(dep)
+    assert landing.pull_requests(dep) is True
+    _solo(bob, True)
+    assert landing.problems(load(bob)) == [] and not cr.preview(load(bob)).direct

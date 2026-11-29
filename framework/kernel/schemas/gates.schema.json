@@ -2,9 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cantica-tech/catalyst/framework/kernel/schemas/gates.schema.json",
   "title": "catalyst approval gates",
-  "description": "A deployment's `IAM/gates.json` (decision G, design 25): each gate covers the rules of one domain or an entity type entering one state, and asks for a number of approvals from one role. No file, no gate. `catalyst check` reports what this schema cannot: an unknown role, domain, type or state.",
+  "description": "A deployment's `IAM/gates.json` (decision G, design 25; design 35 §4): `gates`, each covering the rules of one domain or an entity type entering one state and asking for a number of approvals from one role; and `pull_requests`, the project's changes to the installed modules' default pull-request gate rules (a rule with a default's `id` replaces it, a new `id` adds one, `off` turns defaults off). No file, no approval gate and the modules' pull-request defaults. `catalyst check` reports what this schema cannot: an unknown role, domain, type or state.",
   "type": "object",
-  "required": ["gates"],
+  "anyOf": [
+    {
+      "required": ["gates"]
+    },
+    {
+      "required": ["pull_requests"]
+    }
+  ],
   "additionalProperties": false,
   "properties": {
     "gates": {
@@ -14,7 +21,10 @@
         "required": ["id", "covers", "approvals", "role"],
         "additionalProperties": false,
         "properties": {
-          "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,40}$" },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,40}$"
+          },
           "covers": {
             "anyOf": [
               {
@@ -26,7 +36,11 @@
                     "type": "object",
                     "required": ["domain"],
                     "additionalProperties": false,
-                    "properties": { "domain": { "type": "string" } }
+                    "properties": {
+                      "domain": {
+                        "type": "string"
+                      }
+                    }
                   }
                 }
               },
@@ -34,16 +48,95 @@
                 "type": "object",
                 "required": ["type", "to"],
                 "additionalProperties": false,
-                "properties": { "type": { "type": "string" }, "to": { "type": "string" } }
+                "properties": {
+                  "type": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  }
+                }
               }
             ]
           },
-          "approvals": { "type": "integer", "minimum": 1 },
-          "role": { "type": "string" },
+          "approvals": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "role": {
+            "type": "string"
+          },
           "when": {
             "type": "string",
             "description": "A gate covering an entity type: it applies only when this condition on the entity's fields holds, e.g. `Classification at least Confidential` (`<Field> is|is not|in|not in|at least|at most <value>`, `<Field> is set|is empty`)."
           }
+        }
+      }
+    },
+    "pull_requests": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Pull requests as gates (fw-STRUCTURE-000031): what fails a product pull request (`block`, gate iii) and what a merge proposes (`propose`, gate ii), overlaying the installed modules' defaults.",
+      "properties": {
+        "block": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "check"],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,40}$"
+              },
+              "check": {
+                "enum": ["cites", "cited-state"],
+                "description": "`cites`: every commit cites an artifact or rule ID, or is marked as a tier that needs none (`catalyst trace`). `cited-state`: no cited artifact of `types` (any, when absent) is in one of `states`."
+              },
+              "types": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "states": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "propose": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "type", "to"],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,40}$"
+              },
+              "type": {
+                "type": "string",
+                "description": "An entity type's prefix."
+              },
+              "to": {
+                "type": "string",
+                "description": "The state a merge proposes, for the artifact's owner to confirm (L4)."
+              }
+            }
+          }
+        },
+        "off": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,40}$"
+          },
+          "description": "Module default rules this project turns off, by `id`."
         }
       }
     }

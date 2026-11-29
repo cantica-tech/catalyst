@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cantica-tech/catalyst/spec/gate.schema.json",
+  "title": "catalyst gate",
+  "description": "What `catalyst gate [<range>] --json` prints: whether a range of commits passes the pull-request block rules (design 35 §4, fw-STRUCTURE-000031), each rule a commit breaks, and what is wrong with the rules themselves (catalyst >= 0.126.0, REQ-000125). It exits 1 unless `passed`.",
+  "type": "object",
+  "required": ["passed", "checked", "rules", "breaches", "problems"],
+  "additionalProperties": false,
+  "properties": {
+    "passed": { "type": "boolean", "description": "No commit breaks a rule, and the rules are well formed." },
+    "checked": { "type": "integer", "minimum": 0, "description": "The commits checked: merges, and commits that change only files the deployment does not govern, are not." },
+    "rules": { "type": "array", "items": { "type": "string" }, "description": "The ids of the block rules applied, in order." },
+    "breaches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["sha", "subject", "rule", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "sha": { "type": "string", "description": "The commit, abbreviated to 10 characters." },
+          "subject": { "type": "string" },
+          "rule": { "type": "string", "description": "The id of the rule it breaks." },
+          "reason": { "type": "string" }
+        }
+      }
+    },
+    "problems": { "type": "array", "items": { "type": "string" }, "description": "What is wrong with the rules (`catalyst check` reports the same); while any, no commit is checked." }
+  }
+}

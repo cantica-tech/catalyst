@@ -406,6 +406,29 @@ Structure: the file exists, or the workspace's does for a member, and is a
 pointer its backend accepts; a `static` pointer (catalyst's tests only)
 is a warning.
 
+A **single-user** criterion (`fw-IDENTITY-000016`) has no catalyst-users:
+its pointer names the provider `jōshi` and its one person, written by
+`catalyst init --mode` or `catalyst identity single`:
+
+```json
+{"provider": "jōshi", "mode": "duke", "signer": {"iss": "urn:catalyst:jōshi", "sub": "…", "userid": "Ab3xR9pQ", "username": "ada", "name": "Ada Lovelace"}, "binding": {"os_user": "ada", "os_uid": 501, "machine": "<sha256 of the machine id, 32 hex>"}, "since": "2026-11-28T12:00:00Z", "previous": {"provider": "keycloak", "issuer": "…"}}
+```
+
+`mode` is `duke`, `duchess` or `jōshi`: one role, `jōshi`, with every
+grant. `signer` is the jōshi's ledger identity; `binding` the OS account
+(its uid where the system has one) and a hash of the machine's id, never
+the id; `since` when it became single-user; `previous` the multi-user
+pointer it replaced, which `catalyst identity multi` restores. Structure:
+those keys present, the mode known, the jōshi's userid in the ledger, and
+no journal entry or ledger line by anyone else after `since`. A ledger
+line may carry `succeeds` (`{"iss", "sub"}`): that identity continues the
+userid of the line it names, as when a jōshi moves to catalyst-users.
+
+**Commit signals** (fw-STRUCTURE-000036): a source commit's message may carry `Catalyst-Note: -1 …`,
+`Catalyst-Warning: 0 [<subject>] …` and `Catalyst-Break: 1 [<subject>] …` trailers, and a person's `Catalyst-Ack: …`.
+The journal records them in `signal` entries (`commit`, `signals`: each `kind`, `level`, `subject`, `text`) and their
+settlement in `settle` entries (`settles`: each `commit`, `index`, `how`, `by`).
+
 Grants come from the provider's token, never from the criterion:
 `cmd:<command>` allows that command, `cmd:*` every one, and
 `reconcile:<level>` sets the reconciliation level (`full`, `propose`;

@@ -31,9 +31,10 @@ FULL_SHAPE = re.compile(
     r"^(?:[A-Z][A-Z0-9]*-\d{6}(?:-[A-Za-z0-9]{8})?|[a-z]+-[A-Z][A-Z0-9]*(?:\.[A-Z][A-Z0-9]*)?-\d{6}(?:-[A-Za-z0-9]{8})?)$"
 )
 HOOK = """#!/usr/bin/env python3
-# Installed by `catalyst hook install`: every commit cites an artifact or rule ID,
-# or is marked `chore:` (catalyst trace) — checked by each deployment whose files
-# it changes. Bypass once with `git commit --no-verify`.
+# Installed by `catalyst hook install`: catalyst's signals (a commit-note, its
+# warnings and breaks) written into each source commit's message by each
+# deployment whose files it changes; only a break stops a holder of the rule
+# grant. Bypass once with `git commit --no-verify`.
 import os
 import subprocess
 import sys
@@ -117,6 +118,10 @@ def check_message(message: str, corpus: Corpus | None, prefixes: tuple[str, ...]
         return "empty message"
     if prefix_re(prefixes).match(lines[0]):
         return None
+    from catalyst.signals import parse
+
+    if any(s.kind == "note" for s in parse(message)):
+        return None  # its commit-note traces it: the source's monitor onboards it (fw-STRUCTURE-000035)
     mark = f" (or mark it `{prefixes[0]}`)" if prefixes else ""
     tokens = cited(message)
     if corpus is None:

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cantica-tech/catalyst/spec/gate-proposals.schema.json",
+  "title": "catalyst gate proposals",
+  "description": "What `catalyst gate --proposals --json` prints: each move a merge on the product's main branch proposes for an artifact its commits cite, by the pull-request propose rules, and that its owner has not settled (gate ii of design 35 §4, fw-STRUCTURE-000031; catalyst >= 0.126.0, REQ-000125). Nothing moves until the owner confirms it.",
+  "type": "object",
+  "required": ["proposals"],
+  "additionalProperties": false,
+  "properties": {
+    "proposals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["merge", "subject", "artifact", "type", "status", "to", "rule", "owner", "settle"],
+        "additionalProperties": false,
+        "properties": {
+          "merge": { "type": "string", "description": "The merge commit, in full." },
+          "subject": { "type": "string", "description": "The merge commit's subject." },
+          "artifact": { "type": "string", "description": "The cited artifact's full ID." },
+          "type": { "type": "string" },
+          "status": { "type": "string", "description": "Its Status now." },
+          "to": { "type": "string", "description": "The state the merge proposes." },
+          "rule": { "type": "string", "description": "The propose rule's id." },
+          "owner": { "type": ["string", "null"], "description": "Who confirms or declines it: the artifact's Assignee, else who signed it." },
+          "settle": { "type": "array", "items": { "type": "string" }, "description": "The commands that settle it: confirm (`status set`), decline (`gate --decline`)." }
+        }
+      }
+    }
+  }
+}

@@ -25,7 +25,11 @@
         "analysis",
         "approval",
         "proposal",
-        "overdue"
+        "overdue",
+        "merge-proposal",
+        "commit-warning",
+        "commit-break",
+        "criterion-behind"
       ],
       "properties": {
         "unrecorded-commit": {
@@ -55,6 +59,22 @@
         "overdue": {
           "type": "integer",
           "minimum": 0
+        },
+        "merge-proposal": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "commit-warning": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "commit-break": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "criterion-behind": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "additionalProperties": false
@@ -80,7 +100,11 @@
             "analysis",
             "approval",
             "proposal",
-            "overdue"
+            "overdue",
+            "merge-proposal",
+            "commit-warning",
+            "commit-break",
+            "criterion-behind"
           ]
         },
         "id": {
@@ -92,7 +116,7 @@
         },
         "evidence": {
           "type": "object",
-          "description": "What the item rests on. A commit: `commit`, `author`, `files` (each `path`, `before`, `after`). A change: `path`. A case: `status`, `entity`. An analysis: `status`, `scope`. An approval: `gate`, `role`, `approvals` (how many the gate asks), `counted` (who approved the current version, each counting), `missing`, `version` (the blob of the entity's file). A proposal: `status`, `entity`, `path` (the entity's file), `base` (its blob when proposed), `proposed` (the proposed content's blob), `author` (who wrote the proposed version). An overdue entity (catalyst >= 0.104.0): `status`, `field` (the date field its type's `due` reads), `due` (YYYY-MM-DD), `days` (how many past it), `escalate_to` (the role its governing workflow escalates to, or null).",
+          "description": "What the item rests on. A commit: `commit`, `author`, `files` (each `path`, `before`, `after`). A change: `path`. A case: `status`, `entity`. An analysis: `status`, `scope`. An approval: `gate`, `role`, `approvals` (how many the gate asks), `counted` (who approved the current version, each counting), `missing`, `version` (the blob of the entity's file). A proposal: `status`, `entity`, `path` (the entity's file), `base` (its blob when proposed), `proposed` (the proposed content's blob), `author` (who wrote the proposed version). An overdue entity (catalyst >= 0.104.0): `status`, `field` (the date field its type's `due` reads), `due` (YYYY-MM-DD), `days` (how many past it), `escalate_to` (the role its governing workflow escalates to, or null). A move a merge proposes (catalyst >= 0.126.0, design 35 §4): `merge` (the merge commit), `subject`, `status` (the artifact's now), `to` (the state proposed), `rule` (the propose rule's id), `owner` (who confirms or declines it, or null). A commit's warning or break (catalyst >= 0.126.0, fw-STRUCTURE-000036): `commit`, `index`, `kind`, `level` (0 or 1), `subject` (the rule or ID it is about, or null), `text`, `recorded_by` (who monitored it). The criterion behind its shared copy, as last fetched (catalyst >= 0.126.0): `behind` (commits), `branch`, `rules` (each `id` and its `change`: created, amended, retired), `settled` (the source commits whose signals were settled).",
           "properties": {
             "commit": {
               "type": "string"

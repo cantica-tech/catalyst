@@ -1,11 +1,11 @@
 {
   "version": "1.0",
-  "timestamp": "2026-10-16T17:58:04+00:00",
+  "timestamp": "2026-11-29T15:42:49+00:00",
   "measurements": [
     {
       "name": "framework/kernel/INVARIANTS.md",
-      "bytes": 2537,
-      "tokens": 634,
+      "bytes": 2779,
+      "tokens": 694,
       "category": "grounding"
     },
     {
@@ -22,14 +22,14 @@
     },
     {
       "name": "spec: /check-rules",
-      "bytes": 2117,
-      "tokens": 529,
+      "bytes": 2255,
+      "tokens": 563,
       "category": "command-spec"
     },
     {
       "name": "spec: /create",
-      "bytes": 1228,
-      "tokens": 307,
+      "bytes": 1294,
+      "tokens": 323,
       "category": "command-spec"
     },
     {
@@ -64,32 +64,44 @@
     },
     {
       "name": "spec: /reconcile",
-      "bytes": 1520,
-      "tokens": 380,
+      "bytes": 1570,
+      "tokens": 392,
+      "category": "command-spec"
+    },
+    {
+      "name": "spec: /review-changes",
+      "bytes": 1599,
+      "tokens": 399,
       "category": "command-spec"
     },
     {
       "name": "spec: /role",
-      "bytes": 1444,
-      "tokens": 361,
+      "bytes": 1160,
+      "tokens": 290,
+      "category": "command-spec"
+    },
+    {
+      "name": "spec: /rule",
+      "bytes": 1681,
+      "tokens": 420,
       "category": "command-spec"
     },
     {
       "name": "spec: /run-analysis",
-      "bytes": 2304,
-      "tokens": 576,
+      "bytes": 2405,
+      "tokens": 601,
       "category": "command-spec"
     },
     {
       "name": "spec: /share",
-      "bytes": 3239,
-      "tokens": 809,
+      "bytes": 3309,
+      "tokens": 827,
       "category": "command-spec"
     },
     {
       "name": "spec: /status",
-      "bytes": 1269,
-      "tokens": 317,
+      "bytes": 1294,
+      "tokens": 323,
       "category": "command-spec"
     },
     {
@@ -100,8 +112,8 @@
     },
     {
       "name": "spec: /user",
-      "bytes": 2700,
-      "tokens": 675,
+      "bytes": 1642,
+      "tokens": 410,
       "category": "command-spec"
     },
     {
@@ -124,20 +136,20 @@
     },
     {
       "name": "framework/kernel/INVARIANTS.md",
-      "bytes": 2537,
-      "tokens": 634,
+      "bytes": 2779,
+      "tokens": 694,
       "category": "install"
     },
     {
       "name": "framework/kernel/INSTANTIATION-GUIDE.md",
-      "bytes": 5348,
-      "tokens": 1337,
+      "bytes": 5677,
+      "tokens": 1419,
       "category": "install"
     },
     {
       "name": "framework/kernel/INSTANTIATION-CHECKLIST.md",
-      "bytes": 1979,
-      "tokens": 494,
+      "bytes": 2074,
+      "tokens": 518,
       "category": "install"
     }
   ]

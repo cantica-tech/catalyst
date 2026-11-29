@@ -9,12 +9,13 @@ it. The active module may add up to three laws (`INVARIANTS.module.md`).
 
 - **L1 — Record every change, as it happens.** Every change to a governed
   file is journaled — who, why, which rules, content before and after — when
-  it is made, never reconstructed. Work done outside catalyst is adopted or
-  reverted.
+  it is made, never reconstructed. Source work done by hand is onboarded by
+  the source's monitor; other work outside catalyst is adopted or reverted.
 - **L2 — Ground every change.** Work traces to an artifact, the artifact to
-  a rule, the rule to a domain; a commit names its artifact or rule, or is a
-  `chore:` that changes no rule's behaviour. State the tier (chore, fix,
-  feature) first; escalate it if the work grows.
+  a rule, the rule to a domain; a commit names its artifact or rule, is a
+  `chore:` that changes no rule's behaviour, or carries catalyst's
+  commit-note. State the tier (chore, fix, feature) first; escalate it if
+  the work grows.
 - **L3 — Assent before push.** Nothing leaves the machine — push, share,
   pull request, publication — and no commit lands in a project without the
   user's explicit yes. A catalyst command that exits `3` is asking: show
@@ -22,7 +23,8 @@ it. The active module may add up to three laws (`INVARIANTS.module.md`).
 - **L4 — Humans decide, agents do the work.** A conflict, disputed version
   or rejected finding becomes a `RECON-` case for a human; the agent never
   resolves a merge, approves its own work or signs for someone else. Who
-  signs is verified, never guessed.
+  signs is verified, never guessed; a single-user criterion's jōshi alone
+  approves their own work, marked.
 - **L5 — The criterion lives outside the project.** A project holds
   `catalyst.toml` and nothing else of catalyst. Every agent, tool and machine
   finds the criterion with `catalyst where` and readies it with `catalyst
@@ -177,7 +179,13 @@ to the active module keeps a one-line placeholder here
   token's roles composed in the provider; a role's name grants nothing), and
   a disabled one; `catalyst.toml` `role_check = "warn"` makes it a warning.
   Reconciliation (INV-21) and the approval gates of `IAM/gates.json` add
-  their own checks (`Rules-of-Rules.md` §11). People are added, disabled and
+  their own checks (`Rules-of-Rules.md` §11). The one exception is a
+  **single-user** criterion (`fw-IDENTITY-000016`): its pointer names the
+  provider `jōshi` (the mode `duke`, `duchess` or `jōshi`), and its one
+  person, the jōshi, is the local account and machine the pointer binds,
+  verified by the operating system; they hold every grant, only they sign,
+  and their own approvals and acceptances count, marked
+  `single_user_assent`. People are added, disabled and
   granted in catalyst-users, never deleted; `catalyst user` and `catalyst
   role` refuse. The users, roles and groups templates only shape how people
   are shown. A retired `users.json` (`users.retired.json`) keeps who signed

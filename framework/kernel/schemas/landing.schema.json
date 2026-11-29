@@ -57,6 +57,7 @@
   },
   "properties": {
     "$schema": { "type": "string" },
+    "pull_requests": { "type": "boolean", "description": "Gate (i) of design 35 §4 (fw-STRUCTURE-000031): `true` (the default) lands the criterion's changes through pull requests; `false` lands what `catalyst criterion push` publishes straight on the shared branch once `catalyst check` and `criterion integrity` pass, with no pull request (a solo project). Every push still needs the owner's yes (L3)." },
     "policy": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,40}$", "description": "the kernel policy it started from (standard, open, reviewed, host), or the project's own name" },
     "target": {
       "type": "object",

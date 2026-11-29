@@ -1,0 +1,515 @@
+"""catalyst's signals in a source commit's message, and the review that writes them (fw-STRUCTURE-000035, 000036;
+ADR-000051, REQ-000129).
+
+A source commit carries, as git trailers of its message, one line each:
+
+    Catalyst-Note: -1 <what changed>
+    Catalyst-Warning: 0 [<rule or ID>] <why>
+    Catalyst-Break: 1 [<rule or ID>] <why>
+
+(the rule, gate rule or ID a warning or a break is about in brackets, when it names one), the number being the signal's value: a note informs (it is always written for a change to the source, so the
+criterion can onboard its files), a warning asks for a look, a break says a rule does not hold. catalyst writes and
+rewrites only its own trailers. `Catalyst-Ack: <why>` is a person's acknowledgement of a break they could settle and
+chose to commit anyway.
+
+The commit hook reviews the staged change deterministically (`review_staged`); the source's monitor (`catalyst
+monitor`, run by a Criterion Admin, an Admin or a single-user criterion's jōshi) onboards each new commit with its
+signals (`monitor`); a person holding the rule grant settles a warning or a break (`settle`).
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from catalyst.deployment import Deployment
+
+KINDS = {"note": ("Catalyst-Note", -1), "warning": ("Catalyst-Warning", 0), "break": ("Catalyst-Break", 1)}
+ACK = "Catalyst-Ack"
+TRAILER_RE = re.compile(r"^(Catalyst-(?:Note|Warning|Break)):\s*(-?\d+)\s*(.*)$")
+ACK_RE = re.compile(rf"^{ACK}:\s*(\S.*)$")
+SUBJECT_RE = re.compile(r"^\[([^\]\s]+)\]\s*(.*)$")
+RULE_GRANT = "rule"
+#: how many paths a note names before it says how many more
+NOTE_PATHS = 20
+
+
+@dataclass(frozen=True)
+class Signal:
+    kind: str  # note, warning, break
+    text: str
+    subject: str | None = None  # the rule or entity it is about, when it names one
+
+    @property
+    def level(self) -> int:
+        return KINDS[self.kind][1]
+
+    def trailer(self) -> str:
+        key, level = KINDS[self.kind]
+        about = f"[{self.subject}] " if self.subject else ""
+        return f"{key}: {level} {about}{self.text}".rstrip()
+
+    def as_dict(self) -> dict:
+        return {"kind": self.kind, "level": self.level, "subject": self.subject, "text": self.text}
+
+
+def parse(message: str) -> list[Signal]:
+    """The signals a message carries (its trailers, wherever they are)."""
+    out = []
+    by_key = {key: kind for kind, (key, _) in KINDS.items()}
+    for line in message.splitlines():
+        m = TRAILER_RE.match(line.strip())
+        if not m:
+            continue
+        rest = m.group(3).strip()
+        s = SUBJECT_RE.match(rest)
+        subject, text = (s.group(1), s.group(2)) if s and by_key[m.group(1)] != "note" else (None, rest)
+        out.append(Signal(by_key[m.group(1)], text, subject))
+    return out
+
+
+def acknowledged(message: str) -> str | None:
+    """A break's acknowledgement in the message (`Catalyst-Ack: <why>`), or None."""
+    for line in message.splitlines():
+        m = ACK_RE.match(line.strip())
+        if m:
+            return m.group(1).strip()
+    return None
+
+
+def with_signals(message: str, signals: list[Signal]) -> str:
+    """The message with catalyst's own trailers replaced by `signals`, before git's comment lines; the person's text,
+    their other trailers and an acknowledgement are kept."""
+    lines = message.splitlines()
+    comments_at = len(lines)
+    while comments_at > 0 and (lines[comments_at - 1].startswith("#") or not lines[comments_at - 1].strip()):
+        comments_at -= 1
+    body = [line for line in lines[:comments_at] if not TRAILER_RE.match(line.strip())]
+    while body and not body[-1].strip():
+        body.pop()
+    tail = lines[comments_at:]
+    trailers = [s.trailer() for s in signals]
+    if not trailers:
+        return "\n".join(body + tail) + "\n"
+    last = body[-1] if body else ""
+    joined = bool(body) and re.match(r"^[A-Za-z-]+: ", last) is not None  # an existing trailer block: join it
+    out = body + ([] if joined or not body else [""]) + trailers
+    return "\n".join(out + (["", *tail] if tail and tail[0].strip() else tail)) + "\n"
+
+
+# --- the deterministic review --------------------------------------------------------------------------------
+def _git(repo: Path, *args: str) -> str:
+    res = subprocess.run(["git", "-C", str(repo), *args], check=False, capture_output=True, text=True, encoding="utf-8")
+    return res.stdout if res.returncode == 0 else ""
+
+
+def _note(changes: list[tuple[str, str]]) -> Signal | None:
+    """The commit-note: the files added (+), changed (~) and deleted (-)."""
+    if not changes:
+        return None
+    mark = {"A": "+", "M": "~", "D": "-", "T": "~"}
+    shown = [f"{mark.get(status[:1], '~')}{path}" for status, path in changes[:NOTE_PATHS]]
+    more = f" (+{len(changes) - NOTE_PATHS} more)" if len(changes) > NOTE_PATHS else ""
+    return Signal("note", f"onboards {len(changes)} file(s): {', '.join(shown)}{more}")
+
+
+def _name_status(raw: str) -> list[tuple[str, str]]:
+    tokens = [t for t in raw.split("\0") if t]
+    out = []
+    i = 0
+    while i + 1 < len(tokens):
+        status = tokens[i]
+        if status[:1] in "RC" and i + 2 < len(tokens):  # renames and copies name two paths
+            out += [("D", tokens[i + 1]), ("A", tokens[i + 2])]
+            i += 3
+            continue
+        out.append((status, tokens[i + 1]))
+        i += 2
+    return out
+
+
+def governed(dep: Deployment, changes: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The changes to files the deployment governs (not a nested deployment's, not opted out)."""
+    from catalyst.scope import governs
+
+    return [(s, p) for s, p in changes if governs(dep.project_root, p)]
+
+
+def staged_changes(dep: Deployment) -> list[tuple[str, str]]:
+    """The staged changes the deployment governs, paths relative to its project root."""
+    raw = _git(dep.project_root, "diff", "--cached", "--name-status", "--relative", "-z")
+    return governed(dep, _name_status(raw))
+
+
+def commit_changes(dep: Deployment, sha: str) -> list[tuple[str, str]]:
+    """A commit's changes the deployment governs."""
+    raw = _git(
+        dep.project_root, "diff-tree", "--no-commit-id", "-r", "--name-status", "--relative", "-z", "--root", sha
+    )
+    return governed(dep, _name_status(raw))
+
+
+def findings(dep: Deployment, corpus, message: str, changes: list[tuple[str, str]]) -> list[Signal]:
+    """The deterministic review of a change and its message: the note, a cited ID resolving to nothing (a warning),
+    a cited artifact in a state a block rule of the pull-request gate forbids (a break)."""
+    from catalyst import pr_gates
+    from catalyst.trace import cited, resolves
+
+    out: list[Signal] = []
+    note = _note(changes)
+    if note:
+        out.append(note)
+    text = "\n".join(line for line in message.splitlines() if not TRAILER_RE.match(line.strip()))
+    all_ids = corpus.all_ids()
+    for token in dict.fromkeys(cited(text)):
+        if not resolves(corpus, token, all_ids):
+            out.append(Signal("warning", "is cited, but resolves to nothing in this deployment", token))
+    blocks = [r for r in pr_gates.rules(dep).block if r.check == "cited-state"]
+    for rule_id, why in pr_gates.breaches(dep, corpus, text, blocks):
+        out.append(Signal("break", why, rule_id))
+    return out
+
+
+def review_staged(dep: Deployment, corpus, message: str) -> list[Signal]:
+    """The signals the commit hook writes for the change being committed; none when it touches no governed file."""
+    changes = staged_changes(dep)
+    return findings(dep, corpus, message, changes) if changes else []
+
+
+def holds_rule_grant(user: dict | None) -> bool:
+    """Whether a signer may settle a break: `cmd:rule` or `cmd:*` (fw-IDENTITY-000017)."""
+    grants = {str(g)[4:] for g in (user or {}).get("grants") or [] if str(g).startswith("cmd:")}
+    return bool(grants & {RULE_GRANT, "*"})
+
+
+# --- the monitor -----------------------------------------------------------------------------------------------
+@dataclass
+class Onboarded:
+    sha: str
+    subject: str
+    signals: list[Signal] = field(default_factory=list)
+    entries: int = 0
+
+
+def may_monitor(dep: Deployment, user: dict) -> str | None:
+    """Why `user` may not monitor the source's git, or None: a Criterion Admin of it or an Admin (`cmd:*`), or, in a
+    single-user criterion, its jōshi (ADR-000051, decision 5)."""
+    from catalyst import joshi
+
+    if joshi.active(dep):
+        return None if joshi.assent(dep, user) else "in a single-user criterion only its jōshi monitors the source"
+    name = (dep.pointer or {}).get("project_name")
+    admin = "cmd:*" in (user.get("grants") or []) or (name and name in (user.get("administers") or []))
+    return None if admin else "only a Criterion Admin of this criterion, or an Admin, monitors its source's git"
+
+
+def pending(dep: Deployment) -> list:
+    """The source's commits after the baseline whose changes the journal does not record, oldest first."""
+    from catalyst import unrecorded
+
+    return sorted(unrecorded.since_baseline(dep), key=lambda c: c.time)
+
+
+def message_of(dep: Deployment, sha: str) -> str:
+    return _git(dep.project_root, "log", "-1", "--format=%B", sha)
+
+
+def monitor(dep: Deployment, corpus, as_user: str | None = None) -> list[Onboarded]:
+    """Onboard the source's new commits: each one adopted, its message's signals and the monitor's own findings
+    recorded in the entry (`signals`). Only for whoever `may_monitor` lets."""
+    from catalyst import journal, unrecorded
+    from catalyst.ids import resolve_signer
+
+    user = resolve_signer(dep, corpus, as_user, "journal")
+    why = may_monitor(dep, user)
+    if why:
+        raise journal.JournalError(why)
+    done = []
+    for commit in pending(dep):
+        message = message_of(dep, commit.sha)
+        carried = parse(message)
+        found = findings(dep, corpus, message, commit_changes(dep, commit.sha))
+        signals = carried + [f for f in found if f.kind != "note" and f not in carried]
+        if not any(s.kind == "note" for s in signals):
+            signals.insert(0, Signal("note", "onboarded by the monitor: the commit carried no note"))
+        entries = unrecorded.adopt(
+            dep,
+            [commit.sha],
+            [f"Onboard {commit.short} ({commit.subject[:60]}), made by hand: catalyst's source monitor"],
+            tier=_note_tier(dep),
+            as_user=as_user,
+        )
+        if entries:
+            _record_signals(dep, entries[-1], signals)
+        done.append(Onboarded(commit.sha, commit.subject, signals, len(entries)))
+    return done
+
+
+def _note_tier(dep: Deployment) -> str | None:
+    """The tier that needs no artifact (the module's chore)."""
+    from catalyst import tiers
+
+    return next((t.id for t in tiers.tiers_for(dep) if not t.needs_artifact), None)
+
+
+def _record_signals(dep: Deployment, entry: dict, signals: list[Signal]) -> None:
+    """The onboarding entry's signals, as a journal entry of their own pointing at the commit (entries are never
+    rewritten): the monitor's record of what the commit carries."""
+    from catalyst import journal
+
+    record = {
+        "timestamp": journal.now(),
+        "actor": entry.get("actor"),
+        "command": "catalyst monitor",
+        "action": "signal",
+        "artifact": f"commit {str(entry.get('commit', ''))[:10]}",
+        "targets": sorted({s.subject for s in signals if s.subject}),
+        "intent": [
+            f"what commit {str(entry.get('commit', ''))[:10]} carries: " + "; ".join(s.trailer() for s in signals)
+        ],
+        "files": [],
+        "commit": entry.get("commit"),
+        "signals": [s.as_dict() for s in signals],
+        "writer": f"catalyst/{journal.__version__}",
+    }
+    with journal.journal_lock(dep):
+        journal.write(dep, record)
+
+
+# --- what waits, and settling it -------------------------------------------------------------------------------
+@dataclass
+class Waiting:
+    commit: str
+    signal: Signal
+    index: int
+    recorded_by: str
+
+
+def recorded(dep: Deployment) -> list[Waiting]:
+    """Every warning and break the monitor recorded, and whether settled is left to `waiting`."""
+    from catalyst import journal
+
+    out = []
+    for _, entry, _ in journal.read(dep):
+        if not entry or entry.get("action") != "signal":
+            continue
+        for i, raw in enumerate(entry.get("signals") or []):
+            if not isinstance(raw, dict) or raw.get("kind") not in ("warning", "break"):
+                continue
+            sig = Signal(str(raw["kind"]), str(raw.get("text") or ""), raw.get("subject") or None)
+            out.append(Waiting(str(entry.get("commit") or ""), sig, i, str(entry.get("actor") or "")))
+    return out
+
+
+def settled(dep: Deployment) -> set[tuple[str, int]]:
+    from catalyst import journal
+
+    out = set()
+    for _, entry, _ in journal.read(dep):
+        if entry and entry.get("action") == "settle":
+            for s in entry.get("settles") or []:
+                if isinstance(s, dict):
+                    out.add((str(s.get("commit")), int(s.get("index", -1))))
+    return out
+
+
+def waiting(dep: Deployment) -> list[Waiting]:
+    """The warnings and breaks nobody settled."""
+    done = settled(dep)
+    return [w for w in recorded(dep) if (w.commit, w.index) not in done]
+
+
+HOW = ("code", "rule", "dismiss")
+
+
+def settle(
+    dep: Deployment,
+    corpus,
+    commit: str,
+    how: str,
+    intent: list[str],
+    by: str | None = None,
+    as_user: str | None = None,
+) -> dict:
+    """Settle a commit's warnings and breaks, journaled: `code` (the code was brought back in line, `by` the commit
+    that did it), `rule` (a rule was amended or created, `by` its ID: needs the rule grant), `dismiss` (not a real
+    break: needs the rule grant)."""
+    from catalyst import journal
+    from catalyst.ids import resolve_signer
+
+    if how not in HOW:
+        raise journal.JournalError(f"--how is one of {', '.join(HOW)}")
+    if not intent or not all(i.strip() for i in intent):
+        raise journal.JournalError("say why (--intent)")
+    open_ = [w for w in waiting(dep) if w.commit.startswith(commit)]
+    if not open_:
+        raise journal.JournalError(f"no warning or break waits for commit {commit}")
+    user = resolve_signer(dep, corpus, as_user, "journal")
+    if how in ("rule", "dismiss") and not holds_rule_grant(user):
+        raise journal.JournalError(
+            f"{user.get('git_username')} does not hold the rule grant (cmd:rule): only a holder settles by a rule "
+            "or dismisses (fw-IDENTITY-000017)"
+        )
+    entry = {
+        "timestamp": journal.now(),
+        "actor": str(user.get("git_username") or user.get("name")),
+        "command": "catalyst signal settle",
+        "action": "settle",
+        "artifact": f"commit {open_[0].commit[:10]}",
+        "targets": sorted({w.signal.subject for w in open_ if w.signal.subject} | ({by} if by else set())),
+        "intent": intent,
+        "files": [],
+        "settles": [{"commit": w.commit, "index": w.index, "how": how, **({"by": by} if by else {})} for w in open_],
+        "writer": f"catalyst/{journal.__version__}",
+    }
+    with journal.journal_lock(dep):
+        journal.write(dep, entry)
+    return entry
+
+
+# --- phase 2: the agent review --------------------------------------------------------------------------------
+#: how much of a commit's diff a review request carries
+DIFF_LIMIT = 60_000
+ID_RE = re.compile(
+    r"`([A-Za-z][A-Za-z0-9.]*-[A-Z0-9.]*-?\d{3,6}(?:-[A-Za-z0-9]{8})?|[A-Z][A-Z0-9]*-\d{6}-[A-Za-z0-9]{8})`"
+)
+
+
+def relevant_rules(dep: Deployment, corpus, paths: list[str]) -> list[str]:
+    """The rules the changed files serve, from their history: every journal entry that changed one of them, its
+    targets — a rule, the rules an artifact targets, the rules of a domain. Retired rules are left out."""
+    from catalyst import journal
+
+    targets: set[str] = set()
+    for _, entry, _ in journal.read(dep):
+        if not entry:
+            continue
+        touched = {str(f.get("path", "")) for f in entry.get("files") or [] if isinstance(f, dict)}
+        if any(t == p or t.endswith("/" + p) or t.endswith(":" + p) for t in touched for p in paths):
+            targets |= {str(t) for t in entry.get("targets") or []}
+    rules: set[str] = set()
+    for t in targets:
+        if t in corpus.rules:
+            rules.add(t)
+        elif t in corpus.artifacts:
+            art = corpus.artifacts[t][0]
+            rules |= {i for i in ID_RE.findall(str(art.get("Targets") or "")) if i in corpus.rules}
+        elif t in corpus.domains:
+            rules |= {r for r in corpus.rules if r.split("-")[1:2] == [t]}  # a rule's domain is in its ID
+    return sorted(r for r in rules if not corpus.rules[r][0].retired)
+
+
+def review_request(dep: Deployment, corpus, sha: str) -> dict:
+    """What an agent reviews a source commit with (`/review-changes`): the commit, its governed changes and diff, the
+    signals it already carries, and the rules its files serve with their text; with none known, the domains."""
+    from catalyst import views
+
+    full = _git(dep.project_root, "rev-parse", "--verify", f"{sha}^{{commit}}").strip()
+    if not full:
+        raise ValueError(f"no commit {sha} in the source")
+    changes = commit_changes(dep, full)
+    paths = [p for _, p in changes]
+    diff = _git(dep.project_root, "show", "--format=", "--no-color", "--relative", full, "--", *paths) if paths else ""
+    rules = []
+    for rid in relevant_rules(dep, corpus, paths):
+        shown = views.view(dep, corpus, rid)
+        rules.append(
+            {"id": rid, "title": shown.get("title"), "domain": shown.get("domain"), "text": shown.get("text") or ""}
+        )
+    return {
+        "commit": full,
+        "subject": _git(dep.project_root, "log", "-1", "--format=%s", full).strip(),
+        "author": _git(dep.project_root, "log", "-1", "--format=%an", full).strip(),
+        "changes": [{"status": s[:1], "path": p} for s, p in changes],
+        "diff": diff[:DIFF_LIMIT],
+        "truncated": len(diff) > DIFF_LIMIT,
+        "signals": [s.as_dict() for s in parse(message_of(dep, full))],
+        "rules": rules,
+        "domains": [] if rules else sorted(corpus.domains),
+    }
+
+
+def add(
+    dep: Deployment,
+    corpus,
+    sha: str,
+    kind: str,
+    text: str,
+    subject: str | None = None,
+    as_user: str | None = None,
+) -> dict:
+    """Record one warning or break found for a source commit after it was made (the agent review), journaled as a
+    `signal` entry; only for whoever monitors the source (`may_monitor`)."""
+    from catalyst import journal
+    from catalyst.ids import resolve_signer
+
+    if kind not in ("warning", "break"):
+        raise journal.JournalError("--kind is warning or break")
+    if not text.strip():
+        raise journal.JournalError("--text says what the change breaks or threatens")
+    full = _git(dep.project_root, "rev-parse", "--verify", f"{sha}^{{commit}}").strip()
+    if not full:
+        raise journal.JournalError(f"no commit {sha} in the source")
+    user = resolve_signer(dep, corpus, as_user, "journal")
+    why = may_monitor(dep, user)
+    if why:
+        raise journal.JournalError(why)
+    sig = Signal(kind, text.strip(), subject or None)
+    entry = {
+        "timestamp": journal.now(),
+        "actor": str(user.get("git_username") or user.get("name")),
+        "command": "/review-changes",
+        "action": "signal",
+        "artifact": f"commit {full[:10]}",
+        "targets": [subject] if subject else [],
+        "intent": [f"review of commit {full[:10]}: {sig.trailer()}"],
+        "files": [],
+        "commit": full,
+        "signals": [sig.as_dict()],
+        "writer": f"catalyst/{journal.__version__}",
+    }
+    with journal.journal_lock(dep):
+        journal.write(dep, entry)
+    return entry
+
+
+# --- phase 2: telling the others -------------------------------------------------------------------------------
+def incoming(dep: Deployment) -> dict | None:
+    """What the shared criterion has that this one lacks, as last fetched: how many commits, the rules created,
+    amended or retired (`/rule` entries) and the signals settled in them. None when there is nothing to bring in."""
+    import json as _json
+
+    from catalyst import criterion
+
+    wc = dep.root
+    branch = criterion.shared_branch(dep)
+    if not _git(wc, "rev-parse", "-q", "--verify", f"origin/{branch}").strip():
+        return None
+    behind = _git(wc, "rev-list", "--count", f"HEAD..origin/{branch}").strip()
+    if not behind or behind == "0":
+        return None
+    added = _git(wc, "diff", f"HEAD...origin/{branch}", "--", "development/journal", "development/journal.jsonl")
+    rules: dict[str, str] = {}
+    settled_commits: set[str] = set()
+    for line in added.splitlines():
+        if not line.startswith("+") or line.startswith("+++"):
+            continue
+        try:
+            entry = _json.loads(line[1:])
+        except ValueError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("command") == "/rule":
+            for t in entry.get("targets") or []:
+                rules[str(t)] = {"create": "created", "retire": "retired"}.get(str(entry.get("action")), "amended")
+        if entry.get("action") == "settle":
+            settled_commits |= {str(s.get("commit"))[:10] for s in entry.get("settles") or [] if isinstance(s, dict)}
+    return {
+        "behind": int(behind),
+        "branch": branch,
+        "rules": [{"id": r, "change": c} for r, c in sorted(rules.items())],
+        "settled": sorted(settled_commits),
+    }
