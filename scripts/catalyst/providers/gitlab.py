@@ -29,6 +29,7 @@ from catalyst.providers import (
     PULL_REQUESTS,
     REQUIRED_CHECKS,
     REVIEWS,
+    Merged,
     Opened,
     ProviderError,
 )
@@ -129,6 +130,21 @@ class GitLab(Hosted):
         sent = {"source_branch": head, "target_branch": base, "title": title, "description": body}
         data = self.call("POST", "/merge_requests", sent)
         return Opened(str(data["iid"]), str(data["web_url"]))  # type: ignore[index]
+
+    def merged_pull_requests(self, base: str, limit: int = 50) -> list[Merged]:
+        """The merge requests merged into `base` most recently, newest first; one squashed lands as its squash
+        commit, one merged as its merge commit, one fast-forwarded as its head."""
+        query = f"state=merged&target_branch={quote(base)}&order_by=updated_at&sort=desc&per_page={limit}"
+        found = self.call("GET", f"/merge_requests?{query}")
+        out = []
+        for mr in found if isinstance(found, list) else []:
+            landed = mr.get("squash_commit_sha") or mr.get("merge_commit_sha") or mr.get("sha")
+            if not landed:
+                continue
+            commits = self.call("GET", f"/merge_requests/{mr['iid']}/commits?per_page=100")
+            messages = tuple(str(c.get("message") or "") for c in (commits if isinstance(commits, list) else []))
+            out.append(Merged(str(mr["iid"]), str(mr["web_url"]), str(mr.get("title") or ""), str(landed), messages))
+        return out
 
     def pull_request_state(self, number: str) -> str:
         """`merged`, `closed` (closed or locked) or `open`."""

@@ -52,6 +52,18 @@ class CapabilityError(ProviderError):
 
 
 @dataclass(frozen=True)
+class Merged:
+    """A merged pull request: its `number`, `url`, `title`, the commit it landed as on its base (`merge`: a merge,
+    squash or rebase commit) and its own commits' `messages`."""
+
+    number: str
+    url: str
+    title: str
+    merge: str
+    messages: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Opened:
     """A pull request as the provider names it: its `number` (or what stands in for one) and its `url`."""
 
@@ -90,6 +102,10 @@ class Provider:
 
     def pull_request_state(self, number: str) -> str:
         """`open`, `merged` or `closed`."""
+        raise CapabilityError(self.name, PULL_REQUESTS)
+
+    def merged_pull_requests(self, base: str, limit: int = 50) -> list[Merged]:
+        """The pull requests merged into `base` most recently, newest first, at most `limit`."""
         raise CapabilityError(self.name, PULL_REQUESTS)
 
     def checks(self, head: str) -> str:

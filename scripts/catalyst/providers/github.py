@@ -26,10 +26,11 @@ from catalyst.providers import (
     PULL_REQUESTS,
     REQUIRED_CHECKS,
     REVIEWS,
+    Merged,
     Opened,
     ProviderError,
 )
-from catalyst.providers.rest import Hosted, Rest, combine
+from catalyst.providers.rest import Hosted, Rest, combine, quote
 
 #: github.com's REST root; `CATALYST_GITHUB_API` overrides it (a test server, an Enterprise Server's `/api/v3`).
 DEFAULT_API = "https://api.github.com"
@@ -148,6 +149,29 @@ class GitHub(Hosted):
         """Open a pull request from `head` into `base`."""
         data = self.call("POST", "/pulls", {"title": title, "head": head, "base": base, "body": body})
         return Opened(str(data["number"]), str(data["html_url"]))  # type: ignore[index]
+
+    def merged_pull_requests(self, base: str, limit: int = 50) -> list[Merged]:
+        """The pull requests merged into `base` most recently (closed ones never merged left out), newest first."""
+        found = self.call("GET", f"/pulls?state=closed&base={quote(base)}&sort=updated&direction=desc&per_page={limit}")
+        out = []
+        for pr in found if isinstance(found, list) else []:
+            if not pr.get("merged_at") or not pr.get("merge_commit_sha"):
+                continue
+            commits = self.call("GET", f"/pulls/{pr['number']}/commits?per_page=100")
+            messages = tuple(
+                str((c.get("commit") or {}).get("message") or "")
+                for c in (commits if isinstance(commits, list) else [])
+            )
+            out.append(
+                Merged(
+                    str(pr["number"]),
+                    str(pr["html_url"]),
+                    str(pr.get("title") or ""),
+                    str(pr["merge_commit_sha"]),
+                    messages,
+                )
+            )
+        return out
 
     def pull_request_state(self, number: str) -> str:
         """`merged`, `closed` or `open`."""

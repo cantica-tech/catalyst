@@ -3,7 +3,9 @@ for each artifact its commits cite, the move its `propose` rules give; the artif
 
 Merges are read from the product's branch history, which every provider has: each merge commit on the branch's
 first-parent line after the deployment's baseline (`journal_since`), its own commits being `<merge>^1..<merge>^2`.
-A squash or rebase merge leaves no merge commit: seeing those needs the provider's API (not read yet).
+A squash or rebase merge leaves no merge commit: on request (`catalyst gate --proposals --from-provider`), the
+product repository's provider lists the pull requests merged into the branch, each with its commits and the commit
+it landed as. The inbox and `check` never call the provider: they read the history alone.
 
 Nothing here moves anything (L4). A proposal is settled by its owner:
 
@@ -131,8 +133,11 @@ def owner_of(art) -> str | None:
     return None
 
 
-def proposals(dep: Deployment, corpus: Corpus, branch: str | None = None) -> list[Proposal]:
-    """Every move a merge on `branch` (the main branch by default) proposes and nobody has settled yet."""
+def proposals(dep: Deployment, corpus: Corpus, branch: str | None = None, provider=None) -> list[Proposal]:
+    """Every move a merge on `branch` (the main branch by default) proposes and nobody has settled yet. With
+    `provider` (the product repository's), the pull requests it lists as merged into that branch count too: a
+    squash or rebase merge leaves no merge commit, and only the provider knows its commits. One already in the
+    history is counted once; one that landed before the baseline, or whose commit this clone lacks, is left out."""
     from catalyst import pr_gates, unrecorded
     from catalyst.trace import cited
 
@@ -147,10 +152,18 @@ def proposals(dep: Deployment, corpus: Corpus, branch: str | None = None) -> lis
     since = unrecorded.baseline(dep)
     if since is not None and unrecorded.baseline_missing(dep):
         return []  # a shallow clone without the baseline: nothing can be read from it
+    target = branch or default_branch(repo)
+    landed = merges(repo, target, since)
+    if provider is not None and since is not None:
+        known = {sha for sha, _, _ in landed}
+        for m in reversed(provider.merged_pull_requests(target.removeprefix("origin/"))):
+            if m.merge in known or not _after(repo, since, m.merge):
+                continue
+            landed.append((m.merge, f"{m.title} (#{m.number})", list(m.messages)))
     settled_by_owner = declined(dep)
     all_ids = corpus.all_ids()
     out, seen = [], set()
-    for sha, subject, messages in merges(repo, branch or default_branch(repo), since):
+    for sha, subject, messages in landed:
         for message in messages:
             for token in cited(message):
                 art = pr_gates._artifact(corpus, token, all_ids)
@@ -170,9 +183,32 @@ def proposals(dep: Deployment, corpus: Corpus, branch: str | None = None) -> lis
     return out
 
 
-def find(dep: Deployment, corpus: Corpus, merge: str, artifact: str, branch: str | None = None) -> Proposal:
+def _after(repo, since: str, sha: str) -> bool:
+    """Whether commit `sha` is in this clone and came after the baseline `since` ("" : the whole history)."""
+    if proc.git(repo, "cat-file", "-e", f"{sha}^{{commit}}").returncode != 0:
+        return False  # not fetched: what it changed cannot be read here
+    if not since:
+        return True
+    return proc.git(repo, "merge-base", "--is-ancestor", since, sha).returncode == 0 and sha != since
+
+
+def product_provider(dep: Deployment):
+    """The product repository's provider (`origin`'s), for reading its merged pull requests."""
+    from catalyst import providers
+
+    url = proc.git(dep.project_root, "remote", "get-url", "origin").stdout.strip()
+    if not url:
+        raise providers.ProviderError("the product repository has no `origin` remote")
+    provider = providers.for_remote(url)
+    provider.require(providers.PULL_REQUESTS)
+    return provider
+
+
+def find(
+    dep: Deployment, corpus: Corpus, merge: str, artifact: str, branch: str | None = None, provider=None
+) -> Proposal:
     """The open proposal of `merge` (a sha or its prefix) about `artifact` (a full or short ID)."""
-    for p in proposals(dep, corpus, branch):
+    for p in proposals(dep, corpus, branch, provider):
         if p.merge.startswith(merge) and (p.artifact == artifact or p.artifact.startswith(artifact + "-")):
             return p
     raise MergeError(f"merge {merge} proposes nothing open about {artifact}")

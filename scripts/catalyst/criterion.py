@@ -837,9 +837,15 @@ def _land_directly(
     wc = dep.root
     tip = out(wc, "rev-parse", base) if base else ""
     res = run(
-        wc, "push", "-q", f"--force-with-lease=refs/heads/{branch}:{tip}", "--", "origin", f"HEAD:refs/heads/{branch}",
+        wc,
+        "push",
+        "-q",
+        f"--force-with-lease=refs/heads/{branch}:{tip}",
+        "--",
+        "origin",
+        f"HEAD:refs/heads/{branch}",
         check=False,
-    )  # fmt: skip
+    )
     if res.returncode != 0:
         said = (res.stderr or res.stdout).strip().splitlines()
         raise CriterionError(

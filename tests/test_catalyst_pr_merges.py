@@ -130,3 +130,37 @@ def test_no_baseline_no_proposal_and_a_bad_branch_says_why(merged, capsys):
     write(project / "app.catalyst", json.dumps({**pointer, "journal_since": ""}))
     assert main(["gate", "--proposals", "--branch", "no-such-branch"]) == 1
     assert "catalyst:" in capsys.readouterr().err
+
+
+class FakeProvider:
+    """A provider listing merged pull requests, as `merged_pull_requests` returns them."""
+
+    def __init__(self, merged):
+        self.merged, self.asked = merged, []
+
+    def merged_pull_requests(self, base, limit=50):
+        self.asked.append(base)
+        return self.merged
+
+
+def test_a_squash_merge_the_provider_lists_proposes_too_and_only_once(merged):
+    from catalyst.providers import Merged
+
+    project, item, merge = merged
+    (project / "squash.txt").write_text("squashed", encoding="utf-8")
+    _git(project, "add", "-A")
+    _git(project, "commit", "-q", "-m", "Squashed work (#7)")  # a squash commit: its message cites nothing
+    squash = _git(project, "rev-parse", "HEAD")
+    fake = FakeProvider(
+        [
+            Merged("7", "u7", "Squashed work", squash, (f"feat({item}): the squashed commit",)),
+            Merged("8", "u8", "Not fetched", "0" * 40, (f"feat({item}): unseen",)),
+            Merged("9", "u9", "Also a merge commit", merge, (f"feat({item}): counted once",)),
+        ]
+    )
+    dep = load(project)
+    found = pr_merges.proposals(dep, load_corpus(dep), provider=fake)
+    assert fake.asked == ["main"]
+    assert [p.merge for p in found] == [merge, squash]  # the merge commit once, then the squash
+    assert found[1].subject == "Squashed work (#7)"
+    assert pr_merges.proposals(dep, load_corpus(dep)) == found[:1]  # without the provider: the history alone

@@ -354,3 +354,53 @@ def test_forgejo_protects_by_creating_or_updating_its_rule():
     fj.protect("main", "catalyst")
     assert rec.calls[-1][:2] == ("PATCH", "/branch_protections/main")
     assert fj.archive() == "archived o/r" and rec.calls[-1][2] == {"archived": True}
+
+
+def test_each_hosted_provider_lists_its_merged_pull_requests_with_their_commits():
+    gh, _ = provider(
+        {
+            ("GET", "/pulls?state=closed&base=release%2F1&sort=updated&direction=desc&per_page=50"): (
+                200,
+                [
+                    {"number": 3, "html_url": "u3", "title": "Squashed", "merged_at": "t", "merge_commit_sha": "s3"},
+                    {"number": 4, "html_url": "u4", "title": "Closed unmerged", "merged_at": None},
+                ],
+            ),
+            ("GET", "/pulls/3/commits?per_page=100"): (200, [{"commit": {"message": "feat(REQ-000001): a"}}]),
+        }
+    )
+    assert gh.merged_pull_requests("release/1") == [
+        providers.Merged("3", "u3", "Squashed", "s3", ("feat(REQ-000001): a",))
+    ]
+    gl, _ = gitlab(
+        {
+            ("GET", "/merge_requests?state=merged&target_branch=main&order_by=updated_at&sort=desc&per_page=50"): (
+                200,
+                [{"iid": 5, "web_url": "w5", "title": "MR", "squash_commit_sha": "q5", "merge_commit_sha": None}],
+            ),
+            ("GET", "/merge_requests/5/commits?per_page=100"): (200, [{"message": "fix(BUG-000002): b"}]),
+        }
+    )
+    assert gl.merged_pull_requests("main") == [providers.Merged("5", "w5", "MR", "q5", ("fix(BUG-000002): b",))]
+    fj, _ = forgejo(
+        {
+            ("GET", "/pulls?state=closed&sort=recentupdate&limit=50"): (
+                200,
+                [
+                    {
+                        "number": 6,
+                        "html_url": "u6",
+                        "title": "On main",
+                        "merged": True,
+                        "base": {"ref": "main"},
+                        "merge_commit_sha": "m6",
+                    },
+                    {"number": 7, "html_url": "u7", "merged": True, "base": {"ref": "other"}, "merge_commit_sha": "m7"},
+                ],
+            ),
+            ("GET", "/pulls/6/commits?limit=100"): (200, [{"commit": {"message": "c"}}]),
+        }
+    )
+    assert fj.merged_pull_requests("main") == [providers.Merged("6", "u6", "On main", "m6", ("c",))]
+    with pytest.raises(providers.CapabilityError):
+        PlainGit("/srv/r.git").merged_pull_requests("main")
