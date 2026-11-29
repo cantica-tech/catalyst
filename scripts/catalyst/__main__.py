@@ -2986,17 +2986,17 @@ def cmd_members(args) -> int:
     from catalyst import serve
 
     dep = open_deployment(args)
-    from catalyst import joshi
-
-    if joshi.active(dep):
-        raise SystemExit(
-            "catalyst: this criterion is single-user (fw-IDENTITY-000016): its one member is its jōshi; "
-            "`catalyst identity multi` moves it to catalyst-users"
-        )
     if (dep.pointer or {}).get("share") != "serve":
         raise SystemExit(
             "catalyst: this criterion is not shared through a server, so it has admins only: members need its "
             "`catalyst serve` (design 32 §2.10)"
+        )
+    from catalyst import joshi
+
+    if joshi.active(dep):  # a single-user criterion is never served: this is a pointer edited by hand
+        raise SystemExit(
+            "catalyst: this criterion is single-user (fw-IDENTITY-000016): its one member is its jōshi; "
+            "`catalyst identity multi` moves it to catalyst-users"
         )
     client = serve.ServeShare(dep).client()
     try:

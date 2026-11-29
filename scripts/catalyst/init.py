@@ -443,6 +443,7 @@ def _install(req: InitRequest, created: list[Path]) -> list[str]:
     # --- who installs: catalyst-users' verified identity (design 29) ---------
     from catalyst import joshi
 
+    mode, joshi_signer = "", {}  # set for a single-user criterion only
     if req.mode:  # single-user: the local account is the jōshi (fw-IDENTITY-000016)
         if req.identity:
             raise InitError("a single-user criterion (--mode) has no catalyst-users: leave out --identity-issuer")

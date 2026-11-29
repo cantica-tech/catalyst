@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 
 import pytest
 
@@ -308,6 +309,11 @@ def test_the_inbox_says_the_criterion_is_behind_and_which_rules_changed(project)
     assert items[0]["settle"][0] == "catalyst share pull"
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="drives git with POSIX shell scripts as editor and hook; a real commit through the installed hook runs on "
+    "Windows in test_catalyst_scope",
+)
 def test_a_message_typed_in_the_editor_gets_catalysts_trailers_in_its_body(project, tmp_path):
     """End to end through git: the commit-msg hook runs on the message the person wrote in their editor (git's `#`
     comment lines included) and git keeps what the hook added (fw-STRUCTURE-000036)."""

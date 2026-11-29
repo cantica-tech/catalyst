@@ -331,7 +331,7 @@ def test_a_single_user_criterion_has_no_login_no_server_and_no_configure(deploym
     assert "identity multi" in capsys.readouterr().err
     assert main(["share", "create", "https://serve.example", "--driver", "serve", "--yes"]) == 1
     assert "never served" in capsys.readouterr().err
-    with pytest.raises(SystemExit, match="single-user"):
+    with pytest.raises(SystemExit, match="not shared through a server"):  # a single-user criterion is never served
         main(["members", "list"])
 
 

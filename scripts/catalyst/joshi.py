@@ -312,7 +312,7 @@ def single(dep: Deployment, mode: str, as_user: str | None = None, intent: list[
 
     mode = mode_of(mode)
     doc = pointer_of(dep)
-    if is_single(doc):
+    if doc is not None and is_single(doc):
         verify(doc, as_user)
         if doc.get("mode") == mode:
             return {"pointer": doc, "changed": False, "jōshi": doc["signer"]}
@@ -387,7 +387,7 @@ def multi(
     from catalyst.identity.provider import pointer_problems as users_problems
 
     doc = pointer_of(dep)
-    if not is_single(doc):
+    if doc is None or not is_single(doc):
         raise JoshiError("this criterion is already multi-user (`catalyst identity configure` changes its provider)")
     joshi = doc["signer"]
     verify(doc)
@@ -452,7 +452,7 @@ def rebind(dep: Deployment, new_account: bool = False, intent: list[str] | None 
     """Move the jōshi's binding to the account and machine running catalyst now, journaled with both. Another OS
     username needs `new_account`: the jōshi is tied to an account, and changing it is said outright."""
     doc = pointer_of(dep)
-    if not is_single(doc):
+    if doc is None or not is_single(doc):
         raise JoshiError("this criterion is multi-user: there is no jōshi to rebind")
     found = pointer_problems(doc)
     if found:
