@@ -103,12 +103,23 @@ def cmd_identity(args) -> int:
     from catalyst import journal, provider
 
     sub = args.identity_command
-    if sub != "configure" and getattr(args, "issuer", None):  # before any deployment, e.g. ahead of `catalyst init`
+    if sub in ("login", "logout", "whoami", "status") and getattr(args, "issuer", None):  # e.g. ahead of `init`
         doc = {"provider": "keycloak", "issuer": args.issuer.rstrip("/")}
         if args.client:
             doc["client"] = args.client
         return _identity_session(args, sub, doc, None)
     dep = open_deployment(args)
+    if sub in ("single", "multi", "rebind"):
+        return _identity_mode(args, sub, dep)
+    from catalyst import joshi
+
+    if joshi.active(dep) and sub in ("configure", "link"):
+        print(
+            "catalyst: this criterion is single-user (fw-IDENTITY-000016): `catalyst identity multi --issuer <url>` "
+            "moves it to catalyst-users",
+            file=sys.stderr,
+        )
+        return 1
     if sub == "link":
         try:
             entry = provider.link(dep, args.user, args.as_user)
@@ -177,7 +188,111 @@ def cmd_identity(args) -> int:
             file=sys.stderr,
         )
         return 1
+    if joshi.is_single(doc):
+        return _joshi_session(args, sub, doc, dep)
     return _identity_session(args, sub, doc, dep)
+
+
+def _identity_mode(args, sub: str, dep) -> int:
+    """`identity single|multi|rebind` (fw-IDENTITY-000016): move the criterion between single-user and multi-user,
+    or move the jōshi's binding to this account and machine; each journaled."""
+    from catalyst import joshi
+
+    try:
+        if sub == "single":
+            done = joshi.single(dep, args.mode, args.as_user, args.intent)
+            j = done["jōshi"]
+            if not done["changed"]:
+                print(f"already single-user ({done['pointer']['mode']}): the jōshi is {j['username']}")
+                return 0
+            print(
+                f"single-user ({done['pointer']['mode']}): {j['username']} (userid {j['userid']}) is the jōshi, tied "
+                f"to {joshi.describe(done['pointer']['binding'])}"
+            )
+            if done.get("history"):
+                print(f"kept as history, signing no more: {', '.join(done['history'])}")
+            return 0
+        if sub == "multi":
+            done = joshi.multi(dep, args.issuer, args.provider, args.client, args.catalyst_client, args.intent)
+            print(
+                f"multi-user: the jōshi {done['jōshi']['username']} signs as {done['as']} and keeps userid "
+                f"{done['jōshi']['userid']}"
+            )
+            print(
+                "Next, in catalyst-users: make them this criterion's admin "
+                f"(`catalyst-users criteria add {done['project']} --admin {done['as']}`) and provision the roles "
+                "(`catalyst role document`); grants now come from the provider."
+            )
+            return 0
+        done = joshi.rebind(dep, args.new_account, args.intent)
+        if not done["changed"]:
+            print(f"the jōshi is already bound here: {joshi.describe(done['binding'])}")
+            return 0
+        print(f"the jōshi moved from {joshi.describe(done['was'])} to {joshi.describe(done['binding'])}")
+        return 0
+    except joshi.JoshiError as exc:
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return 1
+
+
+def _joshi_session(args, sub: str, doc: dict, dep) -> int:
+    """login, logout, status and whoami in a single-user criterion: there is no login; the jōshi is the local
+    account and machine the pointer binds (fw-IDENTITY-000016)."""
+    from catalyst import joshi, provider
+
+    binding = doc.get("binding") or {}
+    if sub in ("login", "logout"):
+        print(
+            f"this criterion is single-user ({doc.get('mode')}): there is no login; its jōshi is "
+            f"{joshi.describe(binding)}, verified by the operating system"
+        )
+        return 1 if sub == "login" else 0
+    try:
+        differs = joshi.mismatch(binding)
+    except joshi.JoshiError as exc:
+        differs = [str(exc)]
+    if sub == "status":
+        out = {
+            "provider": joshi.PROVIDER,
+            "mode": doc.get("mode"),
+            "jōshi": (doc.get("signer") or {}).get("username"),
+            "bound_to": joshi.describe(binding),
+            "here": not differs,
+            "since": doc.get("since"),
+        }
+        if differs:
+            out["differs"] = differs
+        if args.json:
+            print(json.dumps(out, ensure_ascii=False))
+        else:
+            said = "this account and machine" if not differs else f"not here: {'; '.join(differs)}"
+            print(
+                f"single-user ({out['mode']}); jōshi: {out['jōshi']}; bound to {out['bound_to']} ({said}); "
+                f"since {out['since']}"
+            )
+        return 0
+    try:
+        user = provider.signer(dep, getattr(args, "as_user", None))
+    except provider.ProviderError as exc:
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return 1
+    out = {
+        "username": user["git_username"],
+        "name": user["name"],
+        "userid": user.get("userid") or None,
+        "mode": doc.get("mode"),
+        "roles": list(user.get("roles") or []),
+        "grants": list(user.get("grants") or []),
+        "reconciliation": user.get("reconciliation") or "none",
+        "administers": list(user.get("administers") or []),
+        "bound_to": joshi.describe(binding),
+    }
+    if args.json:
+        print(json.dumps(out, ensure_ascii=False))
+    else:
+        for key, value in out.items():
+            print(f"{key}: {', '.join(value) if isinstance(value, list) else value}")
+    return 0
 
 
 def _login_credentials(args) -> tuple[str, str]:
@@ -1133,13 +1248,125 @@ def _module_command(args, dep) -> int:
     return 1 if args.module_command == "verify" and bad else 0
 
 
+def cmd_monitor(args) -> int:
+    """`catalyst monitor` (fw-STRUCTURE-000035): onboard the source's new commits with their signals; a Criterion
+    Admin's, an Admin's or a single-user criterion's jōshi's only."""
+    from catalyst import journal, signals
+    from catalyst.corpus import load_corpus
+    from catalyst.ids import IdError
+
+    dep = open_deployment(args)
+    try:
+        done = signals.monitor(dep, load_corpus(dep), args.as_user)
+    except (journal.JournalError, IdError) as exc:
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        rows = [
+            {"commit": d.sha, "subject": d.subject, "entries": d.entries, "signals": [s.as_dict() for s in d.signals]}
+            for d in done
+        ]
+        print(json.dumps(rows, ensure_ascii=False), flush=True)
+    else:
+        if not done:
+            print("nothing to onboard: the journal records every source commit after the baseline")
+        for d in done:
+            print(f"onboarded {d.sha[:10]} {d.subject[:60]}")
+            for sig in d.signals:
+                print(f"  {sig.trailer()}")
+    if not (args.review and done):
+        return 0
+    reviewed = 0  # the agent reviews each onboarded commit's meaning (REQ-000129 phase 2), recording its findings
+    for d in done:
+        review = argparse.Namespace(
+            project=args.project,
+            working_copy=None,
+            agent=None,
+            command="review-changes",
+            arguments=[d.sha],
+            json=args.json,
+        )
+        if cmd_agent_run(review) == 0:
+            reviewed += 1
+        else:
+            print(f"catalyst: the review of {d.sha[:10]} did not finish (`catalyst agent runs`)", file=sys.stderr)
+    if not args.json:
+        print(f"reviewed {reviewed} of {len(done)} commit(s) with the agent (`catalyst signal list`)")
+    return 0
+
+
+def cmd_review(args) -> int:
+    """`catalyst review <commit>` (REQ-000129 phase 2): what an agent reviews a source commit with — its changes,
+    diff and signals, and the rules its files serve — read-only."""
+    from catalyst import signals
+    from catalyst.corpus import load_corpus
+
+    dep = open_deployment(args)
+    try:
+        found = signals.review_request(dep, load_corpus(dep), args.commit)
+    except ValueError as exc:
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(found, ensure_ascii=False))
+        return 0
+    print(f"{found['commit'][:10]} {found['subject']} ({found['author']})")
+    for c in found["changes"]:
+        print(f"  {c['status']} {c['path']}")
+    for s in found["signals"]:
+        print(f"  carries: {signals.Signal(s['kind'], s['text'], s['subject']).trailer()}")
+    print("rules its files serve: " + (", ".join(r["id"] for r in found["rules"]) or "none known"))
+    if found["domains"]:
+        print("domains to read: " + ", ".join(found["domains"]))
+    return 0
+
+
+def cmd_signal(args) -> int:
+    """`catalyst signal list|settle` (fw-STRUCTURE-000036): the warnings and breaks the monitor recorded, and settling
+    them."""
+    from catalyst import journal, signals
+    from catalyst.corpus import load_corpus
+    from catalyst.ids import IdError
+
+    dep = open_deployment(args)
+    if args.signal_command == "add":
+        try:
+            entry = signals.add(dep, load_corpus(dep), args.commit, args.kind, args.text, args.subject, args.as_user)
+        except (journal.JournalError, IdError) as exc:
+            print(f"catalyst: {exc}", file=sys.stderr)
+            return 1
+        print(f"recorded for {entry['commit'][:10]}: {signals.Signal(args.kind, args.text, args.subject).trailer()}")
+        return 0
+    if args.signal_command == "list":
+        found = signals.waiting(dep) if not args.all else signals.recorded(dep)
+        if args.json:
+            print(json.dumps([{"commit": w.commit, "index": w.index, **w.signal.as_dict()} for w in found]))
+            return 0
+        if not found:
+            print("no warning or break waits")
+        for w in found:
+            print(f"{w.commit[:10]}  {w.signal.trailer()}")
+        return 0
+    try:
+        entry = signals.settle(dep, load_corpus(dep), args.commit, args.how, args.intent or [], args.by, args.as_user)
+    except (journal.JournalError, IdError) as exc:
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return 1
+    print(f"settled ({args.how}): {len(entry['settles'])} signal(s) of commit {args.commit}")
+    return 0
+
+
 def cmd_inbox(args) -> int:
     """`inbox` (roadmap R5.7): what waits for a person, read-only."""
     from catalyst import inbox
     from catalyst.corpus import load_corpus
 
     dep = open_deployment(args)
-    found = inbox.inbox(dep, load_corpus(dep))
+    from catalyst import provider
+
+    doc = provider.pointer(dep)
+    snapshot = provider.read_snapshot(doc) if doc else None  # the reader's grants, read with no network
+    found = inbox.inbox(dep, load_corpus(dep), snapshot.get("grants") if snapshot else None)
     print(json.dumps(found, indent=2) if args.json else inbox.render(found), end="\n" if args.json else "")
     return 0
 
@@ -1848,16 +2075,17 @@ def cmd_gate(args) -> int:
 
 def _gate_proposals(args, dep, corpus) -> int:
     """`catalyst gate --proposals` and `--decline`: gate (ii) of design 35 §4 (`catalyst.pr_merges`)."""
-    from catalyst import pr_merges
+    from catalyst import pr_merges, providers
 
     try:
+        provider = pr_merges.product_provider(dep) if args.from_provider else None
         if args.decline:
             if not args.intent:
                 raise SystemExit("catalyst: --decline needs an --intent: why the move is declined")
             from catalyst.ids import resolve_signer
 
             merge, artifact = args.decline
-            proposal = pr_merges.find(dep, corpus, merge, artifact, args.branch)
+            proposal = pr_merges.find(dep, corpus, merge, artifact, args.branch, provider)
             signer = resolve_signer(dep, corpus, args.as_user, "gate")
             entry = pr_merges.decline(dep, corpus, proposal, signer, args.intent)
             print(
@@ -1866,8 +2094,8 @@ def _gate_proposals(args, dep, corpus) -> int:
                 else f"declined: merge {proposal.short} proposes {proposal.artifact} → {proposal.to} no more"
             )
             return 0
-        found = pr_merges.proposals(dep, corpus, args.branch)
-    except pr_merges.MergeError as exc:
+        found = pr_merges.proposals(dep, corpus, args.branch, provider)
+    except (pr_merges.MergeError, providers.ProviderError) as exc:
         print(f"catalyst: {exc}", file=sys.stderr)
         return 1
     if args.json:
@@ -1935,6 +2163,48 @@ def cmd_unrecorded(args) -> int:
     return 1 if found and (args.strict or unrecorded.level(dep) == "error") else 0
 
 
+def _commit_signals(dep, corpus, message_file: Path, prefixes: tuple[str, ...]) -> int:
+    """The commit hook's review (fw-STRUCTURE-000035, 000036): catalyst's signals written into the message — a
+    commit-note for any change to the source, its warnings and breaks — and the commit stopped only by a break, and
+    only for a signer holding the rule grant who did not acknowledge it (`Catalyst-Ack:`)."""
+    from catalyst import signals
+    from catalyst.trace import check_message
+
+    message = message_file.read_text(encoding="utf-8")
+    found = signals.review_staged(dep, corpus, message)
+    if found:
+        message = signals.with_signals(message, found)
+        message_file.write_text(message, encoding="utf-8")
+    elif check_message(message, corpus, prefixes):
+        return 0  # nothing of the source changed: nothing to note, nothing catalyst stops
+    breaks = [s for s in found if s.kind == "break"]
+    for s in found:
+        if s.kind != "note":
+            print(f"catalyst: commit-{s.kind}: {s.subject + ' ' if s.subject else ''}{s.text}", file=sys.stderr)
+    if not breaks:
+        return 0
+    try:
+        from catalyst import provider
+
+        user = provider.signer(dep)
+    except Exception:  # no verified identity: nobody here can settle the break, the message carries it
+        user = None
+    if not signals.holds_rule_grant(user) or signals.acknowledged(message):
+        print(
+            "catalyst: the commit goes through with its break recorded in the message, for the holders of the rule "
+            "grant to settle (`catalyst signal settle`)",
+            file=sys.stderr,
+        )
+        return 0
+    print(
+        "catalyst: commit stopped — it breaks a rule you can settle. Either change the code, or amend the rule or "
+        "create one (`/rule`), then commit again; or acknowledge the break with a `Catalyst-Ack: <why>` line in "
+        "the message.",
+        file=sys.stderr,
+    )
+    return 1
+
+
 def cmd_hook(args) -> int:
     from catalyst.check import hook_stop
 
@@ -1945,7 +2215,6 @@ def cmd_hook(args) -> int:
         return route(top, Path(os.path.abspath(args.message_file)), [sys.executable, sys.argv[0]])
     if args.hook_command == "commit-msg":
         from catalyst.corpus import load_corpus
-        from catalyst.trace import check_message
 
         try:
             hook_dep = open_deployment(args)
@@ -1959,40 +2228,7 @@ def cmd_hook(args) -> int:
             return 0  # a merge carries its parents' trace (as in `trace`)
         from catalyst.tiers import commit_prefixes
 
-        reason = check_message(Path(args.message_file).read_text(encoding="utf-8"), corpus, commit_prefixes(hook_dep))
-        if not reason:
-            from catalyst import unrecorded
-
-            dep = open_deployment(args)
-            missing = unrecorded.staged(dep) if unrecorded.baseline(dep) is not None else []
-            if missing:
-                paths = ", ".join(p for p, _, _ in missing[:5]) + (" ..." if len(missing) > 5 else "")
-                advice = (
-                    "Journal them first (`catalyst journal append --file <path>`), or record the "
-                    "commit afterwards with `catalyst journal adopt HEAD`."
-                )
-                if unrecorded.level(dep) == "error":
-                    print(
-                        f"catalyst: commit refused — {len(missing)} staged file(s) not recorded in the "
-                        f"journal: {paths}.\n{advice} Bypass once: git commit --no-verify.",
-                        file=sys.stderr,
-                    )
-                    return 1
-                print(
-                    f"catalyst: warning — {len(missing)} staged file(s) not recorded in the journal: "
-                    f"{paths}.\n{advice} (A warning during the beta; from format 1.0 this refuses "
-                    "the commit.)",
-                    file=sys.stderr,
-                )
-        if reason:
-            print(
-                f"catalyst: commit refused — {reason}.\nCite the artifact or rule this commit serves "
-                "(e.g. <PREFIX>-000012 or its full ID), or start the subject with `chore:` "
-                "if no rule's behaviour changes. Bypass once: git commit --no-verify.",
-                file=sys.stderr,
-            )
-            return 1
-        return 0
+        return _commit_signals(hook_dep, corpus, Path(args.message_file), commit_prefixes(hook_dep))
     if args.hook_command == "install":
         from catalyst import criterion as cr, trace
         from project_file import home
@@ -2003,8 +2239,9 @@ def cmd_hook(args) -> int:
         try:
             hook = trace.hook_path(dep.project_root)
             what = (
-                f"would write {hook}: the commit-msg hook (every commit cites an artifact or rule ID, or is "
-                f"`chore:`), run through {router or '.criterion/bin/catalyst.pyz'}; nothing else changes"
+                f"would write {hook}: the commit-msg hook (catalyst's signals written into each source commit's "
+                f"message: a commit-note, and its warnings and breaks; a break stops only a holder of the rule "
+                f"grant), run through {router or '.criterion/bin/catalyst.pyz'}; nothing else changes"
             )
             if not _assented(args, what, "Install the hook?", "writing into the repository's .git"):
                 return NEEDS_ASSENT
@@ -2388,6 +2625,15 @@ def cmd_share(args) -> int:
         print(f"token for {args.url} saved in {serve.save_token(args.url, token)}")
         return 0
     dep = open_deployment(args)
+    from catalyst import joshi
+
+    if args.share_command == "create" and args.driver == "serve" and joshi.active(dep):
+        print(
+            "catalyst: a single-user criterion is never served: `catalyst serve` is for several people "
+            "(fw-IDENTITY-000016); share it through git, or `catalyst identity multi` first",
+            file=sys.stderr,
+        )
+        return 1
     if args.share_command == "create":
         where = (
             args.url
@@ -2740,6 +2986,13 @@ def cmd_members(args) -> int:
     from catalyst import serve
 
     dep = open_deployment(args)
+    from catalyst import joshi
+
+    if joshi.active(dep):
+        raise SystemExit(
+            "catalyst: this criterion is single-user (fw-IDENTITY-000016): its one member is its jōshi; "
+            "`catalyst identity multi` moves it to catalyst-users"
+        )
     if (dep.pointer or {}).get("share") != "serve":
         raise SystemExit(
             "catalyst: this criterion is not shared through a server, so it has admins only: members need its "
@@ -2820,7 +3073,14 @@ def _init(args, kernel: Path) -> int:
             file=sys.stderr,
         )
         return EXIT_USAGE
+    if args.mode and args.identity_issuer:
+        print("catalyst: --mode (single-user) and --identity-issuer exclude each other", file=sys.stderr)
+        return EXIT_USAGE
     user = args.user or git_user_name(project)
+    if not user and args.mode:
+        from catalyst import joshi
+
+        user = joshi.local_account()["name"]
     if not user:
         print("catalyst: pass --user <name> (git config user.name is not set)", file=sys.stderr)
         return EXIT_USAGE
@@ -2845,7 +3105,8 @@ def _init(args, kernel: Path) -> int:
                 agent=args.agent,
                 userid=args.userid,
                 runtime=not args.no_runtime,
-                identity=_identity_doc(args),
+                identity=None if args.mode else _identity_doc(args),
+                mode=args.mode,
             )
         )
     except InitError as exc:
@@ -3151,6 +3412,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--identity-client", help="its public client with the device grant (default: catalyst-cli)")
     p.add_argument("--catalyst-client", help="the client whose roles are catalyst grants (default: catalyst)")
+    p.add_argument(
+        "--mode",
+        choices=["duke", "duchess", "jōshi", "joshi"],
+        help="single-user (fw-IDENTITY-000016): this machine's local account is the one person, the jōshi, with "
+        "every right; no catalyst-users",
+    )
     p.set_defaults(func=cmd_init)
 
     p = sub.add_parser("check", help="run every check: structure, chain, journal, indexes")
@@ -3253,6 +3520,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--branch", help="--proposals, --decline, --protect: the product branch (default: the main one)")
     p.add_argument("--yes", action="store_true", help="--protect: the user agreed (INV-4)")
+    p.add_argument(
+        "--from-provider",
+        action="store_true",
+        help="--proposals, --decline: also the pull requests the product's provider lists as merged (squash, rebase)",
+    )
     p.add_argument("--intent", action="append", help="--decline: why (repeatable; journaled)")
     p.add_argument("--as", dest="as_user", help="--decline: you, as logged in (fw-IDENTITY-000002)")
     p.add_argument("--json", action="store_true", help="machine-readable output")
@@ -3662,6 +3934,51 @@ def build_parser() -> argparse.ArgumentParser:
         q.add_argument("--intent", action="append", help="why (repeatable; journaled)")
         q.add_argument("--json", action="store_true")
         q.set_defaults(func=cmd_sync)
+
+    p = sub.add_parser(
+        "monitor",
+        help="onboard the source's new commits with their signals (a Criterion Admin's, an Admin's or the jōshi's)",
+    )
+    p.add_argument("--as", dest="as_user", help="you, as logged in: names only the verified identity")
+    p.add_argument(
+        "--review",
+        action="store_true",
+        help="then have the agent review each commit onboarded against the rules its files serve (/review-changes)",
+    )
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_monitor)
+
+    p = sub.add_parser("review", help="what an agent reviews a source commit with: its diff and the rules it serves")
+    p.add_argument("commit", help="the source commit")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_review)
+
+    p = sub.add_parser("signal", help="the commit-warnings and commit-breaks the monitor recorded, and settling them")
+    sg = p.add_subparsers(dest="signal_command", required=True)
+    q = sg.add_parser("list", help="the warnings and breaks nobody settled")
+    q.add_argument("--all", action="store_true", help="also the settled ones")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(func=cmd_signal)
+    q = sg.add_parser("add", help="record a warning or a break found for a commit after it was made (the review)")
+    q.add_argument("commit", help="the source commit")
+    q.add_argument("--kind", required=True, choices=["warning", "break"])
+    q.add_argument("--subject", help="the rule (or ID) it is about")
+    q.add_argument("--text", required=True, help="what the change breaks or threatens, and where")
+    q.add_argument("--as", dest="as_user", help="you, as logged in: names only the verified identity")
+    q.set_defaults(func=cmd_signal)
+    q = sg.add_parser("settle", help="settle a commit's warnings and breaks, journaled")
+    q.add_argument("commit", help="the source commit (a prefix of its sha)")
+    q.add_argument(
+        "--how",
+        required=True,
+        choices=["code", "rule", "dismiss"],
+        help="code: the code was brought back in line; rule: a rule was amended or created; dismiss: not a real "
+        "break (rule and dismiss need the rule grant)",
+    )
+    q.add_argument("--by", help="the commit that changed the code, or the rule amended or created")
+    q.add_argument("--intent", action="append", help="why (repeatable; journaled)")
+    q.add_argument("--as", dest="as_user", help="you, as logged in: names only the verified identity")
+    q.set_defaults(func=cmd_signal)
 
     p = sub.add_parser("inbox", help="what waits for a person, with its evidence and what settles it (read-only)")
     p.add_argument("--json", action="store_true")
@@ -4180,6 +4497,40 @@ def build_parser() -> argparse.ArgumentParser:
                 "--password-command", help="with --password: a command printing the password (run without a shell)"
             )
         q.set_defaults(func=cmd_identity, json=False)
+    q = ids_.add_parser(
+        "single",
+        help="make the criterion single-user (fw-IDENTITY-000016): you, an admin here, become its one person, the "
+        "jōshi, tied to this account and machine",
+    )
+    q.add_argument(
+        "--mode",
+        default="jōshi",
+        choices=["duke", "duchess", "jōshi", "joshi"],
+        help="the jōshi's title: duke, duchess or jōshi, the same role and rights (default: jōshi)",
+    )
+    q.add_argument("--as", dest="as_user", help="you, as logged in: names only the verified identity")
+    q.add_argument("--intent", action="append", help="why (repeatable; journaled)")
+    q.set_defaults(func=cmd_identity)
+    q = ids_.add_parser(
+        "multi",
+        help="move a single-user criterion to catalyst-users: the jōshi, logged in there, keeps their userid",
+    )
+    q.add_argument("--issuer", help="the provider's issuer URL (default: the pointer it had before single-user)")
+    q.add_argument("--provider", default="keycloak", choices=("keycloak", "static"), help="the catalyst-users backend")
+    q.add_argument("--client", help="the public client with the device grant (default: catalyst-cli)")
+    q.add_argument("--catalyst-client", help="the client whose roles are catalyst grants (default: catalyst)")
+    q.add_argument("--intent", action="append", help="why (repeatable; journaled)")
+    q.set_defaults(func=cmd_identity)
+    q = ids_.add_parser(
+        "rebind", help="tie a single-user criterion's jōshi to this account and machine (journaled, both named)"
+    )
+    q.add_argument(
+        "--new-account",
+        action="store_true",
+        help="this OS account has another username than the bound one: tie the criterion to it instead",
+    )
+    q.add_argument("--intent", action="append", help="why (repeatable; journaled)")
+    q.set_defaults(func=cmd_identity)
     q = ids_.add_parser("link", help="keep a retired user's userid as yours, once (migration 0.106.0)")
     q.add_argument("user", help="the retired user (name, username or userid), who must be you")
     q.add_argument("--as", dest="as_user", help="the tests' static backend: which declared person")

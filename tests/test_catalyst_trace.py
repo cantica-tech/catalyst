@@ -56,8 +56,8 @@ def test_trace_a_range_skips_merges(project):
 def test_commit_msg_hook_and_install(project, capsys):
     msg = project / "MSG"
     msg.write_text("Untraced\n", encoding="utf-8")
-    assert main(["hook", "commit-msg", str(msg)]) == 1
-    assert "commit refused" in capsys.readouterr().err
+    # nothing of the source staged: nothing to note, nothing stopped (fw-STRUCTURE-000035)
+    assert main(["hook", "commit-msg", str(msg)]) == 0
     msg.write_text("chore: fine\n", encoding="utf-8")
     assert main(["hook", "commit-msg", str(msg)]) == 0
     hook = install_hook(project)

@@ -39,6 +39,9 @@ KINDS = (
     "proposal",
     "overdue",
     "merge-proposal",
+    "commit-warning",
+    "commit-break",
+    "criterion-behind",
 )
 RECONCILIATION = "RECON"
 DECISIONS = ("accept", "accept-with-edits", "reject", "propose")
@@ -48,8 +51,10 @@ def _item(kind: str, item_id: str, title: str, evidence: dict, settle: list[str]
     return {"kind": kind, "id": item_id, "title": title, "evidence": evidence, "settle": settle}
 
 
-def inbox(dep: Deployment, corpus: Corpus) -> dict:
-    """`{items, counts}`: every item waiting, by kind in `KINDS` order."""
+def inbox(dep: Deployment, corpus: Corpus, grants: list[str] | None = None) -> dict:
+    """`{items, counts}`: every item waiting, by kind in `KINDS` order. With `grants` (the reader's, when known), the
+    commit-warnings and commit-breaks are listed only for a holder of the rule grant (fw-STRUCTURE-000036)."""
+    from catalyst import signals
     from catalyst.check import unrecorded_changes
 
     items = []
@@ -59,7 +64,12 @@ def inbox(dep: Deployment, corpus: Corpus) -> dict:
             "author": c.author,
             "files": [{"path": p, "before": b, "after": a} for p, b, a in c.changes],
         }
-        settle = [f"catalyst journal adopt {c.short} --intent <why>", f"git revert {c.short}"]
+        noted = any(s.kind == "note" for s in signals.parse(signals.message_of(dep, c.sha)))
+        settle = (
+            ["catalyst monitor (a Criterion Admin, an Admin, or the jōshi, onboards it)"]
+            if noted
+            else [f"catalyst journal adopt {c.short} --intent <why>", f"git revert {c.short}"]
+        )
         items.append(_item(KINDS[0], c.short, c.subject, evidence, settle))
     for path in unrecorded_changes(dep):
         settle = [f"catalyst journal append --file {path} --intent <why> …", "discard the change"]
@@ -121,6 +131,26 @@ def inbox(dep: Deployment, corpus: Corpus) -> dict:
         }
         title = f"merge {m.short} proposes {m.status or '?'} → {m.to} ({m.subject[:60]})"
         items.append(_item(KINDS[7], m.artifact, title, evidence, m.settle()))
+    if grants is None or signals.holds_rule_grant({"grants": grants}):
+        for w in signals.waiting(dep):
+            kind = KINDS[8] if w.signal.kind == "warning" else KINDS[9]
+            evidence = {"commit": w.commit, "index": w.index, **w.signal.as_dict(), "recorded_by": w.recorded_by}
+            title = f"{w.commit[:10]}: {w.signal.subject + ' ' if w.signal.subject else ''}{w.signal.text}"
+            settle = [
+                f"change the code, then catalyst signal settle {w.commit[:10]} --how code --by <commit> --intent <why>",
+                f"amend or create the rule (/rule), then catalyst signal settle {w.commit[:10]} --how rule --by <rule>",
+                f"catalyst signal settle {w.commit[:10]} --how dismiss --intent <why>",
+            ]
+            items.append(_item(kind, w.commit[:10], title, evidence, settle))
+    behind = None if dep.standalone else signals.incoming(dep)
+    if behind:  # the others are told once a settlement is published (fw-STRUCTURE-000036)
+        changed = ", ".join(f"{r['id']} {r['change']}" for r in behind["rules"])
+        title = f"the shared criterion has {behind['behind']} commit(s) this one lacks" + (
+            f": rules {changed}" if changed else ""
+        )
+        items.append(
+            _item(KINDS[10], behind["branch"], title, behind, ["catalyst share pull", "catalyst open --fetch"])
+        )
     counts = {kind: sum(1 for i in items if i["kind"] == kind) for kind in KINDS}
     return {"items": items, "counts": counts}
 
@@ -137,6 +167,9 @@ def render(found: dict) -> str:
         KINDS[5]: "proposals to decide",
         KINDS[6]: "overdue",
         KINDS[7]: "moves merges propose",
+        KINDS[8]: "commit-warnings to settle",
+        KINDS[9]: "commit-breaks to settle",
+        KINDS[10]: "your criterion is behind",
     }
     lines = []
     for kind in KINDS:

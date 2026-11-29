@@ -111,7 +111,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | Command | What it does | Options |
 |---|---|---|
 | `catalyst validate` | validate the traceability chain against the ETDs | `--json`, `--strict` |
-| `catalyst init` | install catalyst into this project (explicit only, INV-2) | `--agent`, `--at`, `--catalyst-client`, `--git-username`, `--identity-client`, `--identity-issuer`, `--kernel`, `--module`, `--module-dir`, `--name`, `--no-module`, `--no-runtime`, `--rule-doc`, `--test-locations`, `--user`, `--userid` |
+| `catalyst init` | install catalyst into this project (explicit only, INV-2) | `--agent`, `--at`, `--catalyst-client`, `--git-username`, `--identity-client`, `--identity-issuer`, `--kernel`, `--mode`, `--module`, `--module-dir`, `--name`, `--no-module`, `--no-runtime`, `--rule-doc`, `--test-locations`, `--user`, `--userid` |
 | `catalyst check` | run every check: structure, chain, journal, indexes | `--json`, `--strict` |
 | `catalyst hook stop` | end-of-turn hook: block the stop with the failures | `--format`, `--strict` |
 | `catalyst hook commit-msg <message_file>` | git commit-msg hook: the message must trace to the chain | `--route` |
@@ -122,7 +122,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst badge` | a README badge: an SVG of check's result or of the rules in use | `--metric`, `--out` |
 | `catalyst unrecorded <range>` | commits whose product changes the journal does not record | `--json`, `--strict` |
 | `catalyst trace <range>` | check that every commit in a range cites an artifact or rule ID | `--pattern-only` |
-| `catalyst gate <range>` | pull requests as gates: fail a range of commits that break the block rules (fw-STRUCTURE-000031) | `--as`, `--branch`, `--decline`, `--intent`, `--json`, `--proposals`, `--protect`, `--rules`, `--yes` |
+| `catalyst gate <range>` | pull requests as gates: fail a range of commits that break the block rules (fw-STRUCTURE-000031) | `--as`, `--branch`, `--decline`, `--from-provider`, `--intent`, `--json`, `--proposals`, `--protect`, `--rules`, `--yes` |
 | `catalyst recompose` | merge kernel/module template changes into the deployed documents, keeping local edits (three-way) | `--base-kernel`, `--base-module`, `--check`, `--force`, `--kernel`, `--module-dir` |
 | `catalyst spec <command> <part>` | print only what one command needs from CODE-OF-CONDUCT §4 | `--budget`, `--general`, `--json` |
 | `catalyst id next <prefix>` | next <PREFIX>-NNNNNN-<userid> for an entity type | `--as`, `--count`, `--json`, `--peek` |
@@ -158,6 +158,11 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst definition migrate <entity> <version>` | move definitions/<type>.md to a version that exists (INV-23) | `--as`, `--intent`, `--json`, `--kernel` |
 | `catalyst sync plan` | list what a sync would change, and the migrations to run | `--as`, `--base-kernel`, `--cli`, `--commands-dir`, `--intent`, `--json`, `--kernel`, `--module` |
 | `catalyst sync apply` | do the mechanical half of /sync-framework, then journal it | `--as`, `--base-kernel`, `--cli`, `--commands-dir`, `--intent`, `--json`, `--kernel`, `--module` |
+| `catalyst monitor` | onboard the source's new commits with their signals (a Criterion Admin's, an Admin's or the jōshi's) | `--as`, `--json`, `--review` |
+| `catalyst review <commit>` | what an agent reviews a source commit with: its diff and the rules it serves | `--json` |
+| `catalyst signal list` | the warnings and breaks nobody settled | `--all`, `--json` |
+| `catalyst signal add <commit>` | record a warning or a break found for a commit after it was made (the review) | `--as`, `--kind`, `--subject`, `--text` |
+| `catalyst signal settle <commit>` | settle a commit's warnings and breaks, journaled | `--as`, `--by`, `--how`, `--intent` |
 | `catalyst inbox` | what waits for a person, with its evidence and what settles it (read-only) | `--json` |
 | `catalyst impact <id>` | what an entity rests on and what rests on it, transitively (read-only) | `--depth`, `--down`, `--json`, `--up` |
 | `catalyst module list` | each installed module: id, version, source, commit, hash (no network) | `--json` |
@@ -219,6 +224,9 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst identity logout` | revoke your session and delete your tokens | `--client`, `--issuer` |
 | `catalyst identity whoami` | who catalyst-users says you are: userid, groups, roles, grants (verified now) | `--as`, `--client`, `--issuer`, `--json` |
 | `catalyst identity status` | the provider, whether you are logged in, and whether the provider confirms it when reachable | `--client`, `--issuer`, `--json` |
+| `catalyst identity single` | make the criterion single-user (fw-IDENTITY-000016): you, an admin here, become its one person, the jōshi, tied to this account and machine | `--as`, `--intent`, `--mode` |
+| `catalyst identity multi` | move a single-user criterion to catalyst-users: the jōshi, logged in there, keeps their userid | `--catalyst-client`, `--client`, `--intent`, `--issuer`, `--provider` |
+| `catalyst identity rebind` | tie a single-user criterion's jōshi to this account and machine (journaled, both named) | `--intent`, `--new-account` |
 | `catalyst identity link <user>` | keep a retired user's userid as yours, once (migration 0.106.0) | `--as` |
 | `catalyst userid gen` | draw a new unique userid (INV-26) | — |
 
@@ -758,7 +766,12 @@ or declines with `--decline <merge> <artifact> --intent <why>`, which
 journals the decision (`merge`, `merge_rule`, `merge_decision: declined`)
 so that merge never proposes it again; only the owner may decline. A
 proposal for an artifact already in that state, or closed, is not listed.
-A squash or rebase merge leaves no merge commit and is not seen yet.
+A squash or rebase merge leaves no merge commit: `--from-provider` (with
+`--proposals` or `--decline`) also reads the pull requests the product
+repository's provider lists as merged into the branch, each with its
+commits and the commit it landed as. One already in the history counts
+once; one that landed before the baseline, or whose commit this clone
+lacks, is left out. The inbox and `check` never call the provider.
 `--proposals --json` prints `spec/gate-proposals.schema.json`; the inbox
 lists the same moves (kind `merge-proposal`).
 
@@ -782,6 +795,54 @@ Actions `github.event.pull_request.base.sha` and `.head.sha`; on GitLab CI
 `CI_MERGE_REQUEST_DIFF_BASE_SHA` and `CI_COMMIT_SHA`; on Forgejo Actions
 the same expressions as GitHub's. Until it reports, every pull request
 waits on the check.
+
+### Hand-made source changes: commit signals, `catalyst monitor`, `catalyst signal`
+
+A person may add, change and delete the project's source files by hand (fw-STRUCTURE-000035, 000036, ADR-000051):
+only a change that breaks a rule stops a commit. The commit hook (`hook commit-msg`, installed by `hook install`)
+reviews the staged change in each deployment that governs a staged file — the source's, never the criterion's — and
+writes catalyst's signals into the message as git trailers, replacing only its own:
+
+```
+Catalyst-Note: -1 onboards 3 file(s): +src/new.py, ~src/app.py, -src/old.py
+Catalyst-Warning: 0 [ITEM-000999] is cited, but resolves to nothing in this deployment
+Catalyst-Break: 1 [no-finished-item] cites ITEM-000012-Ab3xR9pQ, which was Done
+```
+
+The number is the signal's value: a note (-1) informs, and is always written for a change to the source; a warning
+(0) asks for a look; a break (1) says a rule does not hold — here a block rule of the pull-request gate
+(`catalyst gate`). The subject a warning or a break is about is in brackets. A commit needs no ID and no `chore:`
+any more: its note traces it (`trace` and the gate's `cites` rule accept it). A break stops the commit only for a
+signer holding the rule grant (`cmd:rule`, the Tech Lead's by default; `cmd:*`), who is told the ways out — change
+the code, amend or create a rule (`/rule`) — or acknowledges it with a `Catalyst-Ack: <why>` line; anyone else
+commits with the break in the message. With nothing of the source staged, the hook writes nothing and lets the
+commit through.
+
+- `catalyst monitor [--as <user>] [--json]`: onboards the source's commits after the baseline that the journal does
+  not record — each one adopted (`journal adopt`, signed by whoever runs it, the commit's author kept as
+  `commit_author`) and a `signal` entry recording what it carries: its trailers and the monitor's own findings. In a
+  multi-user criterion only a Criterion Admin of it or an Admin runs it; in a single-user criterion its jōshi. Pull
+  the source first: it reads the checked-out history.
+- `catalyst signal list [--all] [--json]`: the warnings and breaks recorded and not settled (`--all`: also settled).
+- `catalyst signal settle <commit> --how code|rule|dismiss [--by <commit|rule>] --intent <why>`: settles a commit's
+  warnings and breaks, journaled (`settle` entries). `rule` (a rule was amended or created) and `dismiss` (not a real
+  break) need the rule grant.
+
+The inbox lists them as `commit-warning` and `commit-break`, for holders of the rule grant (the monitor, the Tech
+Leads) only; a commit carrying a note and not yet onboarded is an `unrecorded-commit` settled by `catalyst monitor`.
+**The agent review** (REQ-000129 phase 2): `catalyst review <commit> [--json]` prints what an agent judges a commit
+with — its governed changes and diff (the first 60,000 characters), the signals it carries, and the rules its files
+serve, found through their journal history (an entry that changed the file, its targets: a rule, an artifact's
+`Targets`, a domain's rules; retired rules left out), with their text; with none known, the domains to read
+(`spec/review.schema.json`). The kernel's `/review-changes <commit>` gives the agent its procedure: judge each change
+against each rule, record what it breaks with `catalyst signal add <commit> --kind break --subject <rule> --text
+"<what, file:line>"` (or `--kind warning`), never change code or rules, never settle. `catalyst monitor --review`
+runs it through `agent run` for each commit it onboards. `signal add` is for whoever monitors the source.
+
+**Telling the others**: the inbox's `criterion-behind` item, and the pull in `catalyst open`'s to-do (which session
+start prints), name what the shared criterion has that this one lacks as last fetched: how many commits, the rules
+created, amended or retired (`/rule` entries) and the commits whose signals were settled; `catalyst share pull`
+brings it in.
 
 ### `catalyst badge [--metric check|chain] [--out <file>]`
 
@@ -1190,6 +1251,54 @@ Who signs (design 29). A criterion holds no user or role registry:
 The OIDC code is catalyst-users' standard-library core, vendored under
 `scripts/catalyst/identity/` at a release (`VERSION`); it is changed there, then
 vendored again with `scripts/vendor_identity.py`.
+
+### Single-user criteria: the jōshi
+
+A criterion may be **single-user** (`fw-IDENTITY-000016`, ADR-000050): one
+person, the jōshi, holds every right in it, with no catalyst-users at all.
+The owner may call the mode `duke` or `duchess`: each is a proxy for the
+role `jōshi`, with the same rights. The jōshi is the local account running
+catalyst, verified by the operating system, and only on the account (its
+username, and its uid where the system has one) and the machine (a hash of
+its id) `IAM/identity.json` binds.
+
+- `catalyst init --mode duke|duchess|jōshi`: installs a single-user
+  criterion; the local account is its first signer and its jōshi.
+  `--identity-issuer` is refused with it.
+- `catalyst identity single [--mode <m>] [--as <user>] [--intent <why>]`:
+  makes a multi-user criterion single-user. The verified signer running
+  it, who must hold `cmd:*` there, becomes the jōshi and keeps their
+  userid; the others stay in the ledger as history and sign no more. The
+  pointer it replaces is kept as `previous`. On a single-user criterion it
+  changes only the title. Journaled.
+- `catalyst identity multi [--issuer <url>] [--provider keycloak]
+  [--client <id>] [--catalyst-client <id>] [--intent <why>]`: moves a
+  single-user criterion to catalyst-users, the previous pointer when no
+  issuer is given. The jōshi, verified here, logs in to the provider first
+  (`catalyst identity login --issuer <url>`); their provider identity keeps
+  the jōshi's userid, as the jōshi's own ledger line, or a new one that
+  `succeeds` it. An identity that already signs under another userid is
+  refused. Then make them the criterion's admin in catalyst-users. Journaled.
+- `catalyst identity rebind [--new-account] [--intent <why>]`: ties the
+  jōshi to the account and machine running catalyst now, journaled with both
+  bindings. Another OS username needs `--new-account`.
+
+While single-user: every signature is the jōshi's, with grants `cmd:*` and
+`reconcile:full`, the role `jōshi`, administering the criterion; on another
+account or machine nothing is signed (the refusal names `identity rebind`),
+and `--as` names only the jōshi. `catalyst approve` lets the jōshi approve
+their own version under any gate, whatever its role, and one such approval
+satisfies the gate; `catalyst reconcile <case> accept` lets them accept their
+own proposal. Both entries carry `single_user_assent: true` (law L4's
+single-user exception), and count for nothing once the criterion is
+multi-user. `catalyst check` reports, as errors, a malformed pointer and
+anyone else's journal entry or ledger line after the switch (`since`); it
+never checks the binding, so a CI runner checks the criterion anywhere.
+`identity login` has nothing to log in to (exit `1`), `logout` nothing to
+end; `status` and `whoami` show the mode and the binding; `identity
+configure` and `identity link` refuse (use `identity multi`); `share create
+--driver serve` and `members` refuse: a single-user criterion is never
+served.
 
 ### Approval gates: `approve`, `approvals`
 
@@ -2244,6 +2353,9 @@ What each command prints with `--json`, and the JSON Schema in `spec/` that desc
 | `catalyst definition migrate` | `spec/definition-migrate.schema.json` |
 | `catalyst sync plan` | `spec/sync-plan.schema.json` |
 | `catalyst sync apply` | `spec/sync-apply.schema.json` |
+| `catalyst monitor` | `spec/monitor.schema.json` |
+| `catalyst review` | `spec/review.schema.json` |
+| `catalyst signal list` | `spec/signals.schema.json` |
 | `catalyst inbox` | `spec/inbox.schema.json` |
 | `catalyst impact` | `spec/impact.schema.json` |
 | `catalyst module list` | `spec/module-list.schema.json` |
@@ -2309,6 +2421,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--identity-issuer` `IDENTITY_ISSUER` | catalyst-users: the provider's issuer URL people sign through (design 29); log in first with `catalyst identity login --issuer <url>` |
 |  | `--identity-client` `IDENTITY_CLIENT` | its public client with the device grant (default: catalyst-cli) |
 |  | `--catalyst-client` `CATALYST_CLIENT` | the client whose roles are catalyst grants (default: catalyst) |
+|  | `--mode` `MODE` | single-user (fw-IDENTITY-000016): this machine's local account is the one person, the jōshi, with every right; no catalyst-users (one of `duke`, `duchess`, `jōshi`, `joshi`) |
 | `catalyst check` | `--strict` | treat warnings as errors |
 |  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst hook stop` | `--strict` | block on warnings too, not only on errors |
@@ -2336,6 +2449,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--protect` | make the gate a required check (catalyst-gate) on the product's main branch, through its provider |
 |  | `--branch` `BRANCH` | --proposals, --decline, --protect: the product branch (default: the main one) |
 |  | `--yes` | --protect: the user agreed (INV-4) |
+|  | `--from-provider` | --proposals, --decline: also the pull requests the product's provider lists as merged (squash, rebase) |
 |  | `--intent` `INTENT` | --decline: why (repeatable; journaled) |
 |  | `--as` `AS_USER` | --decline: you, as logged in (fw-IDENTITY-000002) |
 |  | `--json` | machine-readable output |
@@ -2524,6 +2638,23 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--as` `AS_USER` | you, as logged in: names only the verified identity, never another person (fw-IDENTITY-000002) |
 |  | `--intent` `INTENT` | why (repeatable; journaled) |
 |  | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst monitor` | `--as` `AS_USER` | you, as logged in: names only the verified identity |
+|  | `--review` | then have the agent review each commit onboarded against the rules its files serve (/review-changes) |
+|  | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst review` | `<commit>` | the source commit |
+|  | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst signal list` | `--all` | also the settled ones |
+|  | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst signal add` | `<commit>` | the source commit |
+|  | `--kind` `KIND` | One of `warning`, `break` |
+|  | `--subject` `SUBJECT` | the rule (or ID) it is about |
+|  | `--text` `TEXT` | what the change breaks or threatens, and where |
+|  | `--as` `AS_USER` | you, as logged in: names only the verified identity |
+| `catalyst signal settle` | `<commit>` | the source commit (a prefix of its sha) |
+|  | `--how` `HOW` | code: the code was brought back in line; rule: a rule was amended or created; dismiss: not a real break (rule and dismiss need the rule grant) (one of `code`, `rule`, `dismiss`) |
+|  | `--by` `BY` | the commit that changed the code, or the rule amended or created |
+|  | `--intent` `INTENT` | why (repeatable; journaled) |
+|  | `--as` `AS_USER` | you, as logged in: names only the verified identity |
 | `catalyst inbox` | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst impact` | `<id>` | an artifact, a rule or a domain |
 |  | `--up` | only what it rests on |
@@ -2734,6 +2865,16 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 | `catalyst identity status` | `--issuer` `ISSUER` | a provider's issuer URL, outside any deployment (e.g. before `catalyst init`) |
 |  | `--client` `CLIENT` | with --issuer: its public client (default: catalyst-cli) |
 |  | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst identity single` | `--mode` `MODE` | the jōshi's title: duke, duchess or jōshi, the same role and rights (default: jōshi) (one of `duke`, `duchess`, `jōshi`, `joshi`; default `jōshi`) |
+|  | `--as` `AS_USER` | you, as logged in: names only the verified identity |
+|  | `--intent` `INTENT` | why (repeatable; journaled) |
+| `catalyst identity multi` | `--issuer` `ISSUER` | the provider's issuer URL (default: the pointer it had before single-user) |
+|  | `--provider` `PROVIDER` | the catalyst-users backend (one of `keycloak`, `static`; default `keycloak`) |
+|  | `--client` `CLIENT` | the public client with the device grant (default: catalyst-cli) |
+|  | `--catalyst-client` `CATALYST_CLIENT` | the client whose roles are catalyst grants (default: catalyst) |
+|  | `--intent` `INTENT` | why (repeatable; journaled) |
+| `catalyst identity rebind` | `--new-account` | this OS account has another username than the bound one: tie the criterion to it instead |
+|  | `--intent` `INTENT` | why (repeatable; journaled) |
 | `catalyst identity link` | `<user>` | the retired user (name, username or userid), who must be you |
 |  | `--as` `AS_USER` | the tests' static backend: which declared person |
 | `catalyst userid gen` | — | — |

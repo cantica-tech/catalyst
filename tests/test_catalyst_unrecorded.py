@@ -251,16 +251,16 @@ def test_adopt_a_range_in_order_keeps_the_chain(proj):
         u.adopt(dep, ["HEAD"], [])
 
 
-def test_commit_msg_hook_warns_in_the_beta_and_refuses_after(proj, capsys):
+def test_commit_msg_hook_notes_a_change_made_by_hand_and_lets_it_through(proj, capsys):
+    # a hand-made source change is onboarded by the source's monitor, never refused (fw-STRUCTURE-000035)
     write(proj / "src" / "hand.py", "x\n")
     git(proj, "add", "src/hand.py")
     msg = proj / "MSG"
     msg.write_text("chore: by hand\n", encoding="utf-8")
     assert main(["hook", "commit-msg", str(msg)]) == 0
-    assert "warning" in capsys.readouterr().err
+    assert "Catalyst-Note: -1 onboards 1 file(s): +src/hand.py" in msg.read_text(encoding="utf-8")
     set_pointer(proj, strict_journal=True)
-    assert main(["hook", "commit-msg", str(msg)]) == 1
-    assert "not recorded in the journal" in capsys.readouterr().err
+    assert main(["hook", "commit-msg", str(msg)]) == 0
     j.append(
         load(proj),
         j.AppendRequest(
