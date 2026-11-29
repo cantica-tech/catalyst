@@ -158,7 +158,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst definition migrate <entity> <version>` | move definitions/<type>.md to a version that exists (INV-23) | `--as`, `--intent`, `--json`, `--kernel` |
 | `catalyst sync plan` | list what a sync would change, and the migrations to run | `--as`, `--base-kernel`, `--cli`, `--commands-dir`, `--intent`, `--json`, `--kernel`, `--module` |
 | `catalyst sync apply` | do the mechanical half of /sync-framework, then journal it | `--as`, `--base-kernel`, `--cli`, `--commands-dir`, `--intent`, `--json`, `--kernel`, `--module` |
-| `catalyst monitor` | onboard the source's new commits with their signals (a Criterion Admin's, an Admin's or the jōshi's) | `--as`, `--json`, `--review` |
+| `catalyst monitor` | onboard the source's new commits with their signals (a Criterion Admin's, an Admin's or the jōshi's) | `--as`, `--branch`, `--json`, `--no-fetch`, `--review` |
 | `catalyst review <commit>` | what an agent reviews a source commit with: its diff and the rules it serves | `--json` |
 | `catalyst signal list` | the warnings and breaks nobody settled | `--all`, `--json` |
 | `catalyst signal add <commit>` | record a warning or a break found for a commit after it was made (the review) | `--as`, `--kind`, `--subject`, `--text` |
@@ -818,11 +818,12 @@ the code, amend or create a rule (`/rule`) — or acknowledges it with a `Cataly
 commits with the break in the message. With nothing of the source staged, the hook writes nothing and lets the
 commit through.
 
-- `catalyst monitor [--as <user>] [--json]`: onboards the source's commits after the baseline that the journal does
+- `catalyst monitor --branch <b> [--no-fetch] [--review] [--as <user>] [--json]`: onboards the commits of the source's
+  branch `<b>` — `origin`'s, fetched first (`--no-fetch`: as last fetched), when the source has it, else the local
+  branch; a branch is always named, and one that exists nowhere is refused — after the baseline that the journal does
   not record — each one adopted (`journal adopt`, signed by whoever runs it, the commit's author kept as
   `commit_author`) and a `signal` entry recording what it carries: its trailers and the monitor's own findings. In a
-  multi-user criterion only a Criterion Admin of it or an Admin runs it; in a single-user criterion its jōshi. Pull
-  the source first: it reads the checked-out history.
+  multi-user criterion only a Criterion Admin of it or an Admin runs it; in a single-user criterion its jōshi.
 - `catalyst signal list [--all] [--json]`: the warnings and breaks recorded and not settled (`--all`: also settled).
 - `catalyst signal settle <commit> --how code|rule|dismiss [--by <commit|rule>] --intent <why>`: settles a commit's
   warnings and breaks, journaled (`settle` entries). `rule` (a rule was amended or created) and `dismiss` (not a real
@@ -2638,7 +2639,9 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--as` `AS_USER` | you, as logged in: names only the verified identity, never another person (fw-IDENTITY-000002) |
 |  | `--intent` `INTENT` | why (repeatable; journaled) |
 |  | `--json` | machine-readable output (JSON on stdout) |
-| `catalyst monitor` | `--as` `AS_USER` | you, as logged in: names only the verified identity |
+| `catalyst monitor` | `--branch` `BRANCH` | the source's branch to monitor: origin's, fetched first, when it has it; else the local branch |
+|  | `--no-fetch` | read the branch as last fetched |
+|  | `--as` `AS_USER` | you, as logged in: names only the verified identity |
 |  | `--review` | then have the agent review each commit onboarded against the rules its files serve (/review-changes) |
 |  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst review` | `<commit>` | the source commit |

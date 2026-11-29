@@ -1257,7 +1257,7 @@ def cmd_monitor(args) -> int:
 
     dep = open_deployment(args)
     try:
-        done = signals.monitor(dep, load_corpus(dep), args.as_user)
+        done = signals.monitor(dep, load_corpus(dep), args.branch, args.as_user, fetch=not args.no_fetch)
     except (journal.JournalError, IdError) as exc:
         print(f"catalyst: {exc}", file=sys.stderr)
         return 1
@@ -3939,6 +3939,12 @@ def build_parser() -> argparse.ArgumentParser:
         "monitor",
         help="onboard the source's new commits with their signals (a Criterion Admin's, an Admin's or the jōshi's)",
     )
+    p.add_argument(
+        "--branch",
+        required=True,
+        help="the source's branch to monitor: origin's, fetched first, when it has it; else the local branch",
+    )
+    p.add_argument("--no-fetch", action="store_true", help="read the branch as last fetched")
     p.add_argument("--as", dest="as_user", help="you, as logged in: names only the verified identity")
     p.add_argument(
         "--review",

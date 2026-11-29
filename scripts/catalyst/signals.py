@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -205,20 +206,46 @@ def may_monitor(dep: Deployment, user: dict) -> str | None:
     return None if admin else "only a Criterion Admin of this criterion, or an Admin, monitors its source's git"
 
 
-def pending(dep: Deployment) -> list:
-    """The source's commits after the baseline whose changes the journal does not record, oldest first."""
+BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$")
+
+
+def branch_rev(dep: Deployment, branch: str, fetch: bool = True) -> str:
+    """The ref the monitor reads for the source's branch `branch`: `origin`'s, fetched first, when the source has
+    that remote and it has the branch; else the local branch. Refused when neither exists, or the name could be read
+    as an option or a range."""
+    from catalyst import journal
+
+    if not BRANCH_RE.match(branch) or ".." in branch:
+        raise journal.JournalError(f"{branch!r} is not a branch name")
+    root = dep.project_root
+    if fetch and _git(root, "remote", "get-url", "origin").strip():
+        done = subprocess.run(
+            ["git", "-C", str(root), "fetch", "-q", "origin", branch], check=False, capture_output=True, text=True
+        )
+        if done.returncode != 0:
+            print(f"catalyst: could not fetch {branch} from origin: {done.stderr.strip()}", file=sys.stderr)
+    for ref in (f"refs/remotes/origin/{branch}", f"refs/heads/{branch}"):
+        if _git(root, "rev-parse", "--verify", "-q", ref).strip():
+            return ref
+    raise journal.JournalError(f"no branch {branch} in the source, locally or at origin")
+
+
+def pending(dep: Deployment, rev: str = "HEAD") -> list:
+    """The source's commits after the baseline, in the history of `rev`, whose changes the journal does not record,
+    oldest first."""
     from catalyst import unrecorded
 
-    return sorted(unrecorded.since_baseline(dep), key=lambda c: c.time)
+    return sorted(unrecorded.since_baseline(dep, rev), key=lambda c: c.time)
 
 
 def message_of(dep: Deployment, sha: str) -> str:
     return _git(dep.project_root, "log", "-1", "--format=%B", sha)
 
 
-def monitor(dep: Deployment, corpus, as_user: str | None = None) -> list[Onboarded]:
-    """Onboard the source's new commits: each one adopted, its message's signals and the monitor's own findings
-    recorded in the entry (`signals`). Only for whoever `may_monitor` lets."""
+def monitor(dep: Deployment, corpus, branch: str, as_user: str | None = None, fetch: bool = True) -> list[Onboarded]:
+    """Onboard the source's new commits on `branch` (`branch_rev`: origin's, fetched, else the local one): each one
+    adopted, its message's signals and the monitor's own findings recorded in the entry (`signals`). Only for whoever
+    `may_monitor` lets."""
     from catalyst import journal, unrecorded
     from catalyst.ids import resolve_signer
 
@@ -226,8 +253,9 @@ def monitor(dep: Deployment, corpus, as_user: str | None = None) -> list[Onboard
     why = may_monitor(dep, user)
     if why:
         raise journal.JournalError(why)
+    rev = branch_rev(dep, branch, fetch)
     done = []
-    for commit in pending(dep):
+    for commit in pending(dep, rev):
         message = message_of(dep, commit.sha)
         carried = parse(message)
         found = findings(dep, corpus, message, commit_changes(dep, commit.sha))
