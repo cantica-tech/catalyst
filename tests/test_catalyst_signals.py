@@ -306,3 +306,44 @@ def test_the_inbox_says_the_criterion_is_behind_and_which_rules_changed(project)
     items = [i for i in inbox.inbox(dep, load_corpus(dep))["items"] if i["kind"] == "criterion-behind"]
     assert len(items) == 1 and f"rules {RULE} amended" in items[0]["title"]
     assert items[0]["settle"][0] == "catalyst share pull"
+
+
+def test_a_message_typed_in_the_editor_gets_catalysts_trailers_in_its_body(project, tmp_path):
+    """End to end through git: the commit-msg hook runs on the message the person wrote in their editor (git's `#`
+    comment lines included) and git keeps what the hook added (fw-STRUCTURE-000036)."""
+    import os
+    import sys
+    from pathlib import Path
+
+    project, _ = project
+    scripts = Path(__file__).resolve().parents[1] / "scripts"
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    hook = hooks / "commit-msg"
+    hook.write_text(
+        f"#!/bin/sh\nPYTHONPATH={scripts} CATALYST_ALLOW_STATIC_IDENTITY=1 exec {sys.executable} -m catalyst "
+        f'--project {project} hook commit-msg "$1"\n',
+        encoding="utf-8",
+    )
+    hook.chmod(0o755)
+    editor = tmp_path / "editor.sh"  # the person types a subject and a body, git's comments stay below
+    editor.write_text(
+        '#!/bin/sh\nprintf "Rework the parser by hand\\n\\nIt reads tabs now.\\n\\n$(cat "$1")\\n" > "$1.new" '
+        '&& mv "$1.new" "$1"\n',
+        encoding="utf-8",
+    )
+    editor.chmod(0o755)
+    _stage(project, "src/parser.py", "TAB = '\\t'\n")
+    env = {**os.environ, "GIT_EDITOR": str(editor)}
+    done = subprocess.run(
+        ["git", "-C", str(project), "-c", f"core.hooksPath={hooks}", "commit", "-q"],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert done.returncode == 0, done.stderr
+    message = git(project, "log", "-1", "--format=%B")
+    assert message.splitlines()[:3] == ["Rework the parser by hand", "", "It reads tabs now."]
+    assert "Catalyst-Note: -1 onboards 1 file(s): +src/parser.py" in message
+    assert "#" not in message  # git's comment lines are still cleaned up
