@@ -81,6 +81,12 @@ A product commit made for the change cites the artifact or rule it serves
   item from `/sync-framework` by recording its file path in the criterion's
   `.frozen` file. The command accepts one of four argument forms: an item
   ID, an item path, a type, or a template name.
+- `/rule create|amend|retire <rule-id|doc-prefix DOMAIN> …` — create a rule in its
+  document, amend its text or retire it in place; the only way a rule document
+  changes, under the rule grant (`cmd:rule`).
+- `/review-changes <commit>` — review a source commit made by hand against the
+  rules its files serve, recording what it breaks or threatens as commit-breaks
+  and commit-warnings; run by the source's monitor (`catalyst monitor --review`).
 - `/migrate-definition <entity-type> <version>` — the only way to move a
   deployed `definitions/<entity-type>.md` forward once it exists
   (`INVARIANTS.md` INV-23: ordinary `/sync-framework` never touches one
@@ -165,6 +171,28 @@ When the user enters `/freeze <item-id|item-path|type|template-name>`, run
 `catalyst freeze <item> --intent "<why>"`: it resolves the item to its path,
 lists it in the working copy's `.frozen` and journals it; `/sync-framework`
 then skips it until `catalyst unfreeze <item>` or a forced sync.
+
+When the user enters `/rule create <doc-prefix> <DOMAIN> <title>`, allocate
+the ID with `catalyst id next-rule <doc-prefix> <DOMAIN>`, write the rule as a
+heading in its document (`FORMAT.md` §5.2) with its text and a ❌ status, list it
+in `rules/rules.md`, then `catalyst journal append --command /rule --action
+create --artifact <rule-id> --target <rule-id> --file <the document> --file
+rules/rules.md --intent "<why>"`. `/rule amend <rule-id>` changes its text in
+place and journals it (`--action update`); `/rule retire <rule-id>` marks it 🗑
+in place, never deleting it (L7), naming what replaces it (`--action retire`).
+A signer without the rule grant is refused; a commit-break catalyst recorded
+for a source commit is then settled with `catalyst signal settle <commit> --how
+rule --by <rule-id>`.
+
+When the user enters `/review-changes <commit>`, run `catalyst review <commit>
+--json`: the commit's changes and diff, the signals it carries, and the rules
+its files serve, with their text (with none known, the domains to read). Judge
+each change against each rule's text: for one a change breaks, run `catalyst
+signal add <commit> --kind break --subject <rule-id> --text "<what, and
+file:line>"`; for one it may break, or code with no rule that should have one,
+`--kind warning`. Record nothing you are not sure of, never change the code or
+a rule, and never settle a signal: a person settles it (law L4). End by saying
+what you recorded, or that the commit breaks nothing you found.
 
 When the user enters `/migrate-definition <entity-type> <version>`, run
 `catalyst definition migrate <entity-type> <version> --kernel <framework/kernel

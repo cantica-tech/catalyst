@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cantica-tech/catalyst/spec/gate-rules.schema.json",
+  "title": "catalyst gate rules",
+  "description": "What `catalyst gate --rules --json` prints: the pull-request rules in force (design 35 §4, fw-STRUCTURE-000031), the installed modules' defaults overlaid by `IAM/gates.json`, each with where it comes from (catalyst >= 0.126.0, REQ-000125). It exits 1 while `problems` is not empty.",
+  "type": "object",
+  "required": ["block", "propose", "problems"],
+  "additionalProperties": false,
+  "properties": {
+    "block": {
+      "type": "array",
+      "description": "What fails a pull request (gate iii).",
+      "items": {
+        "type": "object",
+        "required": ["id", "check", "source", "types", "states"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "check": { "enum": ["cites", "cited-state"] },
+          "source": { "type": "string", "description": "`module:<id>` or `project`." },
+          "types": { "type": "array", "items": { "type": "string" }, "description": "Empty: any type." },
+          "states": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "propose": {
+      "type": "array",
+      "description": "What a merge proposes, for each cited artifact's owner to confirm (gate ii).",
+      "items": {
+        "type": "object",
+        "required": ["id", "type", "to", "source"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "type": { "type": "string" },
+          "to": { "type": "string" },
+          "source": { "type": "string", "description": "`module:<id>` or `project`." }
+        }
+      }
+    },
+    "problems": { "type": "array", "items": { "type": "string" } }
+  }
+}

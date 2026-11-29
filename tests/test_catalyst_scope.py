@@ -209,8 +209,13 @@ def test_the_installed_hook_routes_real_commits(monorepo):
 
     write(root / "inner" / "app" / "src" / "b.py", "# inner change\n")
     git(root, "add", "-A")
-    refused = commit("inner work without an ID")
-    assert refused.returncode != 0 and "commit refused" in refused.stderr
+    # no ID needed: the inner deployment writes its commit-note, and the source's monitor onboards it
+    # (fw-STRUCTURE-000035)
+    done = commit("inner work without an ID")
+    assert done.returncode == 0, done.stderr
+    assert "Catalyst-Note: -1 onboards 1 file(s): ~src/b.py" in git(root, "log", "-1", "--format=%B")
+    write(root / "inner" / "app" / "src" / "c.py", "# more\n")
+    git(root, "add", "-A")
     assert commit("ITEM-000001: inner work").returncode == 0  # resolves in the inner deployment
     write(root / "legacy" / "old.py", "# not governed\n")
     git(root, "add", "-A")

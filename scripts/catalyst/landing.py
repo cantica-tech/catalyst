@@ -24,7 +24,7 @@ from catalyst.deployment import Deployment
 LANDING = Path("IAM") / "landing.json"
 SCHEMA = "https://github.com/cantica-tech/catalyst/framework/kernel/schemas/landing.schema.json"
 NAME = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
-TOP = ("$schema", "policy", "target", "rules", "default")
+TOP = ("$schema", "policy", "target", "rules", "default", "pull_requests")
 MATCH = ("via", "who", "change", "types")
 VIA = ("agent", "person")
 CHANGES = ("unlinked", "linked", "proposal-accepted", "server")
@@ -118,6 +118,14 @@ def effective(dep: Deployment) -> tuple[dict, str]:
     if data is None:
         return policy(DEFAULT_POLICY), f"the kernel's {DEFAULT_POLICY} policy (no {LANDING.as_posix()})"
     return data, LANDING.as_posix()
+
+
+def pull_requests(dep: Deployment) -> bool:
+    """Gate (i) of design 35 §4 (fw-STRUCTURE-000031): whether the criterion's changes land through pull requests
+    (`true`, the default) or straight on the shared branch once `catalyst check` passes (`false`: a solo
+    project). A malformed value is never taken for `false`: `check` reports it and pull requests stay."""
+    data = _raw(dep) or {}
+    return data.get("pull_requests") is not False
 
 
 def _roles(dep: Deployment) -> set[str]:
@@ -240,6 +248,8 @@ def problems(dep: Deployment, corpus: Corpus | None = None) -> list[str]:
             out.append(f"{where}: no field {', '.join(sorted(extra))}")
         out += _match(where, rule.get("match"), dep, roles)
         out += _how(where, rule, roles)
+    if "pull_requests" in data and not isinstance(data["pull_requests"], bool):
+        out.append(f"{name}: `pull_requests` is true or false")
     default = data.get("default")
     if not isinstance(default, dict):
         out.append(f"{name}: `default` is an object (group, review, merge)")

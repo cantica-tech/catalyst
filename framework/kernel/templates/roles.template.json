@@ -15,7 +15,7 @@
     {
       "name": "Tech Lead / Architect",
       "id": "tech-lead",
-      "actions": ["approve rule changes and new domains", "vet a development artifact's rule target(s)", "/create", "/status", "/adopt", "/journal", "/freeze", "/migrate-definition", "/run-analysis", "/reconcile"],
+      "actions": ["approve rule changes and new domains", "vet a development artifact's rule target(s)", "/create", "/status", "/adopt", "/journal", "/freeze", "/migrate-definition", "/run-analysis", "/reconcile", "/rule"],
       "reconciliation": "full"
     },
     {

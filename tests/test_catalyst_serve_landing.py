@@ -265,3 +265,27 @@ def test_every_accepted_batch_is_held_and_the_import_is_not(repo):
         rows = c.execute("SELECT seq, landing FROM held ORDER BY seq").fetchall()
     assert rows and rows[0][1] == serve_landing.TAKEN_IN  # the first push, an import
     assert json.loads(json.dumps(_lander(app).list())) == []
+
+
+def test_the_landing_opens_on_any_hosted_provider_with_the_servers_token():
+    """fw-STRUCTURE-000030: GitLab and Forgejo are forges as GitHub is; each needs the server's token."""
+    for kind in ("gitlab", "forgejo"):
+        with pytest.raises(serve_landing.LandingError, match=f"the {kind} forge needs a token"):
+            serve_landing.HostForge(kind, "https://git.corp/o/r.git", "criterion", None)
+    calls = []
+
+    def fake(method, url, headers, body):
+        calls.append((method, url, headers["Authorization"]))
+        return 201, {"number": 4, "html_url": "http://localhost:3000/o/r/pulls/4"}
+
+    forge = serve_landing.HostForge(
+        "forgejo",
+        "http://localhost:3000/o/r.git",
+        "criterion",
+        "fj",
+        transport=fake,
+        api="http://localhost:3000/api/v1",
+    )
+    assert forge.open("landing/x", "t", "b").number == "4"
+    assert calls == [("POST", "http://localhost:3000/api/v1/repos/o/r/pulls", "token fj")]
+    assert serve_landing.FORGES == ("github", "gitlab", "forgejo", "git")

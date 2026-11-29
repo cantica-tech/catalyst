@@ -168,6 +168,9 @@ class ModuleManifest:
     required_paths: list[RequiredPath] = field(default_factory=list)
     roles: list[RoleGrant] = field(default_factory=list)
     tiers: list[Tier] = field(default_factory=list)  # empty: DEFAULT_TIERS
+    # design 35 §4: the module's default pull-request gate rules, `{"block": [...], "propose": [...]}` as declared;
+    # `catalyst.pr_gates` reads and checks them, and a project's `IAM/gates.json` overlays them
+    pull_requests: dict = field(default_factory=dict)
     # module v3 M4: the module's own meta-rule and invariant namespace
     # (`rr-<NS>-NNN`, `INV-<NS>-n`) and old IDs that now name new ones
     namespace: str | None = None
@@ -702,6 +705,7 @@ def load_module(
         required_paths=required_paths,
         roles=roles,
         tiers=tiers,
+        pull_requests=data["pull_requests"] if isinstance(data.get("pull_requests"), dict) else {},
         namespace=str(data["namespace"]).upper() if data.get("namespace") else None,
         aliases={str(k): str(v) for k, v in (data.get("aliases") or {}).items()},
         path=mdir,

@@ -199,4 +199,12 @@ def _share(o: Opening, project: Path, fetch: bool) -> None:
     if st.dirty:
         o.notes.append(f"{len(st.dirty)} change(s) not published yet (`catalyst share push`)")
     if st.behind:
-        o.todo.append(f"`catalyst share pull` (the shared copy has {st.behind} commit(s) this one lacks)")
+        from catalyst import signals
+
+        try:
+            incoming = signals.incoming(load(project))
+        except (DeploymentNotFound, WorkingCopyMissing):
+            incoming = None
+        rules = ", ".join(f"{r['id']} {r['change']}" for r in (incoming or {}).get("rules", []))
+        why = f"; rules {rules}" if rules else ""  # the others are told what changed (fw-STRUCTURE-000036)
+        o.todo.append(f"`catalyst share pull` (the shared copy has {st.behind} commit(s) this one lacks{why})")

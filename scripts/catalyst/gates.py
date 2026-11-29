@@ -74,7 +74,9 @@ def _raw(dep: Deployment) -> list | None:
         data = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise GateError(f"{GATES.as_posix()}: not JSON ({exc})") from None
-    gates = data.get("gates") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        raise GateError(f"{GATES.as_posix()}: an object is expected")
+    gates = data.get("gates", [] if "pull_requests" in data else None)  # a file of pull-request rules alone
     if not isinstance(gates, list):
         raise GateError(f'{GATES.as_posix()}: a "gates" list is expected')
     return gates
@@ -245,6 +247,20 @@ def counted(
     path, blob = current or version(dep, corpus, item_id)
     wrote = wrote if current and wrote is not None else author(dep, path, blob, entries)
     counts = []
+    from catalyst import joshi
+
+    if joshi.active(dep):  # law L4's single-user exception (fw-IDENTITY-000016): the jōshi's assent is the gate's
+        assents = [
+            str(e.get("actor"))
+            for e in entries
+            if e.get("action") == APPROVE
+            and e.get("artifact") == item_id
+            and e.get("gate") == gate.id
+            and (e.get("approved") or {}).get("blob") == blob
+            and e.get(joshi.ASSENT)
+        ]
+        if assents:
+            return assents[:1], 0
     held = _roles_recorded(item_id, gate.id, blob, entries)
     for actor in recorded(dep, item_id, gate.id, blob, entries):
         user = corpus.user(actor)
@@ -298,14 +314,17 @@ def approve(
         raise GateError(f"gate {gate_id} does not cover {found} ({gate.describe()})")
     if not signer.get("active", True):
         raise GateError(f"{signer.get('name')} is not an active user")
-    if gate.role not in (signer.get("roles") or []):
+    from catalyst import joshi
+
+    alone = joshi.assent(dep, signer)  # the jōshi holds every role, and approves alone (fw-IDENTITY-000016)
+    if not alone and gate.role not in (signer.get("roles") or []):
         raise GateError(f"{signer.get('name')} does not hold the role {gate.role} that gate {gate_id} asks for")
     if case is not None:
         path, blob, wrote = journal.WC + p["path"], p["proposed"], p["author"]
     else:
         path, blob = version(dep, corpus, found)
         wrote = author(dep, path, blob)
-    if _same(signer, wrote):
+    if _same(signer, wrote) and not alone:
         raise GateError(
             f"{signer.get('name')} wrote this version of {found}: an author never approves their own change"
         )
@@ -327,6 +346,8 @@ def approve(
     }
     if case is not None:
         entry["proposal"] = case.id
+    if alone:
+        entry[joshi.ASSENT] = True
     if signer.get("iss"):  # verified by the identity provider: its roles now are the approval's (fw-IDENTITY-000004)
         entry["roles"] = list(signer.get("roles") or [])
     if tier:

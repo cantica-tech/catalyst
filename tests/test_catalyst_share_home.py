@@ -133,14 +133,17 @@ def test_the_commit_msg_hook_checks_a_home_store_project_with_its_own_runtime(tm
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     (project / "src.py").write_text("x = 1\n", encoding="utf-8")
     git(project, "add", "src.py")
-    refused = subprocess.run(
+    noted = subprocess.run(
         ["git", "-C", str(project), "commit", "-q", "-m", "no id here"],
         capture_output=True,
         text=True,
         encoding="utf-8",
         env=env,
     )
-    assert refused.returncode != 0
+    assert noted.returncode == 0, noted.stderr  # its commit-note traces it (fw-STRUCTURE-000035)
+    assert "Catalyst-Note: -1" in git(project, "log", "-1", "--format=%B")
+    (project / "src.py").write_text("x = 2\n", encoding="utf-8")
+    git(project, "add", "src.py")
     ok = subprocess.run(
         ["git", "-C", str(project), "commit", "-q", "-m", "chore: tidy"],
         capture_output=True,

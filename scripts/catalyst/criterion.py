@@ -24,7 +24,6 @@ protection makes those gates real.
 from __future__ import annotations
 
 import datetime
-import json
 import os
 import re
 import secrets
@@ -34,7 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import project_file
-from catalyst import proc
+from catalyst import proc, providers
 from catalyst.corpus import meta_key
 from catalyst.deployment import Deployment
 from module_loader import parse_simple_yaml
@@ -564,6 +563,7 @@ class Preview:
     dirty: list[str]  # uncommitted changes, committed by the push
     commits: list[str]  # local commits no remote has ("<short> <subject>")
     topic: str | None  # an open topic branch the push adds to (its pull request), else None: a new one
+    direct: bool = False  # the landing policy's `pull_requests: false`: straight on the shared branch (gate i)
 
     @property
     def empty(self) -> bool:
@@ -580,11 +580,17 @@ class Preview:
             lines.append(f"  commit {c}")
         if len(self.commits) > 10:
             lines.append(f"  (+{len(self.commits) - 10} more commits)")
-        lines.append(
-            f"  added to the open topic branch {self.topic} (its pull request), in one batch"
-            if self.topic
-            else "  on a new topic branch, one pull request for the whole batch"
-        )
+        if self.direct:
+            lines.append(
+                f"  landed straight on {self.branch} once `catalyst check` and `criterion integrity` pass, with no "
+                "pull request (IAM/landing.json `pull_requests: false`)"
+            )
+        else:
+            lines.append(
+                f"  added to the open topic branch {self.topic} (its pull request), in one batch"
+                if self.topic
+                else "  on a new topic branch, one pull request for the whole batch"
+            )
         return "\n".join(lines)
 
 
@@ -612,7 +618,9 @@ def preview(dep: Deployment, fetch: bool = True) -> Preview:
             run(wc, "merge-base", "--is-ancestor", remote_topic, f"origin/{branch}", check=False).returncode == 0
         )
         topic = current if remote_topic and not merged else None
-    return Preview(remote, branch, dirty(wc), commits, topic)
+    from catalyst import landing
+
+    return Preview(remote, branch, dirty(wc), commits, topic, direct=not landing.pull_requests(dep))
 
 
 # --- push -------------------------------------------
@@ -623,6 +631,7 @@ class PushResult:
     pr: str | None
     regenerated: list[str]
     pr_note: str | None = None  # why no pull request was opened, when one was asked for
+    direct: bool = False  # landed straight on the shared branch (gate i): `branch` is the shared branch
 
 
 def _topic(user: str) -> str:
@@ -640,8 +649,18 @@ def _ident(wc: Path, user: str) -> list[str]:
     return args
 
 
-def push(dep: Deployment, signer: dict, message: str, open_pr: bool = True, checker=None) -> PushResult:
+def push(
+    dep: Deployment, signer: dict, message: str, open_pr: bool = True, checker=None, direct: bool | None = None
+) -> PushResult:
+    """Commit, rebase onto the shared branch, regenerate, check, then publish: a topic branch and its pull request,
+    or, `direct` (by default the landing policy's `pull_requests: false`, gate i of design 35 §4), straight on the
+    shared branch, fast-forwarded only from the tip the batch was rebased on. Nothing is pushed when the check or
+    the integrity check fails."""
+    from catalyst import landing
     from catalyst.corpus import load_corpus
+
+    if direct is None:
+        direct = not landing.pull_requests(dep)
     from catalyst.deployment import load, load_working_copy
     from catalyst.indexes import regenerate
 
@@ -788,6 +807,8 @@ def push(dep: Deployment, signer: dict, message: str, open_pr: bool = True, chec
                 f"{len(left)} change(s) were not committed — nothing was pushed: {', '.join(left[:8])}"
             )
         return PushResult(topic, 0, None, regenerated)
+    if direct:
+        return _land_directly(dep, branch, base if has_base else None, topic, remote_topic, commits, regenerated)
     # An explicit lease: the remote branch must still be what we built on.
     run(
         wc,
@@ -807,6 +828,42 @@ def push(dep: Deployment, signer: dict, message: str, open_pr: bool = True, chec
     return PushResult(topic, commits, pr, regenerated, note)
 
 
+def _land_directly(
+    dep: Deployment, branch: str, base: str | None, topic: str, remote_topic: str, commits: int, regenerated: list
+) -> PushResult:
+    """Gate (i): fast-forward the shared branch to the checked batch. The lease is the tip the batch was rebased on,
+    so a branch someone moved meanwhile refuses the push (fetch, push again); a host that protects the branch
+    refuses it too, and says so."""
+    wc = dep.root
+    tip = out(wc, "rev-parse", base) if base else ""
+    res = run(
+        wc,
+        "push",
+        "-q",
+        f"--force-with-lease=refs/heads/{branch}:{tip}",
+        "--",
+        "origin",
+        f"HEAD:refs/heads/{branch}",
+        check=False,
+    )
+    if res.returncode != 0:
+        said = (res.stderr or res.stdout).strip().splitlines()
+        raise CriterionError(
+            f"{branch} could not be fast-forwarded — nothing landed ({said[-1] if said else 'git push failed'}); "
+            "if the host protects it, land through a pull request (`pull_requests: true`)"
+        )
+    try:
+        share_pins(wc)
+    except CriterionError as exc:
+        print(f"catalyst: journal pins not shared yet ({exc})")
+    run(wc, "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}", check=False)
+    run(wc, "checkout", "-q", "-B", branch, "HEAD")
+    run(wc, "branch", "-q", f"--set-upstream-to=origin/{branch}", branch, check=False)
+    if topic != branch and not remote_topic:
+        run(wc, "branch", "-q", "-D", topic, check=False)  # the local topic the batch was built on, never pushed
+    return PushResult(branch, commits, None, regenerated, direct=True)
+
+
 def _check(dep: Deployment) -> str:
     from catalyst.check import run as run_checks
 
@@ -814,44 +871,24 @@ def _check(dep: Deployment) -> str:
     return "\n".join(report.errors)
 
 
-def open_pull_request(wc: Path, base: str, head: str, title: str) -> tuple[str | None, str | None]:
+PR_BODY = (
+    "Opened by `catalyst criterion push`. CI runs `catalyst check` "
+    "and `catalyst criterion integrity` on this pull request."
+)
+
+
+def open_pull_request(wc: Path, base: str, head: str, title: str, provider=None) -> tuple[str | None, str | None]:
     """(the pull request's URL, None), or (None, why none was opened): the
-    branch is pushed either way, and the caller says what is left to do."""
-    if shutil.which("gh") is None:
-        return None, "the GitHub CLI `gh` is not installed"
-    existing = subprocess.run(
-        ["gh", "pr", "view", head, "--json", "url", "--jq", ".url"],
-        cwd=wc,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
-    if existing.returncode == 0 and existing.stdout.strip():
-        return existing.stdout.strip(), None
-    res = subprocess.run(
-        [
-            "gh",
-            "pr",
-            "create",
-            "--base",
-            base,
-            "--head",
-            head,
-            "--title",
-            title,
-            "--body",
-            "Opened by `catalyst criterion push`. CI runs `catalyst check` "
-            "and `catalyst criterion integrity` on this pull request.",
-        ],
-        cwd=wc,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
-    if res.returncode == 0 and res.stdout.strip():
-        return res.stdout.strip().splitlines()[-1], None
-    said = (res.stderr or res.stdout).strip().splitlines()
-    return None, said[-1] if said else f"`gh pr create` exited {res.returncode}"
+    branch is pushed either way, and the caller says what is left to do. It
+    goes through the criterion repository's provider (fw-STRUCTURE-000030),
+    `origin`'s unless one is given; an open pull request from `head` is
+    reused, never doubled."""
+    try:
+        provider = provider or providers.for_remote(remote_url(wc) or "")
+        found = provider.find_pull_request(head) or provider.open_pull_request(base, head, title, PR_BODY)
+    except providers.ProviderError as exc:
+        return None, str(exc)
+    return found.url, None
 
 
 # --- create / join ----------------------------------------------
@@ -1340,35 +1377,20 @@ def join(project_root: Path, url: str | None = None, runtime: bool = True, signe
 
 
 # --- protect ----------------------------------------------------
-def protection_payload(check_name: str = "catalyst") -> dict:
-    return {
-        "required_status_checks": {"strict": True, "contexts": [check_name]},
-        "enforce_admins": False,
-        "required_pull_request_reviews": {"required_approving_review_count": 0},
-        "restrictions": None,
-        "allow_force_pushes": False,
-        "allow_deletions": False,
-    }
-
-
-def github_repo(url: str) -> str | None:
-    m = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$", url)
-    return m.group(1) if m else None
-
-
-def protect(dep: Deployment, apply: bool) -> str:
-    url = run(dep.root, "remote", "get-url", "origin", check=False).stdout.strip()
-    repo = github_repo(url)
-    if repo is None:
-        raise CriterionError(f"branch protection is set up for GitHub remotes only (origin: {url or 'none'})")
+def protect(dep: Deployment, apply: bool, check: str = "catalyst") -> str:
+    """Protect the criterion's shared branch on its provider: pull requests
+    and the status check `check` required. Without `apply`, what it would do
+    (L3). A provider that cannot protect a branch is said, never skipped."""
+    url = remote_url(dep.root) or ""
+    try:
+        provider = providers.for_remote(url)
+        provider.require(providers.BRANCH_PROTECTION)
+    except providers.ProviderError as exc:
+        raise CriterionError(f"branch protection: {exc} (origin: {url or 'none'})") from exc
     branch = shared_branch(dep)
-    payload = json.dumps(protection_payload())
-    endpoint = f"repos/{repo}/branches/{branch}/protection"
     if not apply:
-        return f"would PUT {endpoint}:\n{payload}\n(re-run with --yes to apply)"
-    if shutil.which("gh") is None:
-        raise CriterionError("gh is not installed")
-    res = proc.run(["gh", "api", "-X", "PUT", endpoint, "--input", "-"], input=payload)
-    if res.returncode != 0:
-        raise CriterionError(f"gh api {endpoint} failed: {res.stderr.strip() or res.stdout.strip()}")
-    return f"protected {repo}:{branch} — pull requests required, status check 'catalyst' required"
+        return f"would {provider.protection_plan(branch, check)}\n(re-run with --yes to apply)"
+    try:
+        return provider.protect(branch, check)
+    except providers.ProviderError as exc:
+        raise CriterionError(str(exc)) from exc

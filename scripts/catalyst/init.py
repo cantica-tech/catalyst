@@ -78,6 +78,9 @@ class InitRequest:
     # who to sign as, when named (`--user`, `--git-username`); None: whoever the provider verifies, so a git
     # name that differs from the provider's never refuses the install (BUG-000040)
     verify_as: str | None = None
+    # a single-user criterion (fw-IDENTITY-000016): `duke`, `duchess` or `jōshi`; its one person is this machine's
+    # local account, verified by the operating system, with no catalyst-users at all
+    mode: str | None = None
 
 
 def static_identity(req: InitRequest) -> dict:
@@ -438,12 +441,27 @@ def _install(req: InitRequest, created: list[Path]) -> list[str]:
     steps: list[str] = []
 
     # --- who installs: catalyst-users' verified identity (design 29) ---------
-    identity = req.identity or static_identity(req)
-    try:
-        static = identity.get("provider") == "static"
-        installer = provider.verify(identity, (req.git_username or req.user) if static else req.verify_as)
-    except provider.ProviderError as exc:
-        raise InitError(str(exc)) from None
+    from catalyst import joshi
+
+    mode, joshi_signer = "", {}  # set for a single-user criterion only
+    if req.mode:  # single-user: the local account is the jōshi (fw-IDENTITY-000016)
+        if req.identity:
+            raise InitError("a single-user criterion (--mode) has no catalyst-users: leave out --identity-issuer")
+        try:
+            mode = joshi.mode_of(req.mode)
+            joshi_signer = joshi.new_signer()
+            installer = joshi.whoami(joshi_signer)
+            joshi.machine_hash()  # a machine whose id cannot be read cannot hold a single-user criterion
+        except joshi.JoshiError as exc:
+            raise InitError(str(exc)) from None
+        identity: dict = {}
+    else:
+        identity = req.identity or static_identity(req)
+        try:
+            static = identity.get("provider") == "static"
+            installer = provider.verify(identity, (req.git_username or req.user) if static else req.verify_as)
+        except provider.ProviderError as exc:
+            raise InitError(str(exc)) from None
 
     # --- the first signer and the composed documents ------------------------
     userid = req.userid or generate_userid(set())
@@ -560,7 +578,9 @@ def _install(req: InitRequest, created: list[Path]) -> list[str]:
             root / "IAM" / kind / "README.md",
             f"# {kind.title()}\n\nManaged in catalyst-users (`IAM/identity.json`), read-only here (design 29).\n",
         )
-    _write(root / provider.POINTER, json.dumps(identity, indent=2))
+    if req.mode:
+        identity = joshi.pointer_for(mode, {**joshi_signer, "userid": userid})
+    _write(root / provider.POINTER, json.dumps(identity, indent=2, ensure_ascii=False))
     first = {
         "userid": userid,
         "iss": installer.issuer,

@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cantica-tech/catalyst/spec/signals.schema.json",
+  "title": "catalyst signal list",
+  "description": "What `catalyst signal list --json` prints (fw-STRUCTURE-000036): the commit-warnings and commit-breaks the monitor recorded and nobody settled (`--all`: also the settled ones).",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "commit",
+      "index",
+      "kind",
+      "level",
+      "subject",
+      "text"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "commit": {
+        "type": "string",
+        "description": "The source commit."
+      },
+      "index": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Its place among the commit's recorded signals (what `settle` names)."
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "note",
+          "warning",
+          "break"
+        ],
+        "description": "The signal: a note informs, a warning asks for a look, a break says a rule does not hold."
+      },
+      "level": {
+        "type": "integer",
+        "enum": [
+          -1,
+          0,
+          1
+        ],
+        "description": "Its value: -1 note, 0 warning, 1 break."
+      },
+      "subject": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The rule, gate rule or ID it is about, when it names one."
+      },
+      "text": {
+        "type": "string",
+        "description": "What it says."
+      }
+    }
+  }
+}

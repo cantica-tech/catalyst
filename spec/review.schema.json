@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cantica-tech/catalyst/spec/review.schema.json",
+  "title": "catalyst review",
+  "description": "What `catalyst review <commit> --json` prints (REQ-000129 phase 2): what an agent reviews a source commit with.",
+  "type": "object",
+  "required": [
+    "commit",
+    "subject",
+    "author",
+    "changes",
+    "diff",
+    "truncated",
+    "signals",
+    "rules",
+    "domains"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "commit": {
+      "type": "string",
+      "description": "The commit's full sha."
+    },
+    "subject": {
+      "type": "string"
+    },
+    "author": {
+      "type": "string",
+      "description": "The commit's git author, as git gives it."
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "status",
+          "path"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "A added, M changed, D deleted (git's letters)."
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "The governed files it changes."
+    },
+    "diff": {
+      "type": "string",
+      "description": "Its unified diff over those files."
+    },
+    "truncated": {
+      "type": "boolean",
+      "description": "The diff was cut to its first 60,000 characters."
+    },
+    "signals": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      },
+      "description": "The signals its message carries (see signals.schema.json)."
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "domain",
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "domain": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "The rules its files serve, from their journal history, with their text."
+    },
+    "domains": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "With no rule known for its files: the domains to read."
+    }
+  }
+}

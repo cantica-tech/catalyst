@@ -20,7 +20,7 @@ runs, once connected):
 
 The target and the credential's command are the server's meta (`serve landing
 connect`); the token is read from its command at each tick, never stored.
-Forges: `github` (REST) and `git` (any remote: the server runs `catalyst
+Forges: `github`, `gitlab`, `forgejo` (the hosted providers, `catalyst.providers`) and `git` (any remote: the server runs `catalyst
 check` on the merge result, then merges itself).
 """
 
@@ -35,10 +35,11 @@ import subprocess
 import tempfile
 import threading
 import time
-import urllib.error
-import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from catalyst import providers
+from catalyst.providers import Opened
 
 TABLES = """
 CREATE TABLE IF NOT EXISTS held(seq INTEGER PRIMARY KEY, signer TEXT NOT NULL, roles TEXT NOT NULL,
@@ -51,10 +52,9 @@ CREATE TABLE IF NOT EXISTS landings(id INTEGER PRIMARY KEY, rule TEXT NOT NULL, 
 TAKEN_IN = -1  # a held batch that came from the shared branch (or the first push's import): never landed
 FOLLOWED = ("open", "waiting-review", "waiting-admin", "check-failed")
 PENDING = (*FOLLOWED, "conflict")  # a landing whose files the shared branch does not hold yet (5: the SQL's ?s)
-FORGES = ("github", "git")
+FORGES = (*providers.HOSTED, "git")
 SERVER_NAME, SERVER_EMAIL = "catalyst serve", "serve@catalyst.invalid"
 ID_FIELD = re.compile(r"^\| \*\*ID\*\* \| `([^`]+)` \|", re.M)
-GITHUB = re.compile(r"github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$")
 
 
 class LandingError(Exception):
@@ -85,7 +85,8 @@ def _epoch(stamp: str) -> float:
 
 # --- git -----------------------------------------------------------------------------------------------------
 def _auth(url: str, token: str | None) -> list[str]:
-    """git's `-c` for an HTTPS remote with a token (GitHub's `x-access-token` form); none for SSH or no token."""
+    """git's `-c` for an HTTPS remote with a token, as Basic auth with the token as the password (GitHub's
+    `x-access-token` user; GitLab and Forgejo accept any user name with a token); none for SSH or no token."""
     if not token or not url.startswith("https://"):
         return []
     basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
@@ -121,12 +122,6 @@ def tree_of(ws: Path, rev: str) -> dict[str, tuple[str, str]]:
 
 
 # --- forges --------------------------------------------------------------------------------------------------
-@dataclass
-class Opened:
-    number: str
-    url: str
-
-
 class GitForge:
     """Any git remote, no hosting service: a landing's "pull request" is its branch; the server runs `catalyst
     check` on the merge result and merges it itself."""
@@ -182,72 +177,42 @@ def catalyst_check(work: Path) -> bool:
         return False
 
 
-class GitHubForge:
-    """GitHub's REST API: pull requests, their check runs, merging (a token with `contents` and `pull requests`
-    write, a GitHub App's installation token being the recommended one, decision 33.4)."""
+class HostForge:
+    """A landing's pull requests on a hosted provider (GitHub, GitLab, Forgejo / Gitea; fw-STRUCTURE-000030) with
+    the server's token: `contents` and `pull requests` write (on GitHub a GitHub App's installation token is the
+    recommended one, decision 33.4). `api` is a self-hosted server's REST root."""
 
-    def __init__(self, url: str, branch: str, token: str | None, transport=None, api: str | None = None):
-        m = GITHUB.search(url)
-        if not m:
-            raise LandingError(f"{url} is not a GitHub repository")
+    def __init__(self, kind: str, url: str, branch: str, token: str | None, transport=None, api: str | None = None):
         if not token:
-            raise LandingError("the github forge needs a token: `serve landing connect --token-command`")
-        self.owner, self.repo, self.branch, self.token = m.group(1), m.group(2), branch, token
-        self.api = (api or os.environ.get("CATALYST_GITHUB_API") or "https://api.github.com").rstrip("/")
-        self.transport = transport or _http
+            raise LandingError(f"the {kind} forge needs a token: `serve landing connect --token-command`")
+        try:
+            self.provider = providers.for_remote(url, kind, token=token, api=api, transport=transport)
+        except providers.ProviderError as exc:
+            raise LandingError(str(exc)) from exc
+        self.branch = branch
 
-    def _call(self, method: str, path: str, body: dict | None = None) -> object:
-        headers = {
-            "Authorization": f"Bearer {self.token}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        }
-        status, data = self.transport(method, f"{self.api}/repos/{self.owner}/{self.repo}{path}", headers, body)
-        if status >= 400:
-            message = data.get("message") if isinstance(data, dict) else data
-            raise LandingError(f"GitHub {method} {path}: {status} {message}")
-        return data
+    def _do(self, what, *args):
+        try:
+            return what(*args)
+        except providers.ProviderError as exc:
+            raise LandingError(str(exc)) from exc
 
     def open(self, head_branch: str, title: str, body: str) -> Opened:
-        data = self._call("POST", "/pulls", {"title": title, "head": head_branch, "base": self.branch, "body": body})
-        return Opened(str(data["number"]), str(data["html_url"]))  # type: ignore[index]
+        return self._do(self.provider.open_pull_request, self.branch, head_branch, title, body)
 
     def state(self, number: str, head: str) -> str:
-        data = self._call("GET", f"/pulls/{number}")
-        if data.get("merged"):  # type: ignore[union-attr]
-            return "merged"
-        return "closed" if data.get("state") == "closed" else "open"  # type: ignore[union-attr]
+        return self._do(self.provider.pull_request_state, number)
 
     def checks(self, number: str, head: str) -> str:
-        runs = self._call("GET", f"/commits/{head}/check-runs").get("check_runs") or []  # type: ignore[union-attr]
-        if not runs:
-            return "pending"  # not registered yet: never taken for a pass
-        if any(r.get("conclusion") in ("failure", "cancelled", "timed_out", "action_required") for r in runs):
-            return "failure"
-        done = all(
-            r.get("status") == "completed" and r.get("conclusion") in ("success", "neutral", "skipped") for r in runs
-        )
-        return "success" if done else "pending"
+        return self._do(self.provider.checks, head)
 
     def merge(self, number: str, head: str) -> None:
-        self._call("PUT", f"/pulls/{number}/merge", {"merge_method": "merge", "sha": head})
+        self._do(self.provider.merge, number, head)
 
 
-def _http(method: str, url: str, headers: dict, body: dict | None) -> tuple[int, object]:
-    data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(  # noqa: S310 (the forge's own API URL)
-        url, data=data, method=method, headers={**headers, "Content-Type": "application/json"}
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 (the forge's own API URL)
-            raw = resp.read()
-            return resp.status, json.loads(raw) if raw else {}
-    except urllib.error.HTTPError as exc:
-        raw = exc.read()
-        try:
-            return exc.code, json.loads(raw) if raw else {}
-        except ValueError:
-            return exc.code, {"message": raw.decode("utf-8", "replace")}
+def GitHubForge(url: str, branch: str, token: str | None, transport=None, api: str | None = None) -> HostForge:  # noqa: N802
+    """The GitHub forge, as earlier versions named it."""
+    return HostForge("github", url, branch, token, transport, api)
 
 
 def _committer() -> dict:
@@ -326,17 +291,20 @@ class Lander:
         self.branch = app.meta("landing.branch") or "criterion"
         self.name = app.meta("landing.name") or "serve-landing"
         self.token_command = app.meta("landing.token_command")
+        self.api = app.meta("landing.api") or None
         self.ws = app.db.with_name(app.db.stem + ".landing.git")
         self._forge = forge
 
     # config
     @staticmethod
-    def connect(app, url: str, forge: str, token_command: str | None, name: str, branch: str) -> dict:
+    def connect(
+        app, url: str, forge: str, token_command: str | None, name: str, branch: str, api: str | None = None
+    ) -> dict:
         if forge not in FORGES:
             raise LandingError(f"forge {forge!r}: one of {', '.join(FORGES)}")
         token = read_token(token_command) if token_command else None
-        if forge == "github":
-            GitHubForge(url, branch, token)  # the URL and token are usable
+        if forge in providers.HOSTED:
+            HostForge(forge, url, branch, token, api=api)  # the URL and token are usable
         done = subprocess.run(
             ["git", *_auth(url, token), "ls-remote", "--heads", url, branch],
             capture_output=True,
@@ -347,10 +315,10 @@ class Lander:
             raise LandingError(f"{url} cannot be read: {done.stderr.decode('utf-8', 'replace').strip()}")
         if not done.stdout.strip():
             raise LandingError(f"{url} has no branch {branch}")
-        for key, value in (("url", url), ("forge", forge), ("branch", branch), ("name", name)):
+        for key, value in (("url", url), ("forge", forge), ("branch", branch), ("name", name), ("api", api or "")):
             app.set_meta(f"landing.{key}", value)
         app.set_meta("landing.token_command", token_command or "")
-        return {"url": url, "forge": forge, "branch": branch, "credential": name}
+        return {"url": url, "forge": forge, "branch": branch, "credential": name, **({"api": api} if api else {})}
 
     def token(self) -> str | None:
         return read_token(self.token_command) if self.token_command else None
@@ -358,8 +326,8 @@ class Lander:
     def forge(self, token: str | None):
         if self._forge is not None:
             return self._forge
-        if self.kind == "github":
-            return GitHubForge(self.url, self.branch, token, transport=self.transport)
+        if self.kind in providers.HOSTED:
+            return HostForge(self.kind, self.url, self.branch, token, transport=self.transport, api=self.api)
         return GitForge(self.ws, self.branch, _auth(self.url, token), self.check)
 
     # the workspace

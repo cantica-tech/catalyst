@@ -26,6 +26,9 @@ against its schema, with the checker in `tests/schema_check.py`.
 | `landing-init.schema.json` | `catalyst landing init --json` | — (an admin's choice) |
 | `landing-show.schema.json` | `catalyst landing show --json` | — |
 | `try.schema.json` | `catalyst try <verb …> --json` | — (the host runs it, design 27) |
+| `gate.schema.json` | `catalyst gate [<range>] --json` | — (CI runs it as a required check) |
+| `gate-rules.schema.json` | `catalyst gate --rules --json` | — |
+| `gate-proposals.schema.json` | `catalyst gate --proposals --json` | — (a person settles each) |
 | `analyses.schema.json` | `catalyst analysis list --json` | `GET /v1/analyses` |
 | `analysis.schema.json` | `catalyst analysis status <id> --json` | `GET /v1/analyses/<id>` |
 | `analysis-change.schema.json` | `catalyst analysis start --json`, `catalyst analysis record --json`, `catalyst analysis diff --json`, `catalyst analysis reconcile --json`, `catalyst analysis decide --json`, `catalyst analysis close --json`, `catalyst analysis abandon --json` | — (the host runs the verb, decision W1) |
@@ -39,6 +42,9 @@ against its schema, with the checker in `tests/schema_check.py`.
 | `change.schema.json` | `catalyst new --json`, `catalyst edit --json`, `catalyst rename --json`, `catalyst restore --json`, `catalyst status set --json`, `catalyst link --json`, `catalyst unlink --json` | — |
 | `freeze.schema.json` | `catalyst freeze --json`, `catalyst unfreeze --json` | — |
 | `definition-migrate.schema.json` | `catalyst definition migrate --json` | — |
+| `monitor.schema.json` | `catalyst monitor --json` | — |
+| `signals.schema.json` | `catalyst signal list --json` | — |
+| `review.schema.json` | `catalyst review --json` | — |
 | `id-next.schema.json` | `catalyst id next --json`, `catalyst id next-rule --json` (`--peek`: `reserved` is false) | — |
 | `members.schema.json` | `catalyst members <action> --json` | `GET /v1/members`, `POST /v1/members` |
 | `members-check.schema.json` | `catalyst serve members <check> --json` | — (the server's host) |

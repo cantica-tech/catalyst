@@ -83,6 +83,45 @@
       },
       "description": "The module's ceremony tiers (`rr-META-006`), each `id`, `artifact` (the entity type the tier opens, or `none` when it needs no artifact, only its journal entry) and, for a tier with no artifact, `commit` (the commit-subject prefix that marks it, e.g. `chore:`). Every `--tier` and journal entry is checked against them, and `catalyst trace` accepts as ID-less only commits with a no-artifact tier's prefix. Without it: `chore` (no artifact, `chore:`), `fix` and `feature`."
     },
+    "pull_requests": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "block": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,40}$"
+              }
+            }
+          },
+          "description": "What fails a product pull request (`catalyst gate`): each `id` and `check` (`cites`, or `cited-state` with `states` and optionally `types`)."
+        },
+        "propose": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,40}$"
+              }
+            }
+          },
+          "description": "What a merge proposes, for each cited artifact's owner to confirm: each `id`, `type` and `to` (a state of that type)."
+        }
+      },
+      "description": "The module's default pull-request gate rules (design 35 §4, fw-STRUCTURE-000031), as `IAM/gates.json`'s `pull_requests` section declares rules (`framework/kernel/schemas/gates.schema.json`). Read from the installed module at each use; a project overlays them in its `IAM/gates.json` (a rule with one of these ids replaces it, `off` turns it off). `catalyst check` reports a malformed one. Without it: no default rules."
+    },
     "entities": {
       "type": "object",
       "additionalProperties": {
