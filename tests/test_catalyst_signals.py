@@ -143,6 +143,11 @@ def test_a_break_goes_through_for_someone_who_cannot_settle_it_recorded_in_the_m
 
 
 # --- the monitor, and settling ----------------------------------------------------------------------------------
+def _branch(project):
+    """The source's branch the monitor reads: the one checked out in these tests."""
+    return git(project, "branch", "--show-current")
+
+
 def _commit_by_hand(project, name, text, message):
     _stage(project, name, text)
     _, written = _hook(project, message)
@@ -153,7 +158,7 @@ def _commit_by_hand(project, name, text, message):
 def test_the_monitor_onboards_new_commits_with_their_signals(project, capsys):
     project, _ = project
     sha, _ = _commit_by_hand(project, "src/d.py", "d = 4\n", "Work on ITEM-000999\n")
-    assert main(["--project", str(project), "monitor", "--json"]) == 0
+    assert main(["--project", str(project), "monitor", "--branch", _branch(project), "--json"]) == 0
     done = json.loads(capsys.readouterr().out)
     assert [d["commit"] for d in done] == [sha]
     assert [s["kind"] for s in done[0]["signals"]] == ["note", "warning"]
@@ -163,7 +168,7 @@ def test_the_monitor_onboards_new_commits_with_their_signals(project, capsys):
     recorded = [e for e in entries if e.get("action") == "signal"]
     assert adopted and adopted[0]["origin"] == "manual"
     assert recorded and recorded[-1]["signals"][1]["subject"] == "ITEM-000999"
-    assert main(["--project", str(project), "monitor"]) == 0
+    assert main(["--project", str(project), "monitor", "--branch", _branch(project)]) == 0
     assert "nothing to onboard" in capsys.readouterr().out
 
 
@@ -171,16 +176,16 @@ def test_only_an_admin_monitors_a_multi_user_criterion(project, capsys):
     project, who = project
     _commit_by_hand(project, "src/e.py", "e = 5\n", "Tidy\n")
     who["now"] = DEV
-    assert main(["--project", str(project), "monitor"]) == 1
+    assert main(["--project", str(project), "monitor", "--branch", _branch(project)]) == 1
     assert "only a Criterion Admin" in capsys.readouterr().err
     who["now"] = {**DEV, "administers": ["app"]}  # a Criterion Admin of this criterion
-    assert main(["--project", str(project), "monitor"]) == 0
+    assert main(["--project", str(project), "monitor", "--branch", _branch(project)]) == 0
 
 
 def test_warnings_and_breaks_wait_for_a_holder_of_the_rule_grant_who_settles_them(project, capsys):
     project, who = project
     sha, _ = _commit_by_hand(project, "src/f.py", "f = 6\n", "Work on ITEM-000999\n")
-    assert main(["--project", str(project), "monitor"]) == 0
+    assert main(["--project", str(project), "monitor", "--branch", _branch(project)]) == 0
     dep = load(project)
     corpus = load_corpus(dep)
     kinds = lambda grants: [i["kind"] for i in inbox.inbox(dep, corpus, grants)["items"]]  # noqa: E731
@@ -264,7 +269,7 @@ def test_monitor_review_runs_the_agent_on_each_commit_onboarded(project, capsys,
     second, _ = _commit_by_hand(project, "src/i.py", "i = 9\n", "Two\n")
     asked = []
     monkeypatch.setattr(cli, "cmd_agent_run", lambda a: asked.append((a.command, a.arguments)) or 0)
-    assert main(["--project", str(project), "monitor", "--review"]) == 0
+    assert main(["--project", str(project), "monitor", "--branch", _branch(project), "--review"]) == 0
     assert asked == [("review-changes", [first]), ("review-changes", [second])]
     assert "reviewed 2 of 2 commit(s)" in capsys.readouterr().out
 
@@ -353,3 +358,26 @@ def test_a_message_typed_in_the_editor_gets_catalysts_trailers_in_its_body(proje
     assert message.splitlines()[:3] == ["Rework the parser by hand", "", "It reads tabs now."]
     assert "Catalyst-Note: -1 onboards 1 file(s): +src/parser.py" in message
     assert "#" not in message  # git's comment lines are still cleaned up
+
+
+def test_the_monitor_reads_the_branch_it_is_given_not_the_one_checked_out(project, capsys):
+    project, _ = project
+    here = _branch(project)
+    git(project, "checkout", "-q", "-b", "feature")
+    sha, _ = _commit_by_hand(project, "src/j.py", "j = 10\n", "On the feature branch\n")
+    git(project, "checkout", "-q", here)
+    assert main(["--project", str(project), "monitor", "--branch", here, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == []  # nothing new on the branch checked out
+    assert main(["--project", str(project), "monitor", "--branch", "feature", "--json"]) == 0
+    assert [d["commit"] for d in json.loads(capsys.readouterr().out)] == [sha]
+
+
+def test_the_monitor_needs_a_branch_that_exists(project, capsys):
+    project, _ = project
+    with pytest.raises(SystemExit) as exit_:
+        main(["--project", str(project), "monitor"])
+    assert exit_.value.code == 2  # --branch is required: a usage error
+    assert main(["--project", str(project), "monitor", "--branch", "nope"]) == 1
+    assert "no branch nope in the source" in capsys.readouterr().err
+    assert main(["--project", str(project), "monitor", "--branch", "main..evil"]) == 1  # never a range
+    assert "is not a branch name" in capsys.readouterr().err

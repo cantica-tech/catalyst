@@ -238,16 +238,17 @@ def scoped(dep: Deployment, revs: list[str]) -> list[str]:
     return revs + ([f"^{base}"] if base else [])
 
 
-def since_baseline(dep: Deployment) -> list[Commit]:
+def since_baseline(dep: Deployment, rev: str = "HEAD") -> list[Commit]:
     """Commits after the baseline with at least one unrecorded change (each
-    commit's `changes` narrowed to those)."""
+    commit's `changes` narrowed to those), in the history of `rev` (the
+    checked-out one by default; the source's monitor names its branch)."""
     if dep.standalone or baseline(dep) is None or baseline_missing(dep):
         return []
-    if _git(dep.project_root, "rev-parse", "--verify", "-q", "HEAD").returncode != 0:
+    if _git(dep.project_root, "rev-parse", "--verify", "-q", rev).returncode != 0:
         return []  # no commits yet
     journaled = recorded(dep)
     out = []
-    for c in commits(dep.project_root, scoped(dep, ["HEAD"])):
+    for c in commits(dep.project_root, scoped(dep, [rev])):
         missing = unrecorded_in(c, journaled)
         if missing:
             out.append(Commit(c.sha, c.author, c.subject, missing, c.time))
