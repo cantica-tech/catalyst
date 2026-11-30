@@ -227,6 +227,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst identity single` | make the criterion single-user (fw-IDENTITY-000016): you, an admin here, become its one person, the jōshi, tied to this account and machine | `--as`, `--intent`, `--mode` |
 | `catalyst identity multi` | move a single-user criterion to catalyst-users: the jōshi, logged in there, keeps their userid | `--catalyst-client`, `--client`, `--intent`, `--issuer`, `--provider` |
 | `catalyst identity rebind` | tie a single-user criterion's jōshi to this account and machine (journaled, both named) | `--intent`, `--new-account` |
+| `catalyst identity start` | start catalyst-users (`docker compose up -d` in its checkout), wait for its realm, and log the run in $CATALYST_HOME/services/catalyst-users/logs/runs.log (fw-IDENTITY-000018) | `--dir`, `--issuer`, `--last`, `--wait` |
 | `catalyst identity link <user>` | keep a retired user's userid as yours, once (migration 0.106.0) | `--as` |
 | `catalyst userid gen` | draw a new unique userid (INV-26) | — |
 
@@ -1300,6 +1301,26 @@ end; `status` and `whoami` show the mode and the binding; `identity
 configure` and `identity link` refuse (use `identity multi`); `share create
 --driver serve` and `members` refuse: a single-user criterion is never
 served.
+
+#### Starting catalyst-users: `identity start`
+
+`catalyst identity start [--dir <checkout>] [--issuer <url>] [--wait
+<seconds>] [--last]` (fw-IDENTITY-000018) starts catalyst-users on this
+machine: `docker compose up -d`, run without a shell in the checkout
+(`--dir`, else the last logged start's; one whose root has no
+`compose.yaml` beside `keycloak/realm-catalyst.json` is refused), then
+waits up to `--wait` seconds (default 90; `0` does not wait) for the realm
+to answer: `--issuer`, else the deployment's, else
+`http://localhost:8080/realms/catalyst`. Needs no deployment. Every start
+is logged in `$CATALYST_HOME/services/catalyst-users/logs/runs.log`, one
+JSON object per line, the last the latest: `at`, `how`, `user`, `cwd`,
+`config`, `command` (the argument list), `exit` (`127`: docker missing),
+`started_at` (Docker's), `ready`, and `error` when it failed. A start made
+outside catalyst is appended by `identity start` and `identity status` as
+`how: observed`, from Docker's record of the container, with `command`
+null: catalyst did not see it, and never guesses it. `--last` prints the
+latest logged start and starts nothing. Exit `0` once started and ready
+(or not waited for), `1` otherwise.
 
 ### Approval gates: `approve`, `approvals`
 
@@ -2878,6 +2899,10 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--intent` `INTENT` | why (repeatable; journaled) |
 | `catalyst identity rebind` | `--new-account` | this OS account has another username than the bound one: tie the criterion to it instead |
 |  | `--intent` `INTENT` | why (repeatable; journaled) |
+| `catalyst identity start` | `--dir` `DIR` | the catalyst-users checkout (default: the last logged start's) |
+|  | `--issuer` `ISSUER` | the realm to wait for (default: the deployment's, else localhost:8080's catalyst) |
+|  | `--wait` `WAIT` | seconds to wait for the realm to answer (default 90; 0: do not wait) (default `90.0`) |
+|  | `--last` | print the latest logged start; start nothing |
 | `catalyst identity link` | `<user>` | the retired user (name, username or userid), who must be you |
 |  | `--as` `AS_USER` | the tests' static backend: which declared person |
 | `catalyst userid gen` | — | — |
