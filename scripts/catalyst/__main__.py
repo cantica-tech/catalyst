@@ -103,6 +103,12 @@ def cmd_identity(args) -> int:
     from catalyst import journal, provider
 
     sub = args.identity_command
+    if sub == "start":
+        return _identity_start(args)
+    if sub == "status":  # every start of catalyst-users is logged, one made by hand too (fw-IDENTITY-000018)
+        from catalyst import services
+
+        services.record_observed()
     if sub in ("login", "logout", "whoami", "status") and getattr(args, "issuer", None):  # e.g. ahead of `init`
         doc = {"provider": "keycloak", "issuer": args.issuer.rstrip("/")}
         if args.client:
@@ -344,6 +350,54 @@ def _verified_status(doc: dict, state: str) -> dict[str, str]:
     except (CatalystUsersError, provider.ProviderError):
         return {"verified": "unreachable"}  # the backend could not be built or the answer was not understood
     return {"verified": "yes", "username": who.username}
+
+
+def _identity_start(args) -> int:
+    """`catalyst identity start` (fw-IDENTITY-000018): start catalyst-users from its checkout and log the run, or,
+    with --last, print the latest logged start."""
+    from catalyst import services
+
+    if args.last:
+        services.record_observed()
+        last = services.last_run()
+        if last is None:
+            print(f"catalyst: no catalyst-users start is logged in {services.log_path()}", file=sys.stderr)
+            return 1
+        command = " ".join(last["command"]) if last.get("command") else "(started outside catalyst: not seen)"
+        print(f"{last.get('at')}  {last.get('how')}  in {last.get('cwd')}: {command}")
+        return 0
+    issuer = args.issuer
+    if not issuer:  # the deployment's provider when run inside one, else what catalyst-users' compose serves
+        try:
+            from catalyst import provider
+
+            doc = provider.pointer(open_deployment(args)) or {}
+            issuer = provider.issuer_of(doc) if doc.get("provider") == "keycloak" else None
+        except (Exception, SystemExit):
+            issuer = None
+    try:
+        entry = services.start(args.dir, issuer or services.DEFAULT_ISSUER, args.wait)
+    except services.ServiceError as exc:
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return 1
+    command = " ".join(entry["command"])
+    if entry["exit"] != 0:
+        print(
+            f"catalyst: `{command}` in {entry['cwd']} failed ({entry['exit']}): {entry.get('error', '')}",
+            file=sys.stderr,
+        )
+        print(f"logged in {services.log_path()}", file=sys.stderr)
+        return 1
+    if entry["ready"] is False:
+        print(
+            f"catalyst: catalyst-users started but {issuer or services.DEFAULT_ISSUER} did not answer within "
+            f"{args.wait:g}s; logged in {services.log_path()}",
+            file=sys.stderr,
+        )
+        return 1
+    state = "ready" if entry["ready"] else "started (not waited for)"
+    print(f"catalyst-users {state}: `{command}` in {entry['cwd']}; logged in {services.log_path()}")
+    return 0
 
 
 def _identity_session(args, sub: str, doc: dict, dep) -> int:
@@ -1257,7 +1311,7 @@ def cmd_monitor(args) -> int:
 
     dep = open_deployment(args)
     try:
-        done = signals.monitor(dep, load_corpus(dep), args.as_user)
+        done = signals.monitor(dep, load_corpus(dep), args.branch, args.as_user, fetch=not args.no_fetch)
     except (journal.JournalError, IdError) as exc:
         print(f"catalyst: {exc}", file=sys.stderr)
         return 1
@@ -3939,6 +3993,12 @@ def build_parser() -> argparse.ArgumentParser:
         "monitor",
         help="onboard the source's new commits with their signals (a Criterion Admin's, an Admin's or the jōshi's)",
     )
+    p.add_argument(
+        "--branch",
+        required=True,
+        help="the source's branch to monitor: origin's, fetched first, when it has it; else the local branch",
+    )
+    p.add_argument("--no-fetch", action="store_true", help="read the branch as last fetched")
     p.add_argument("--as", dest="as_user", help="you, as logged in: names only the verified identity")
     p.add_argument(
         "--review",
@@ -4530,6 +4590,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="this OS account has another username than the bound one: tie the criterion to it instead",
     )
     q.add_argument("--intent", action="append", help="why (repeatable; journaled)")
+    q.set_defaults(func=cmd_identity)
+    q = ids_.add_parser(
+        "start",
+        help="start catalyst-users (`docker compose up -d` in its checkout), wait for its realm, and log the run in "
+        "$CATALYST_HOME/services/catalyst-users/logs/runs.log (fw-IDENTITY-000018)",
+    )
+    q.add_argument("--dir", help="the catalyst-users checkout (default: the last logged start's)")
+    q.add_argument("--issuer", help="the realm to wait for (default: the deployment's, else localhost:8080's catalyst)")
+    q.add_argument(
+        "--wait", type=float, default=90.0, help="seconds to wait for the realm to answer (default 90; 0: do not wait)"
+    )
+    q.add_argument("--last", action="store_true", help="print the latest logged start; start nothing")
     q.set_defaults(func=cmd_identity)
     q = ids_.add_parser("link", help="keep a retired user's userid as yours, once (migration 0.106.0)")
     q.add_argument("user", help="the retired user (name, username or userid), who must be you")

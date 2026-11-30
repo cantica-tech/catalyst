@@ -158,7 +158,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst definition migrate <entity> <version>` | move definitions/<type>.md to a version that exists (INV-23) | `--as`, `--intent`, `--json`, `--kernel` |
 | `catalyst sync plan` | list what a sync would change, and the migrations to run | `--as`, `--base-kernel`, `--cli`, `--commands-dir`, `--intent`, `--json`, `--kernel`, `--module` |
 | `catalyst sync apply` | do the mechanical half of /sync-framework, then journal it | `--as`, `--base-kernel`, `--cli`, `--commands-dir`, `--intent`, `--json`, `--kernel`, `--module` |
-| `catalyst monitor` | onboard the source's new commits with their signals (a Criterion Admin's, an Admin's or the jōshi's) | `--as`, `--json`, `--review` |
+| `catalyst monitor` | onboard the source's new commits with their signals (a Criterion Admin's, an Admin's or the jōshi's) | `--as`, `--branch`, `--json`, `--no-fetch`, `--review` |
 | `catalyst review <commit>` | what an agent reviews a source commit with: its diff and the rules it serves | `--json` |
 | `catalyst signal list` | the warnings and breaks nobody settled | `--all`, `--json` |
 | `catalyst signal add <commit>` | record a warning or a break found for a commit after it was made (the review) | `--as`, `--kind`, `--subject`, `--text` |
@@ -227,6 +227,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst identity single` | make the criterion single-user (fw-IDENTITY-000016): you, an admin here, become its one person, the jōshi, tied to this account and machine | `--as`, `--intent`, `--mode` |
 | `catalyst identity multi` | move a single-user criterion to catalyst-users: the jōshi, logged in there, keeps their userid | `--catalyst-client`, `--client`, `--intent`, `--issuer`, `--provider` |
 | `catalyst identity rebind` | tie a single-user criterion's jōshi to this account and machine (journaled, both named) | `--intent`, `--new-account` |
+| `catalyst identity start` | start catalyst-users (`docker compose up -d` in its checkout), wait for its realm, and log the run in $CATALYST_HOME/services/catalyst-users/logs/runs.log (fw-IDENTITY-000018) | `--dir`, `--issuer`, `--last`, `--wait` |
 | `catalyst identity link <user>` | keep a retired user's userid as yours, once (migration 0.106.0) | `--as` |
 | `catalyst userid gen` | draw a new unique userid (INV-26) | — |
 
@@ -818,11 +819,12 @@ the code, amend or create a rule (`/rule`) — or acknowledges it with a `Cataly
 commits with the break in the message. With nothing of the source staged, the hook writes nothing and lets the
 commit through.
 
-- `catalyst monitor [--as <user>] [--json]`: onboards the source's commits after the baseline that the journal does
+- `catalyst monitor --branch <b> [--no-fetch] [--review] [--as <user>] [--json]`: onboards the commits of the source's
+  branch `<b>` — `origin`'s, fetched first (`--no-fetch`: as last fetched), when the source has it, else the local
+  branch; a branch is always named, and one that exists nowhere is refused — after the baseline that the journal does
   not record — each one adopted (`journal adopt`, signed by whoever runs it, the commit's author kept as
   `commit_author`) and a `signal` entry recording what it carries: its trailers and the monitor's own findings. In a
-  multi-user criterion only a Criterion Admin of it or an Admin runs it; in a single-user criterion its jōshi. Pull
-  the source first: it reads the checked-out history.
+  multi-user criterion only a Criterion Admin of it or an Admin runs it; in a single-user criterion its jōshi.
 - `catalyst signal list [--all] [--json]`: the warnings and breaks recorded and not settled (`--all`: also settled).
 - `catalyst signal settle <commit> --how code|rule|dismiss [--by <commit|rule>] --intent <why>`: settles a commit's
   warnings and breaks, journaled (`settle` entries). `rule` (a rule was amended or created) and `dismiss` (not a real
@@ -1299,6 +1301,26 @@ end; `status` and `whoami` show the mode and the binding; `identity
 configure` and `identity link` refuse (use `identity multi`); `share create
 --driver serve` and `members` refuse: a single-user criterion is never
 served.
+
+#### Starting catalyst-users: `identity start`
+
+`catalyst identity start [--dir <checkout>] [--issuer <url>] [--wait
+<seconds>] [--last]` (fw-IDENTITY-000018) starts catalyst-users on this
+machine: `docker compose up -d`, run without a shell in the checkout
+(`--dir`, else the last logged start's; one whose root has no
+`compose.yaml` beside `keycloak/realm-catalyst.json` is refused), then
+waits up to `--wait` seconds (default 90; `0` does not wait) for the realm
+to answer: `--issuer`, else the deployment's, else
+`http://localhost:8080/realms/catalyst`. Needs no deployment. Every start
+is logged in `$CATALYST_HOME/services/catalyst-users/logs/runs.log`, one
+JSON object per line, the last the latest: `at`, `how`, `user`, `cwd`,
+`config`, `command` (the argument list), `exit` (`127`: docker missing),
+`started_at` (Docker's), `ready`, and `error` when it failed. A start made
+outside catalyst is appended by `identity start` and `identity status` as
+`how: observed`, from Docker's record of the container, with `command`
+null: catalyst did not see it, and never guesses it. `--last` prints the
+latest logged start and starts nothing. Exit `0` once started and ready
+(or not waited for), `1` otherwise.
 
 ### Approval gates: `approve`, `approvals`
 
@@ -2638,7 +2660,9 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--as` `AS_USER` | you, as logged in: names only the verified identity, never another person (fw-IDENTITY-000002) |
 |  | `--intent` `INTENT` | why (repeatable; journaled) |
 |  | `--json` | machine-readable output (JSON on stdout) |
-| `catalyst monitor` | `--as` `AS_USER` | you, as logged in: names only the verified identity |
+| `catalyst monitor` | `--branch` `BRANCH` | the source's branch to monitor: origin's, fetched first, when it has it; else the local branch |
+|  | `--no-fetch` | read the branch as last fetched |
+|  | `--as` `AS_USER` | you, as logged in: names only the verified identity |
 |  | `--review` | then have the agent review each commit onboarded against the rules its files serve (/review-changes) |
 |  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst review` | `<commit>` | the source commit |
@@ -2875,6 +2899,10 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--intent` `INTENT` | why (repeatable; journaled) |
 | `catalyst identity rebind` | `--new-account` | this OS account has another username than the bound one: tie the criterion to it instead |
 |  | `--intent` `INTENT` | why (repeatable; journaled) |
+| `catalyst identity start` | `--dir` `DIR` | the catalyst-users checkout (default: the last logged start's) |
+|  | `--issuer` `ISSUER` | the realm to wait for (default: the deployment's, else localhost:8080's catalyst) |
+|  | `--wait` `WAIT` | seconds to wait for the realm to answer (default 90; 0: do not wait) (default `90.0`) |
+|  | `--last` | print the latest logged start; start nothing |
 | `catalyst identity link` | `<user>` | the retired user (name, username or userid), who must be you |
 |  | `--as` `AS_USER` | the tests' static backend: which declared person |
 | `catalyst userid gen` | — | — |
