@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## 0.127.0 — unreleased
+## 0.127.0 — 2026-11-30
 
 - Added: `catalyst identity start [--dir <checkout>] [--issuer <url>] [--wait <s>] [--last]` (REQ-000130,
   fw-IDENTITY-000018): starts catalyst-users (`docker compose up -d` in its checkout, the last logged one by default),
