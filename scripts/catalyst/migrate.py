@@ -12,6 +12,18 @@ Three kinds of step, in this order:
   kernel's template as its next version"). A template already held, as any
   version, is never added again: a team's own later version stays the
   latest.
+- `reference`: a living Markdown file of the criterion that still names
+  a path under `.criterion/`, the in-project place a criterion had before
+  catalyst's home store, gets it rewritten to
+  `$HOME/.catalyst/projects/<name>/criterion/` (fw-STRUCTURE-000037-yCNjAMXO). Every
+  run looks, whatever the kernel: it is part of every future migration.
+  History is left alone (the journal, the ledger, migration notes,
+  DEPLOYMENT.md's dated lines, closed entities, superseded template
+  versions), and so are the files a sync owns (fixed at their source) and the
+  generated indexes. Any other mention (the folder alone, the
+  `.criterion/<path>` notation, a bare `.criterion` naming the old layout),
+  any in a rule document and any in a deployed definition (frozen, INV-23)
+  are a person's: `judgment` steps.
 - `judgment`: each step a migration since the previous sync leaves to a
   person, listed, never taken.
 
@@ -26,6 +38,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -42,6 +55,15 @@ TEMPLATE_STEP = re.compile(r"templates/[\w.-]+\.template\.md`? as (?:its|the) ne
 JUDGMENT = re.compile(r"^\d+\.\s+\*\*Judgment(?:,\s*([^*:]*))?:?\*\*:?\s*(.*)$")
 CATALOG_ROW = re.compile(r"^\| v(\d+) \|")
 DECLINED = "modules/declined.json"
+# a path under the criterion's old in-project place (a name follows the slash), and any other mention of it: the
+# folder alone, or the notation (`.criterion/<path>`). Not `~/.criterion`, `x.criterion`, `a/.criterion` or
+# `<branch>.criterion`: other things.
+OLD_PATH = re.compile(r"(?<![\w~./>-])\.criterion/(?=[\w.])")
+OLD_BARE = re.compile(r"(?<![\w~./>-])\.criterion(?![\w-]|/[\w.])")
+# a dated history line of DEPLOYMENT.md: what was done then, kept as it was written
+DATED = re.compile(r"^\s*(?:[-*]|\|)\s*\d{4}-\d{2}-\d{2}\b")
+# folders that hold history or no prose: the git store, the ledger, the runtime, migration notes, the journal
+HISTORY = {".git", ".ledger", "bin", ".venv", "migrations", "journal"}
 
 
 class MigrateError(Exception):
@@ -421,6 +443,128 @@ def _take_identity(dep: Deployment, kernel: Path | None, stamp: str) -> tuple[li
     return touched, done
 
 
+def new_place(name: str) -> str:
+    """Where the criterion of project `name` lives: what a path under `.criterion/` becomes."""
+    return f"$HOME/.catalyst/projects/{name}/criterion/"
+
+
+def _living(dep: Deployment) -> list[tuple[Path, str | None]]:
+    """The criterion's living Markdown files, each with why catalyst may not rewrite their paths, None when it may: a
+    rule document's words are a person's to change, and a deployed definition is frozen (INV-23). Not living: history
+    (`HISTORY` folders, closed entities, superseded template versions and template catalogs), the files a sync owns
+    (the invariants, the kernel documents copied or composed, the module trees) and the generated indexes. The walk
+    never enters a `HISTORY` folder or a module tree, and never follows a symlink."""
+    from catalyst import sync
+    from catalyst.corpus import load_corpus
+
+    root = dep.root
+    owned = {root / n for n in ("INVARIANTS.md", "INVARIANTS.module.md", *sync.VERBATIM, *compose.DOCUMENTS)}
+    corpus = load_corpus(dep)
+    for prefix, arts in corpus.by_prefix.items():
+        etd = dep.etds.get(prefix)
+        folder = dep.folder(etd) if etd else None
+        if folder is not None:
+            owned.add(folder / f"{folder.name}.md")  # its index, regenerated from the entities
+        states = {s.lower() for s in etd.workflow.closed_states} if etd else set()
+        for art in arts:
+            m = re.match(r"[\s*`_]*([A-Za-z][A-Za-z -]*[A-Za-z])", art.get("Status") or "")
+            if m and m.group(1).lower() in states:
+                owned.add(art.file)
+    out: list[tuple[Path, str | None]] = []
+    found: list[Path] = []
+    for here, dirs, files in os.walk(root):
+        top = Path(here) == root / "modules"
+        dirs[:] = [] if top else [d for d in dirs if d not in HISTORY]
+        found += [Path(here) / f for f in files if f.endswith(".md")]
+    for path in sorted(found):
+        rel = path.relative_to(root).parts
+        if path in owned:
+            continue
+        if rel[-1].startswith("templates-"):
+            continue  # a templates catalog: one row per version, as it was added
+        versions = _versions(path.parent) if path.name.startswith("TEMPLATE-") else {}
+        if versions and versions[max(versions)] != path:
+            continue  # a superseded template version
+        if rel[0] == "rules":
+            out.append((path, "names `.criterion` in a rule's words"))
+        elif rel[0] == "definitions":
+            kind = path.stem
+            out.append(
+                (path, f"is a deployed definition, frozen (INV-23): `catalyst definition migrate {kind} <version>`")
+            )
+        else:
+            out.append((path, None))
+    return out
+
+
+def _reference_steps(dep: Deployment, name: str | None) -> list[tuple[Step, Path]]:
+    """A `reference` step for each living file naming a path under `.criterion/` (taken by `--apply`), and a
+    `judgment` step for each one naming `.criterion` bare, or at all in a rule document (listed, never taken)."""
+    if not name:
+        return []
+    steps: list[tuple[Step, Path]] = []
+    for path, frozen in _living(dep):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if ".criterion" not in text:
+            continue
+        rel = path.relative_to(dep.root).as_posix()
+        dated = rel == "DEPLOYMENT.md"
+        paths, bare = [], []
+        for n, line in enumerate(text.splitlines(), 1):
+            if dated and DATED.match(line):
+                continue
+            if OLD_PATH.search(line):
+                (bare if frozen else paths).append(n)
+            if OLD_BARE.search(line):
+                bare.append(n)
+        if paths:
+            detail = f"rewrite the path(s) under `.criterion/` to `{new_place(name)}` (line(s) {_lines(paths)})"
+            steps.append((Step("reference", rel, detail, True), path))
+        if bare:
+            if frozen and frozen.startswith("is a deployed definition"):
+                detail = (
+                    f"{rel} names `.criterion` (line(s) {_lines(bare)}) and {frozen}, to a version naming "
+                    f"`{new_place(name)}` when the kernel has one"
+                )
+            else:
+                detail = (
+                    f"{rel} {frozen or 'names `.criterion`'} (line(s) {_lines(bare)}): reword it to the "
+                    f"criterion's place, `{new_place(name)}`, or keep it where it describes the old layout"
+                )
+            steps.append((Step("judgment", rel, detail, False, "catalyst: the criterion's old place"), path))
+    return steps
+
+
+def _lines(numbers: list[int]) -> str:
+    return ", ".join(str(n) for n in dict.fromkeys(numbers))
+
+
+def _take_references(dep: Deployment, name: str) -> tuple[list[Path], list[str]]:
+    """Rewrite each living file's paths under `.criterion/` (DEPLOYMENT.md's dated lines kept); the files
+    changed and what was done."""
+    touched: list[Path] = []
+    said: list[str] = []
+    for step, path in _reference_steps(dep, name):
+        if step.kind != "reference":
+            continue
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        keep = step.target == "DEPLOYMENT.md"
+        count = 0
+        for i, line in enumerate(lines):
+            if keep and DATED.match(line):
+                continue
+            lines[i], n = OLD_PATH.subn(new_place(name), line)
+            count += n
+        if count:
+            path.write_text("".join(lines), encoding="utf-8")
+            touched.append(path)
+            said.append(f"rewrote {count} path(s) under .criterion/ in {step.target}")
+    return touched, said
+
+
 def _since(dep: Deployment, current: str) -> str | None:
     """The kernel this deployment was at before its last sync, from the
     journal's sync entries; None when the journal names none."""
@@ -523,6 +667,7 @@ def plan(project: Path, kernel: Path | None, since: str | None = None) -> Plan:
     identity = _identity_step(dep)
     if identity is not None:
         p.steps.append(identity)
+    p.steps += [s for s, _ in _reference_steps(dep, name)]
     p.since = since or _since(dep, current)
     p.steps += _judgment_steps(dep, kernel, p.since, current)
     return p
@@ -588,6 +733,14 @@ def apply(
         touched += moved
         done += said
         identity.taken = True
+    name = project_file.project_name(project_file.read_dir(project))
+    if name:
+        rewritten, said = _take_references(load(project), name)
+        touched += rewritten
+        done += said
+        for s in before.steps:
+            if s.kind == "reference":
+                s.taken = True
     if touched:
         journal.append(
             dep,
@@ -596,7 +749,7 @@ def apply(
                 action="update",
                 artifact=f"kernel {before.kernel}",
                 targets=[],
-                intent=intent or [f"the templates kernel {before.kernel} and its modules ship, added as next versions"],
+                intent=intent or [f"catalyst migrate to kernel {before.kernel}: " + "; ".join(done)],
                 files=[str(t) for t in touched],
                 actor=actor,
                 tier="chore",

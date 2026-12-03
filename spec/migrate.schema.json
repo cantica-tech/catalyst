@@ -21,8 +21,8 @@
         "required": ["kind", "target", "detail", "auto", "source", "type", "taken"],
         "additionalProperties": false,
         "properties": {
-          "kind": { "enum": ["layout", "template", "judgment"] },
-          "target": { "type": "string", "description": "The project, the template file to add, or the migration's owner and version." },
+          "kind": { "enum": ["layout", "template", "identity", "reference", "judgment"], "description": "`reference`: a living file's paths under the criterion's old in-project place, `.criterion/`, rewritten to `$HOME/.catalyst/projects/<name>/criterion/` by `--apply`." },
+          "target": { "type": "string", "description": "The project, the template file to add, the criterion file a reference or judgment step is about, or the migration's owner and version." },
           "detail": { "type": "string" },
           "auto": { "type": "boolean", "description": "Whether `--apply` takes it without being asked: a layout, a kernel template." },
           "source": { "type": ["string", "null"], "description": "A judgment step's migration." },

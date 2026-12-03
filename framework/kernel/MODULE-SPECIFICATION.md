@@ -47,7 +47,7 @@ as a submodule. Production modules are listed in catalyst's
 `framework/modules/catalog.md`. In the catalyst repository,
 `framework/modules/` (a sibling of `framework/kernel/`) holds only that catalog
 and in-repo samples. In a project deployment, the active module is seeded into
-`.criterion/modules/<module-id>/`.
+`$HOME/.catalyst/projects/<name>/criterion/modules/<module-id>/`.
 
 ```
 catalyst-<module-id>/

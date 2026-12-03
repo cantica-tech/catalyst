@@ -1,6 +1,7 @@
 # Artifact Layout Reference
 
-The canonical, illustrative tree for a deployed `.criterion/` under
+The canonical, illustrative tree for a deployed criterion
+(`$HOME/.catalyst/projects/<name>/criterion/`) under
 the uniform artifact-type layout (`Rules-of-Rules.md` §15, `INVARIANTS.md`
 INV-20). `CLI.md` (`catalyst init`) says what an install writes; this
 file is the shape alone.

@@ -12,7 +12,7 @@ work that exercises it. A tested CLI keeps the IDs, the journal and the
 indexes honest, so the record can be checked rather than trusted.
 
 catalyst is in **beta**. Claude Code is the supported and tested agent;
-others can follow `AGENT.md`/`SYSTEM.md` but are untested (see
+others have their own entries (`AGENTS.md` lists them) but are untested (see
 [Agents](#agents)).
 
 **Documentation:** <https://cantica-tech.github.io/catalyst-docs/> — the
@@ -238,9 +238,10 @@ its protocol and the feedback form — is in [`beta/`](beta/)
 catalyst's documents are written to be agent-agnostic: they detect what the
 running agent can do and fall back when a capability is absent. Only
 **Claude Code** is supported and tested today. Other agents can follow
-`AGENT.md` or `SYSTEM.md`, and the `catalyst` CLI works from any shell, but
-those paths are untested. An agent is wired once per machine, at user
-level — `catalyst agent install <agent>` registers the `catalyst mcp`
+their entry (`AGENTS.md` lists them) or `SYSTEM.md`, and the `catalyst`
+CLI works from any shell, but those paths are untested. An agent is wired
+once per machine, at user level — `catalyst agent install <agent>`
+registers the `catalyst mcp`
 server (the commands as prompts) and the end-of-turn hook — and catalyst
 writes no file into a project but `catalyst.toml`. catalyst installs only when you ask
 (`catalyst init`, INV-2), and stays grounded across long runs through
@@ -265,12 +266,21 @@ Choose the prompt file that matches the agent you are running, and load only
 that file.
 
 - `CLAUDE.md` — running Claude Code.
-- `AGENT.md` — running a generic agent workflow.
+- `COPILOT.md` — running GitHub Copilot (Copilot CLI, VS Code agent mode);
+  `.github/copilot-instructions.md` points Copilot to it.
+- `GEMINI.md` — running Gemini CLI.
+- `QWEN.md` — running Qwen Code.
+- `AGENTS.md` — any other agent: the cross-agent file most agents load on
+  their own. It lists every agent's entry — Codex, Cursor, Mistral Vibe,
+  Junie, Grok Build, Devin, Kimi Code, Kiro, Antigravity, Amp, Cline,
+  Augment, Zed, Goose, OpenCode, Aider, under `agents/` — and holds the
+  generic posture.
 - `SYSTEM.md` — running the system-level prompt.
 
-All three load `BOOTSTRAP.md`, the single install core. Open the selected
+All of them load `BOOTSTRAP.md`, the single install core. Open the selected
 file and follow its instructions from top to bottom. `CLAUDE.md` is the only
-tested path.
+tested path. These files serve catalyst's own repository: a deployed project
+gets none of them, only `catalyst.toml`.
 
 ## License
 

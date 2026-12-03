@@ -6,6 +6,32 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.128.0 — 2026-12-03
+
+- Added: `catalyst migrate` rewrites, in every run whatever the kernel, the paths under `.criterion/` that a
+  criterion's living documents still name, to `$HOME/.catalyst/projects/<name>/criterion/` (REQ-000131,
+  fw-STRUCTURE-000037): a `reference` step, taken by `--apply` and journaled with the run. History is left as written
+  (the journal, the ledger, migration notes, DEPLOYMENT.md's dated lines, closed entities, superseded template
+  versions), as are the files a sync owns and the generated indexes; a bare `.criterion`, the `.criterion/<path>`
+  notation, a rule document and a deployed definition are listed as judgment steps.
+- Changed: the kernel's deployed documents name the criterion's place instead of `.criterion/` (`ACCESS-CONTROL.md`,
+  `ANALYSIS-PLAYBOOK.md`, `definitions/README.md`), and the ledger definition is at v2 for the same reason; a
+  document names a criterion file by its place, `.criterion/<path>` staying the journal's and the CLI's notation
+  (`FORMAT.md` §2).
+- Fixed: `spec/migrate.schema.json` names the `identity` step kind `catalyst migrate` already emitted.
+- Added: `catalyst agent install` wires twelve more agents (REQ-000133): `vibe` (Mistral Vibe), `qwen` (Qwen Code),
+  `junie` (JetBrains Junie), `grok` (xAI Grok Build), `devin` (Devin, formerly Windsurf) and `kimi` (Kimi Code) get
+  the MCP server, the session-start hook and the blocking end-of-turn check; `kiro`, `antigravity`, `amp`, `cline`,
+  `augment` and `zed` get the MCP server only, their hooks not able to block a turn or not documented. catalyst's
+  entries in an agent's TOML files are found by the launcher's path, like its JSON entries. `catalyst hook start
+  --format vibe` answers in Vibe's `hook_specific_output.additional_context`.
+- Changed: the generic agent entry `AGENT.md` is now `AGENTS.md`, the cross-agent convention most agents load on
+  their own; it lists every agent's entry. Added beside `CLAUDE.md`: `COPILOT.md` (Copilot CLI and VS Code agent
+  mode, reached through `.github/copilot-instructions.md`), `GEMINI.md` and `QWEN.md`, which their agents load by
+  name, and under `agents/` one entry per other agent (Codex, Cursor, Vibe, Junie, Grok Build, Devin, Kimi Code,
+  Kiro, Antigravity, Amp, Cline, Augment, Zed, Goose, OpenCode, Aider). Each states what `catalyst agent install`
+  wires for it. They serve catalyst's own repository; a deployment still writes none of them.
+
 ## 0.127.0 — 2026-11-30
 
 - Added: `catalyst identity start [--dir <checkout>] [--issuer <url>] [--wait <s>] [--last]` (REQ-000130,
