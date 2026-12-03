@@ -69,6 +69,48 @@ def test_plan_lists_the_changes_and_apply_makes_them_then_nothing_is_left(tmp_pa
     src.close()
 
 
+def test_a_pointer_a_release_bump_already_moved_is_left_alone_and_the_sync_journals(tmp_path):
+    """BUG-000069: the release bump set the pointer's kernel_version and today's date, journaled; the sync used to
+    rewrite it identical, then refuse to journal it as unchanged, half-applied."""
+    import datetime
+
+    from catalyst import journal
+
+    project, deployed = _deployment(tmp_path)
+    base = _release(tmp_path, deployed)
+    new = _release(tmp_path, "9.9.9")
+    pointer = next(project.glob("*.catalyst"))
+    data = json.loads(pointer.read_text(encoding="utf-8"))
+    data.update(kernel_version="9.9.9", updated=datetime.date.today().isoformat())
+    pointer.write_text(json.dumps(data), encoding="utf-8")
+    dep = load(project)
+    journal.append(
+        dep,
+        journal.AppendRequest(
+            command="/release",
+            action="update",
+            artifact="release 9.9.9",
+            targets=[],
+            intent=["bump"],
+            files=[str(pointer)],
+            actor="ada",
+            tier="chore",
+        ),
+    )
+    before = pointer.read_bytes()
+
+    dep = load(project)
+    src = sync.Sources(dep, new, None, base, None)
+    _, touched = sync.apply(dep, src, sync.commands_dir(dep, None), "ada", [])
+    src.close()
+    root = project / ".criterion"
+    assert (root / "version.txt").read_text(encoding="utf-8").strip() == "9.9.9"
+    assert pointer.read_bytes() == before and pointer not in touched
+    last = journal_entries(root)[-1]
+    assert last["command"] == "/sync-framework"
+    assert any(f["path"].endswith("version.txt") for f in last["files"])
+
+
 def test_the_agent_files_catalyst_once_wrote_into_the_project_are_retired(tmp_path):
     project, deployed = _deployment(tmp_path)
     base = _release(tmp_path, deployed)

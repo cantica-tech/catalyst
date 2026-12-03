@@ -771,10 +771,12 @@ def apply(
             pointer = project_file.find(dep.project_root)
             if pointer is not None and not dep.standalone:
                 data = project_file.read(pointer)
-                data["kernel_version"] = src.version
-                data["updated"] = datetime.date.today().isoformat()
-                project_file.write(pointer, data)
-                touched.append(pointer)
+                fresh = {**data, "kernel_version": src.version, "updated": datetime.date.today().isoformat()}
+                # A release bump may already have set the version, on the day of the sync: the pointer is then
+                # left as it is, never journaled unchanged (BUG-000069), which would stop the sync half-applied.
+                if fresh != data:
+                    project_file.write(pointer, fresh)
+                    touched.append(pointer)
     if touched:
         artifact = f"kernel {src.version}" + (f", module {mod.id} {p.to_module}" if p.to_module else "")
         journal.append(
