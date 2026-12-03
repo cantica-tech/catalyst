@@ -6,6 +6,25 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.130.0 — 2026-12-03
+
+- Changed: each role belongs to its owner (REQ-000134, fw-IDENTITY-000020; fw-IDENTITY-000014 and -000017 amended,
+  -000015 retired). The kernel's roles template holds only overarching roles, in every criterion whatever its
+  modules: Contributor, Rule Steward, Release Manager, Observer, Admin and Criterion Admin. They grant only the
+  kernel's commands, and the rule grant is the Rule Steward's by default. The roles it held for one module are that
+  module's now.
+- Changed: a module declares its own roles in `module.yaml` `roles` (`id`, `name`, `actions`, `reconciliation`),
+  granting only its own commands. It never names, extends or manages a kernel role or another module's role.
+  `catalyst role document` prints the kernel's roles, then each installed module's, each with its `owner`; an entry
+  in the old grant form, one naming a kernel role, and an id another module declares are reported and left out.
+  `module install` refuses a module whose role id is already held.
+- Added: `catalyst module audit <module checkout>`, a module's standard role-ownership audit (exit `1` on an error).
+  `scripts/check_kernel_purity.py` also reports a module's role named in the kernel, outside its frozen migrations.
+  `catalyst check` warns when a role in a criterion's roles template is held outside its owner.
+- Migration 0.130.0: `catalyst sync apply` writes the roles template's next version, each role under its owner,
+  keeping the criterion's own roles. Judgment steps: upgrade the modules, provision the roles again, and give each
+  person a kernel role.
+
 ## 0.129.0 — 2026-12-03
 
 - Added: a module's guides (REQ-000132, fw-STRUCTURE-000039): how to write one kind of file, declared in

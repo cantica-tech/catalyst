@@ -49,32 +49,41 @@ agent's good faith are the hosting service's: who may merge into the
 shared branch, pull-request review, and the required `catalyst` check,
 which `catalyst criterion protect` turns on (§4).
 
-## 2. The default roles and their grants
+## 2. The kernel's roles, and a module's own
 
 | Role | Read | Write (the `/commands` its `actions` grant; the rest describes) | Reconciliation (`/reconcile`, enforced) |
 |---|---|---|---|
-| Product Owner | everything | create the active module's planning and new-work artifacts, approve/prioritize new work, `/create`, `/status`, `/adopt`, `/journal` | `propose` |
-| Scrum Master / Delivery Lead | everything | review the active module's open work, `/status`, `/journal` | `propose` |
-| Tech Lead / Architect | everything | approve rule changes and new domains, vet a development artifact's rule target(s), `/create`, `/status`, `/adopt`, `/journal`, `/freeze`, `/migrate-definition`, `/run-analysis`, `/reconcile` | `full` |
-| Developer | everything | create the active module's development artifacts (implementation-driven), implement the active module's development artifacts, `/create`, `/status`, `/adopt`, `/journal`, `/run-analysis` | `propose` |
-| QA / Tester | everything | report defects through the active module's development artifacts, verify a rule's verification coverage, `/create`, `/status`, `/adopt`, `/journal` | `propose` |
-| Stakeholder | everything | propose ideas and planning items to the active module | `none` |
-| Release Manager | everything | `/sync-framework`, `/share`, `/reconcile`, cutting releases | `full` |
+| Contributor | everything | create and change the active modules' artifacts, `/create`, `/status`, `/adopt`, `/journal`, `/run-analysis` | `propose` |
+| Rule Steward | everything | approve rule changes and new domains, `/rule`, `/freeze`, `/migrate-definition`, `/run-analysis`, `/reconcile`, `/create`, `/status`, `/adopt`, `/journal` | `full` |
+| Release Manager | everything | `/sync-framework`, `/share`, `/reconcile`, `/status`, `/journal` | `full` |
+| Observer | everything | read the criterion, propose changes for others to make | `none` |
 | Admin | everything | `*` | `full` |
+| Criterion Admin | everything, in its criterion | `*`, in its criterion | `full` |
 
 The table is the kernel's roles template (`templates/roles.template.json`).
-`catalyst role document` prints it with each installed module's commands
-added to the kernel role its `module.yaml` `roles` names
-(fw-IDENTITY-000014), and `catalyst-users roles provision` writes that
-document into the provider once: each
-role becomes a provider role composed of a `cmd:<command>` grant per
-`/command` of its "Write" column (`*` and the `Admin` role: `cmd:*`) and a
-`reconcile:<level>` grant for its reconciliation level. The descriptive
-entries grant nothing. From then on a role's grants are changed in the
-provider, never in the criterion; the deployment's roles template only
-names the roles and shapes how they are shown. A module grants its own
-commands this way and names them in its documentation; a provider
-provisioned before then gets them when the document is provisioned again.
+These are the **overarching roles**: every criterion has them, whatever its
+modules, and they grant only the kernel's commands. They take precedence
+over a module's roles unless a rule says otherwise, and only the kernel
+names or manages them (fw-IDENTITY-000020).
+
+**A module declares its own roles** in its `module.yaml` `roles` (`id`,
+`name`, `actions`, `reconciliation`), granting only its own commands; it
+never names, extends or manages a kernel role or another module's. A
+person usually holds one kernel role and, where a module's work is theirs,
+that module's roles.
+
+`catalyst role document` prints the kernel's roles followed by each
+installed module's, each tagged with its `owner`. An entry naming a kernel
+role, an id another module declares, or no role of its own is reported and
+left out. `catalyst-users roles provision` writes that document into the
+provider: each role becomes a provider role composed of a `cmd:<command>`
+grant per `/command` of its actions (`*`: `cmd:*`) and a
+`reconcile:<level>` grant for its reconciliation level; the descriptive
+entries grant nothing. It adds what is missing and deletes nothing. From
+then on a role's grants are changed in the provider, never in the
+criterion. The deployment's roles template only names the roles and shapes
+how they are shown; `catalyst sync apply` keeps each role there under its
+owner, and `catalyst check` warns on one held outside it.
 
 Role does not scope what `/share push` carries: every contributor's
 push holds their whole change, and the pull request is where it is

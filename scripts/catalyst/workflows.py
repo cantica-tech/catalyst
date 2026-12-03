@@ -6,8 +6,8 @@ A workflow governs a type when it names it (`Governs`) and is `Active`. Its
 
 | From | To | Role | When |
 |---|---|---|---|
-| Draft | Active | Knowledge Curator | |
-| Built | Published | Knowledge Curator | Classification at most Internal |
+| Draft | Active | Reviewer | |
+| Built | Published | Reviewer | Classification at most Internal |
 | * | Withdrawn | Admin | |
 
 `From` may be `*` (any state); `Role` is the role the signer must hold (an
