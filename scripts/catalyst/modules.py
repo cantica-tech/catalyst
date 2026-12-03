@@ -641,9 +641,7 @@ def install(dep, kernel: Path, spec: str, actor: str, intent: list[str]) -> dict
             )
         before = _snapshot(root)
         stamp = datetime.date.today().isoformat()
-        init.seed_module(
-            root, tree, manifest, params, stamp, source, commit, first=not installed, pointer=dep.pointer
-        )
+        init.seed_module(root, tree, manifest, params, stamp, source, commit, first=not installed, pointer=dep.pointer)
         compose.recompose(root, params, (kernel, have), (kernel, [*have, tree]))
         (root / compose.PARAMS_FILE).write_text(json.dumps(params.as_dict(), indent=2) + "\n", encoding="utf-8")
     after = _snapshot(root)

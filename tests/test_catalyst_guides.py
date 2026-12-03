@@ -47,7 +47,9 @@ def guided_module(base: Path, yaml: str = GUIDES_YAML, v2: bool = False) -> Path
 
 
 def _schema(name: str) -> dict:
-    return json.loads((Path(__file__).resolve().parents[1] / "spec" / f"{name}.schema.json").read_text(encoding="utf-8"))
+    return json.loads(
+        (Path(__file__).resolve().parents[1] / "spec" / f"{name}.schema.json").read_text(encoding="utf-8")
+    )
 
 
 def _deploy(tmp_path: Path, v2: bool = False):
@@ -183,8 +185,11 @@ def test_sync_renders_a_missing_guide_and_never_overwrites_one(tmp_path):
     "yaml, template, refusal",
     [
         (GUIDES_YAML.replace("version: 1", "version: 2"), V1, "no template TEMPLATE-GUIDE-INSTRUCTION-FILES-v2.md"),
-        (GUIDES_YAML.replace('["**/*.instructions.md", "**/copilot-instructions.md", "**/AGENTS.md"]', "[]"), V1,
-         "`applies_to` names no file glob"),
+        (
+            GUIDES_YAML.replace('["**/*.instructions.md", "**/copilot-instructions.md", "**/AGENTS.md"]', "[]"),
+            V1,
+            "`applies_to` names no file glob",
+        ),
         (GUIDES_YAML, V1 + "{{secret}}\n", "unknown placeholder(s) {{secret}}"),
     ],
 )

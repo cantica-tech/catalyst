@@ -119,9 +119,7 @@ def deployed_version(path: Path) -> int | None:
     return int(m.group("version")) if m else None
 
 
-def deploy_missing(
-    root: Path, manifest, module_dir: Path, pointer: dict, only: str | None = None
-) -> list[Path]:
+def deploy_missing(root: Path, manifest, module_dir: Path, pointer: dict, only: str | None = None) -> list[Path]:
     """Render each guide the module declares (or only the guide `only`) into
     `root/guides/<name>.md` when it is missing; an existing one is never
     touched. The files written."""
@@ -193,7 +191,7 @@ def entries(dep) -> list[dict]:
     deployed (None: not rendered yet) and the module's declared one, the
     latest it ships, its globs, command and the deployed file."""
     out = []
-    for manifest, module_dir in zip(dep.installed(), dep.module_dirs()):
+    for manifest, module_dir in zip(dep.installed(), dep.module_dirs(), strict=True):
         for name, guide in sorted(manifest.guides.items()):
             target = dep.root / "guides" / f"{name}.md"
             shipped = versions(module_dir, name)
