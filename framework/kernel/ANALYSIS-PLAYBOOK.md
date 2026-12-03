@@ -4,7 +4,8 @@ How `/run-analysis` infers **domains, rules and defects** from existing
 code, with a four-eyes process that `catalyst analysis` enforces and a
 human decision on every finding (`Rules-of-Rules.md`, the kernel's
 analysis rule; the `ANALYSIS-` entity). This file ships in every working
-copy as `.criterion/ANALYSIS-PLAYBOOK.md`; `/sync-framework` refreshes it.
+copy as `$HOME/.catalyst/projects/<name>/criterion/ANALYSIS-PLAYBOOK.md`;
+`/sync-framework` refreshes it.
 
 Two modes:
 

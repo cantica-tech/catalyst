@@ -182,7 +182,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst runtime status` | runtimes, launcher and the criterion's runtime version | `--json` |
 | `catalyst runtime prune` | remove the runtimes no criterion in catalyst's home uses (a dry run without --yes) | `--json`, `--yes` |
 | `catalyst move` | move a legacy deployment into $HOME/.catalyst, or rename a project | `--as`, `--name`, `--no-runtime`, `--to-home` |
-| `catalyst migrate` | what this deployment is behind on (legacy layout, templates, judgment steps); --apply takes the mechanical part | `--apply`, `--as`, `--decline`, `--intent`, `--json`, `--kernel`, `--no-runtime`, `--since`, `--template` |
+| `catalyst migrate` | what this deployment is behind on (legacy layout, templates, .criterion paths, judgment steps); --apply takes the mechanical part | `--apply`, `--as`, `--decline`, `--intent`, `--json`, `--kernel`, `--no-runtime`, `--since`, `--template` |
 | `catalyst workspace init <file>` | create the meta criterion and make the folders with a catalyst.toml members | `--catalyst-client`, `--git-username`, `--identity-client`, `--identity-issuer`, `--kernel`, `--user` |
 | `catalyst workspace status <file>` | the workspace's criterion and which folders are members | `--json` |
 | `catalyst index regen` | rewrite every <folder>/<folder>.md index | `--check`, `--diff` |
@@ -999,11 +999,19 @@ nothing and lists, in order:
   version and even copied raw, counts as held, so a team's own later version stays the latest. The kernel's are
   taken by `--apply` (its migrations require them where templates are kept); a module's are optional, as its
   migrations say, and taken only with `--template <prefix or name>` (repeatable, or `all`).
+- `reference`: each living Markdown file of the criterion that names a path under `.criterion/` (a name follows the
+  slash), the in-project place a criterion had before catalyst's home store, to be rewritten to
+  `$HOME/.catalyst/projects/<name>/criterion/` (fw-STRUCTURE-000037). Looked for in every run, whatever the kernel.
+  Not living, so never touched: the journal, the ledger, every `migrations/`, DEPLOYMENT.md's dated lines, entities in
+  a closed state, superseded template versions and templates catalogs, generated indexes, and the files a sync owns
+  (the invariants, the kernel documents copied or composed, `modules/<id>/`). Any other mention (the folder alone,
+  the `.criterion/<path>` notation, a bare `.criterion`), any in a rule document and any in a deployed definition
+  (frozen, INV-23: `definition migrate`) is a `judgment` step instead.
 - `judgment`: each step the migrations since the kernel before the last sync (or `--since <version>`) leave to a
   person, with its qualifier ("optional", "only if the owner asks") and its migration. Never taken.
 
-`--apply` takes the layout and the kernel's template steps, and the module templates asked for, journaled as one
-`catalyst migrate` entry; a second run finds nothing more to add. `--kernel` is a catalyst checkout's
+`--apply` takes the layout, the kernel's template steps, the module templates asked for and the reference steps,
+journaled as one `catalyst migrate` entry; a second run finds nothing more to add. `--kernel` is a catalyst checkout's
 `framework/kernel` or a kernel release (directory or zip); from a checkout it defaults to the checkout's own. Without
 one, the kernel's templates and migrations are not compared.
 
