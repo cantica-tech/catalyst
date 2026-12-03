@@ -104,3 +104,22 @@ def test_a_plain_word_command_is_flagged_only_as_a_slash_command(tmp_path: Path)
     (root / "framework" / "kernel" / "GUIDE.md").write_text("Run `/board` to see it.\n", encoding="utf-8")
     errors, _ = _run(root)
     assert any("module command 'board'" in e for e in errors)
+
+
+ROLES = (
+    'roles:\n  - id: item-keeper\n    name: Item Keeper\n    actions: ["/board"]\n  - id: steward\n    name: Steward\n'
+)
+
+
+def test_a_modules_role_named_in_the_kernel_is_reported(tmp_path: Path):
+    """REQ-000134, fw-IDENTITY-000020: the kernel names no module's role; its frozen migrations are history."""
+    mod = _write_module(tmp_path)
+    (mod / "module.yaml").write_text((mod / "module.yaml").read_text(encoding="utf-8") + ROLES, encoding="utf-8")
+    root = _repo(tmp_path, "The Item Keeper approves. Grant `item-keeper`.\nA Steward looks.\n")
+    (root / "framework" / "kernel" / "migrations" / "0.1.0").mkdir(parents=True)
+    (root / "framework" / "kernel" / "migrations" / "0.1.0" / "m.md").write_text("The Item Keeper did it.\n")
+    errors, warnings = _run(root)
+    assert any("GUIDE.md:1: names module example-process's role 'Item Keeper'" in e for e in errors)
+    assert any("GUIDE.md:1: names module example-process's role id 'item-keeper'" in e for e in errors)
+    assert any("GUIDE.md:2: mentions module example-process's role 'Steward'" in w for w in warnings)
+    assert not [e for e in errors if "migrations" in e]

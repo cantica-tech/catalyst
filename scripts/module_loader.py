@@ -109,10 +109,20 @@ class SkillRegistration:
 
 @dataclass
 class RoleGrant:
-    """The `/commands` a module adds to the kernel role of `id` (fw-IDENTITY-000014)."""
+    """A role the module declares and owns (fw-IDENTITY-000014, fw-IDENTITY-000020): its provider `id`, display
+    `name`, the module's own `/commands` it grants (`actions`) and its reconciliation level. An entry with no `name`
+    is the form modules used before kernel 0.130.0 to add commands to a kernel role; it declares nothing, and
+    `catalyst role document` and `catalyst module audit` report it."""
 
     id: str
     actions: list[str] = field(default_factory=list)
+    name: str | None = None
+    reconciliation: str = "none"
+
+    @property
+    def declared(self) -> bool:
+        """Whether this entry declares a role of the module's own (it has a name), rather than the old grant form."""
+        return bool(self.name)
 
 
 @dataclass
@@ -693,7 +703,14 @@ def load_module(
     for r in data.get("roles") or []:
         if isinstance(r, dict) and r.get("id"):
             acts = r.get("actions") or []
-            roles.append(RoleGrant(str(r["id"]), [str(a) for a in (acts if isinstance(acts, list) else [acts])]))
+            roles.append(
+                RoleGrant(
+                    str(r["id"]),
+                    [str(a) for a in (acts if isinstance(acts, list) else [acts])],
+                    str(r["name"]) if r.get("name") else None,
+                    str(r.get("reconciliation") or "none"),
+                )
+            )
 
     tiers: list[Tier] = []
     for t in data.get("tiers") or []:

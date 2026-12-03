@@ -139,6 +139,9 @@ def run(dep: Deployment) -> Report:
 
     report.errors += [f"landing: {p}" for p in landing.problems(dep, corpus)]
     report.warnings += [f"landing: {w}" for w in landing.warnings(dep)]
+    from catalyst import roles
+
+    report.warnings += [f"roles: {p}" for p in roles.problems(dep)]  # each role under its owner (fw-IDENTITY-000020)
     from catalyst import workflows
 
     report.errors += [f"workflow: {p}" for p in workflows.problems(dep, corpus)]

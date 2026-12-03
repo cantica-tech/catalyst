@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cantica-tech/catalyst/spec/module-audit.schema.json",
+  "title": "catalyst module audit",
+  "description": "What `catalyst module audit <path> --json` prints: a module checkout's role-ownership audit (fw-IDENTITY-000020). It exits 1 when `errors` is not empty.",
+  "type": "object",
+  "required": [
+    "module",
+    "errors",
+    "warnings"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "module": {
+      "type": "string",
+      "description": "The audited module's id, from its module.yaml."
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Each finding that fails the audit, `<file>:<line>: …` or `module.yaml: roles: …`."
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Each finding that needs a human look: a one-word role name of another owner, as a word."
+    }
+  }
+}

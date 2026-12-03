@@ -578,6 +578,33 @@ def collision(manifest, tree: Path, kernel: Path, kernel_types: dict, installed:
     return None
 
 
+def role_clash(manifest, installed: list, kernel: Path) -> str | None:
+    """Why the module's roles cannot be installed beside the kernel's and the installed modules' (fw-IDENTITY-000020):
+    a role it declares whose id the kernel or another installed module already holds; None when there is none."""
+    from catalyst import roles
+
+    _, skipped = roles.compose([*[m for m in installed if m.id != manifest.id], manifest], roles.kernel_roles(kernel))
+    mine = [line for line in skipped if line.startswith(f"module {manifest.id}:") and "has no name" not in line]
+    return "; ".join(mine) or None
+
+
+def _hold_owned_roles(root: Path, modules: list, kernel: Path, stamp: str, which: str) -> None:
+    """Write the roles template's next version when the installed modules change which roles it should hold."""
+    from types import SimpleNamespace
+
+    from catalyst import migrate, roles
+
+    dep = SimpleNamespace(root=root, installed=lambda: modules)
+    wanted = roles.wanted_template(dep, kernel)
+    if roles.latest_template(root)[1] is not None and wanted != roles.latest_template(root)[2]:
+        migrate._write_roles_template(
+            root / roles.FOLDER,
+            wanted,
+            stamp,
+            f"Each role under its owner, with module {which}'s (fw-IDENTITY-000020).",
+        )
+
+
 def install(dep, kernel: Path, spec: str, actor: str, intent: list[str]) -> dict:
     """Install the module `spec` names (`catalyst module install`), as the
     deployment's first module or beside those it has: fetch, check, seed as
@@ -622,7 +649,9 @@ def install(dep, kernel: Path, spec: str, actor: str, intent: list[str]) -> dict
                 f"{which} needs kernel {manifest.kernel_version}, and the shared criterion's gate still runs {gate}: "
                 "publish and merge the kernel sync, pull, then install the module"
             )
-        clash = collision(manifest, tree, kernel, load_kernel_entities(), installed, root)
+        clash = collision(manifest, tree, kernel, load_kernel_entities(), installed, root) or role_clash(
+            manifest, installed, kernel
+        )
         if clash:
             raise ModuleError(f"{which} cannot be installed here: {clash}")
         params = compose.deployed_params(root, installed[0].id if installed else "")
@@ -644,6 +673,7 @@ def install(dep, kernel: Path, spec: str, actor: str, intent: list[str]) -> dict
         init.seed_module(root, tree, manifest, params, stamp, source, commit, first=not installed, pointer=dep.pointer)
         compose.recompose(root, params, (kernel, have), (kernel, [*have, tree]))
         (root / compose.PARAMS_FILE).write_text(json.dumps(params.as_dict(), indent=2) + "\n", encoding="utf-8")
+        _hold_owned_roles(root, [*installed, manifest], kernel, stamp, which)
     after = _snapshot(root)
     touched = sorted(f for f, digest in after.items() if before.get(f) != digest)
     import project_file

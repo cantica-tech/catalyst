@@ -151,67 +151,107 @@ def test_every_full_reconciler_of_the_kernels_roles_may_run_reconcile():
     template = Path(__file__).resolve().parents[1] / "framework" / "kernel" / "templates" / "roles.template.json"
     roles = json.loads(template.read_text(encoding="utf-8"))["roles"]
     full = [r for r in roles if r.get("reconciliation") == "full" and r.get("scope") != "criterion"]
-    assert {r["id"] for r in full} >= {"tech-lead", "release-manager"}
+    assert {r["id"] for r in full} >= {"rule-steward", "release-manager"}
     for role in full:
         assert {"/reconcile", "*"} & set(role["actions"]), role["id"]
+
+
+def test_the_kernels_roles_are_overarching_and_grant_only_kernel_commands():
+    """REQ-000134, fw-IDENTITY-000020: the kernel keeps its overarching roles, and they grant its own commands."""
+    from pathlib import Path
+
+    kernel = Path(__file__).resolve().parents[1] / "framework" / "kernel"
+    roles = json.loads((kernel / "templates" / "roles.template.json").read_text(encoding="utf-8"))["roles"]
+    assert [r["id"] for r in roles] == [
+        "contributor",
+        "rule-steward",
+        "release-manager",
+        "observer",
+        "catalyst-admin",
+        "criterion-admin",
+    ]
+    section4 = (kernel / "rules-of-development.template.md").read_text(encoding="utf-8")
+    for role in roles:
+        for action in role["actions"]:
+            if action.startswith("/"):
+                assert f"`{action}" in section4, (role["id"], action)  # a kernel §4 command
+    assert next(r for r in roles if r["id"] == "rule-steward")["actions"].count("/rule") == 1
 
 
 MODULE_ROLES = """id: planner
 name: Planner
 version: 1.0.0
-description: A module with role grants.
+description: A module with roles of its own.
 grounding_type: rule
+commands:
+  - name: plan
+    description: Plan
+  - name: review
+    description: Review
 roles:
-  - id: product-owner
+  - id: planner-lead
+    name: Planner Lead
     actions: ["/plan", "/review"]
-  - id: scrum-master
+    reconciliation: full
+  - id: reviewer
+    name: Reviewer
     actions: ["/review"]
   - id: catalyst-admin
+    name: Admin
     actions: ["/plan"]
-  - id: nobody
+  - id: product-owner
     actions: ["/plan"]
 """
 
 
-def test_a_module_names_the_commands_it_adds_to_kernel_roles(tmp_path):
-    """REQ-000118, fw-IDENTITY-000014: `roles` in module.yaml."""
+def test_a_module_declares_its_own_roles(tmp_path):
+    """REQ-000134, fw-IDENTITY-000014: `roles` in module.yaml declares roles; an entry with no name declares none."""
     from module_loader import load_module
 
     write(tmp_path / "planner" / "module.yaml", MODULE_ROLES)
     manifest = load_module(module_dir=tmp_path / "planner")
-    assert [(g.id, g.actions) for g in manifest.roles][:2] == [
-        ("product-owner", ["/plan", "/review"]),
-        ("scrum-master", ["/review"]),
+    assert [(r.id, r.name, r.actions, r.reconciliation) for r in manifest.roles][:2] == [
+        ("planner-lead", "Planner Lead", ["/plan", "/review"], "full"),
+        ("reviewer", "Reviewer", ["/review"], "none"),
     ]
+    assert [r.declared for r in manifest.roles] == [True, True, True, False]
 
 
-def test_the_roles_document_adds_each_modules_commands_once(tmp_path):
+def test_the_roles_document_composes_the_kernels_then_each_modules_own_roles(tmp_path):
+    """fw-IDENTITY-000020: each role under its owner; a kernel id, a clash and the old grant form are left out."""
     from types import SimpleNamespace
 
     from module_loader import load_module
 
     write(tmp_path / "planner" / "module.yaml", MODULE_ROLES)
+    write(
+        tmp_path / "other" / "module.yaml",
+        MODULE_ROLES.replace("id: planner\n", "id: other\n", 1).replace("name: Planner\n", "name: Other\n", 1),
+    )
     planner = load_module(module_dir=tmp_path / "planner")
+    other = load_module(module_dir=tmp_path / "other")
     kernel = [
-        {"id": "product-owner", "name": "Product Owner", "actions": ["/status", "/review"]},
-        {"id": "scrum-master", "name": "Scrum Master", "actions": []},
+        {"id": "contributor", "name": "Contributor", "actions": ["/status"]},
         {"id": "catalyst-admin", "name": "Admin", "actions": ["*"]},
     ]
-    dep = SimpleNamespace(installed=lambda: [planner, planner])
+    dep = SimpleNamespace(installed=lambda: [planner, other])
     document, skipped = permissions.roles_document(dep, kernel)
-    roles = {r["id"]: r["actions"] for r in document["roles"]}
-    assert roles == {
-        "product-owner": ["/status", "/review", "/plan"],
-        "scrum-master": ["/review"],
-        "catalyst-admin": ["*"],
-    }
-    assert kernel[0]["actions"] == ["/status", "/review"]  # the kernel's template is left as it is
-    assert skipped and all("'nobody'" in line for line in skipped)
+    assert [(r["id"], r["owner"], r["actions"]) for r in document["roles"]] == [
+        ("contributor", "kernel", ["/status"]),
+        ("catalyst-admin", "kernel", ["*"]),
+        ("planner-lead", "planner", ["/plan", "/review"]),
+        ("reviewer", "planner", ["/review"]),
+    ]
+    assert kernel[0] == {"id": "contributor", "name": "Contributor", "actions": ["/status"]}  # left as it is
+    said = "\n".join(skipped)
+    assert "module planner: 'catalyst-admin' is the kernel's role" in said
+    assert "module planner: role entry 'product-owner' has no name" in said
+    assert "module other: role 'planner-lead' is already module planner's" in said
 
 
 def test_role_document_prints_the_kernels_roles_and_other_role_verbs_refuse(team, capsys):
     assert main(["role", "document"]) == 0
     roles = {r["id"]: r for r in json.loads(capsys.readouterr().out)["roles"]}
-    assert "/reconcile" in roles["tech-lead"]["actions"]
+    assert "/reconcile" in roles["rule-steward"]["actions"] and roles["rule-steward"]["owner"] == "kernel"
     assert main(["role", "add", "Planner"]) == 1
     assert "catalyst role document" in capsys.readouterr().err

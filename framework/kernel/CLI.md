@@ -174,6 +174,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst module available <id>` | the releases at the module's recorded repository (the network) | `--json` |
 | `catalyst module upgrade <id> <source>` | move the installed module to another release, through `sync plan\|apply` | `--as`, `--base-kernel`, `--cli`, `--commands-dir`, `--intent`, `--json`, `--kernel`, `--plan` |
 | `catalyst module verify <id>` | recompute each module's hash and compare it with the record (exit 1 on a difference) | `--json` |
+| `catalyst module audit <path>` | a module checkout's role-ownership audit: its own roles only, no kernel or other module role named (exit 1 on an error; no deployment needed) | `--json`, `--kernel`, `--warnings` |
 | `catalyst where` | the project's criterion: the home store, or a legacy working copy | `--json` |
 | `catalyst agent install <agent>` | add catalyst to the agent's user-level configuration | — |
 | `catalyst agent uninstall <agent>` | remove catalyst's entries from it | — |
@@ -842,7 +843,7 @@ The number is the signal's value: a note (-1) informs, and is always written for
 (0) asks for a look; a break (1) says a rule does not hold — here a block rule of the pull-request gate
 (`catalyst gate`). The subject a warning or a break is about is in brackets. A commit needs no ID and no `chore:`
 any more: its note traces it (`trace` and the gate's `cites` rule accept it). A break stops the commit only for a
-signer holding the rule grant (`cmd:rule`, the Tech Lead's by default; `cmd:*`), who is told the ways out — change
+signer holding the rule grant (`cmd:rule`, the Rule Steward's by default; `cmd:*`), who is told the ways out — change
 the code, amend or create a rule (`/rule`) — or acknowledges it with a `Catalyst-Ack: <why>` line; anyone else
 commits with the break in the message. With nothing of the source staged, the hook writes nothing and lets the
 commit through.
@@ -1123,6 +1124,20 @@ when the source is a git checkout, and the sha256 of the deployed tree
   recorded, which is not an error: its next `sync apply` records it (the
   source stays empty when that sync names no `--module`).
 
+### `catalyst module audit <path> [--kernel <dir>] [--warnings] [--json]`
+
+A module's standard role-ownership audit (fw-IDENTITY-000020), run on the
+module's checkout; it needs no deployment and reads only. Errors (exit
+`1`): a `roles` entry with no `name` (the old grant form), one whose id the
+kernel holds, one granting a `/command` that is not the module's own; a
+kernel role, or another catalogued module's role found checked out beside
+it, named in the module's files (an id quoted; a name quoted or, with
+several words, anywhere). Warnings: a one-word role name of another owner
+as a capitalised word. Its `migrations/` and `CHANGELOG.md` are history and
+not read. The kernel's side is `scripts/check_kernel_purity.py`, which
+reports a module's role named in the kernel. `module install` refuses a
+module whose role id the kernel or an installed module already holds.
+
 ### `catalyst module available <id> [--json]`
 
 The releases of an installed module: the version tags (`1.2.3` or `v1.2.3`)
@@ -1148,11 +1163,13 @@ Each refuses what its slash command refuses, writes, and journals one entry
   provision` to write the roles into the provider; a grant is then
   changed in the provider.
 - `catalyst role document`: read-only, needs no grant. It prints the roles
-  document to give `catalyst-users roles provision`: the kernel's roles
-  template, with each installed module's `roles` actions (`module.yaml`)
-  added to the kernel role of that id, each once. A role holding `*` gains
-  nothing. A module role id the kernel does not have is reported on stderr
-  and left out (fw-IDENTITY-000014).
+  document to give `catalyst-users roles provision`: the kernel's
+  overarching roles (its roles template), then each installed module's own
+  roles (`roles` in `module.yaml`), in install order, each tagged with its
+  `owner` (`kernel` or the module's id). A module entry naming a kernel
+  role, an id another installed module declares, or no role of its own (no
+  `name`, the grant form kernels before 0.130.0 took) is reported on stderr
+  and left out (fw-IDENTITY-000014, fw-IDENTITY-000020).
 - `catalyst freeze <item>` / `unfreeze <item>`: an artifact ID, entity type,
   template name or working-copy path, listed in (or removed from) the
   working copy's `.frozen`.
@@ -2449,6 +2466,7 @@ What each command prints with `--json`, and the JSON Schema in `spec/` that desc
 | `catalyst module available` | `spec/module-releases.schema.json` |
 | `catalyst module upgrade` | `spec/sync-plan.schema.json`, `spec/sync-apply.schema.json` |
 | `catalyst module verify` | `spec/module-list.schema.json` |
+| `catalyst module audit` | `spec/module-audit.schema.json` |
 | `catalyst where` | `spec/where.schema.json` |
 | `catalyst agent status` | `spec/agent-status.schema.json` |
 | `catalyst agent run` | `spec/run-event.schema.json` |
@@ -2778,6 +2796,10 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--intent` `INTENT` | why (repeatable; journaled) |
 |  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst module verify` | `<id>` | one module (default: all) |
+|  | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst module audit` | `<path>` | the module's checkout (the folder holding its module.yaml) |
+|  | `--kernel` `KERNEL` | the framework/kernel to audit against (default: this catalyst's) |
+|  | `--warnings` | also print the warnings |
 |  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst where` | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst agent install` | `<agent>` | the agent to wire, at user level (one of `claude-code`, `copilot`, `vscode`, `cursor`, `codex`, `gemini`, `vibe`, `qwen`, `junie`, `grok`, `devin`, `kimi`, `kiro`, `antigravity`, `amp`, `cline`, `augment`, `zed`) |

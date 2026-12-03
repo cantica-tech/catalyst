@@ -14,9 +14,15 @@ $CATALYST_MODULES_DIR/<id>/ (or $CATALYST_MODULES_DIR/catalyst-<id>/).
 Two tiers:
   - errors (exit 1): the module id, entity id prefixes (`PREFIX-...` or the
     bare uppercase prefix), entity folder paths (`folder/`, `folder.md`),
-    module command names, and template/definition file names;
-  - warnings (exit 0): entity names and plural names as words, which also
-    occur as ordinary English and need a human look.
+    module command names, template/definition file names, and the module's
+    roles (fw-IDENTITY-000020): a role id quoted, a role name quoted or, with
+    several words, anywhere;
+  - warnings (exit 0): entity names and plural names as words, and one-word
+    role names as capitalised words, which also occur as ordinary English and
+    need a human look.
+
+The kernel's frozen migrations (framework/kernel/migrations/) are history: a
+role the kernel once held is not reported there.
 
 Exit 0 = clean (warnings allowed), exit 1 = violations found.
 """
@@ -38,6 +44,7 @@ CATALOG = ROOT / "framework" / "modules" / "catalog.md"
 SCAN_DIRS = ("framework/kernel", "scripts")
 SCAN_ROOT_GLOBS = ("*.md", "*.txt")
 SCAN_SUFFIXES = {".md", ".py", ".json", ".yml", ".yaml", ".jsonl", ".txt"}
+FROZEN = ("framework/kernel/migrations/", "CHANGELOG.md")  # history: a role the kernel once held is not reported there
 
 CATALOG_ROW_RE = re.compile(r"^\|\s*`([a-z0-9-]+)`\s*\|")
 
@@ -46,6 +53,8 @@ CATALOG_ROW_RE = re.compile(r"^\|\s*`([a-z0-9-]+)`\s*\|")
 class Pattern:
     regex: re.Pattern[str]
     label: str
+    # paths (relative to ROOT, posix) under which this pattern is not reported: frozen history
+    skip_under: tuple[str, ...] = ()
 
 
 @dataclass
@@ -130,6 +139,13 @@ def build_denylist(module_dir: Path) -> Denylist:
         if path:
             base = Path(path).name
             deny.errors.append(Pattern(re.compile(re.escape(base)), f"module template '{base}'"))
+
+    from catalyst import roles
+
+    declared = [r for r in manifest.get("roles") or [] if isinstance(r, dict) and r.get("name")]
+    errors, warnings = roles.name_patterns(declared, f"module {module_id}")
+    deny.errors += [Pattern(rx, label, FROZEN) for rx, label in errors]
+    deny.warnings += [Pattern(rx, label, FROZEN) for rx, label in warnings]
     return deny
 
 
@@ -159,6 +175,7 @@ def check(files: list[Path], denylists: list[Denylist], root: Path = ROOT) -> tu
     warnings: list[str] = []
     for f in files:
         rel = f.relative_to(root)
+        posix = rel.as_posix()
         try:
             lines = f.read_text(encoding="utf-8").splitlines()
         except (OSError, UnicodeDecodeError):
@@ -166,10 +183,10 @@ def check(files: list[Path], denylists: list[Denylist], root: Path = ROOT) -> tu
         for n, line in enumerate(lines, 1):
             for deny in denylists:
                 for p in deny.errors:
-                    if p.regex.search(line):
+                    if p.regex.search(line) and not posix.startswith(p.skip_under or ("\0",)):
                         errors.append(f"{rel}:{n}: names {p.label}")
                 for p in deny.warnings:
-                    if p.regex.search(line):
+                    if p.regex.search(line) and not posix.startswith(p.skip_under or ("\0",)):
                         warnings.append(f"{rel}:{n}: mentions {p.label}")
     return errors, warnings
 

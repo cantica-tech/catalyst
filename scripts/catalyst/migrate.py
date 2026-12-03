@@ -208,22 +208,6 @@ def _digest(text: str, params: compose.Params | None) -> str:
 
 
 # --- people out of the criterion (migration 0.106.0, design 29) ---------------------------
-# The kernel roles template's ids, which `catalyst-users roles provision` gives the provider's roles: a kept role is
-# shown under the provider role of the same id (BUG-000031). Held equal to `templates/roles.template.json` by a test,
-# for a migration run without `--kernel`.
-KERNEL_ROLE_IDS = {
-    "Product Owner": "product-owner",
-    "Scrum Master / Delivery Lead": "scrum-master",
-    "Tech Lead / Architect": "tech-lead",
-    "Developer": "developer",
-    "QA / Tester": "qa",
-    "Stakeholder": "stakeholder",
-    "Release Manager": "release-manager",
-    "Admin": "catalyst-admin",
-    "Criterion Admin": "criterion-admin",
-}
-
-
 # Roles the kernel's template gained after a deployment was made, added once to its roles template (migration
 # 0.109.0): never again once any version it holds has had one, so a team that removes it is not overridden.
 ADDED_KERNEL_ROLES = {
@@ -238,13 +222,13 @@ ADDED_KERNEL_ROLES = {
 
 
 def _kernel_role_ids(kernel: Path | None) -> dict[str, str]:
-    import json
+    """Every name a kernel role had, with its id: those kernel 0.129.0 shipped, then the kernel's own now."""
+    from catalyst import roles
 
-    try:
-        roles = json.loads((kernel / "templates" / "roles.template.json").read_text(encoding="utf-8"))["roles"]  # type: ignore[operator]
-        return {str(r["name"]): str(r["id"]) for r in roles if r.get("name") and r.get("id")}
-    except (TypeError, OSError, ValueError, KeyError):
-        return dict(KERNEL_ROLE_IDS)
+    return {
+        **roles.former_kernel_names(kernel),
+        **{str(r["name"]): str(r["id"]) for r in roles.kernel_roles(kernel) if r.get("name")},
+    }
 
 
 def _role_entry(role: dict, ids: dict[str, str]) -> dict:
@@ -354,13 +338,29 @@ def _identity_step(dep: Deployment) -> Step | None:
         parts.append("keep its roles as the roles template's next version (display names and ids)")
     if not (iam / "groups" / "templates").is_dir():
         parts.append("add the groups templates")
-    if _misnamed_roles(dep, KERNEL_ROLE_IDS) is not None:
+    if _misnamed_roles(dep, _kernel_role_ids(None)) is not None:
         parts.append("give the roles template's kernel roles the kernel's ids, as the provider's (BUG-000031)")
     absent, _ = _absent_kernel_roles(dep, None)
     if absent:
         names = ", ".join(str(r["name"]) for r in absent)
         parts.append(f"add the kernel's {names} role to the roles template (migration 0.109.0)")
+    if _owned_roles(dep, None) is not None:
+        parts.append(
+            "hold each role under its owner in the roles template: the kernel's, its modules' (migration 0.130.0)"
+        )
     return Step("identity", "IAM", "; ".join(parts), True) if parts else None
+
+
+def _owned_roles(dep: Deployment, kernel: Path | None) -> list[dict] | None:
+    """The roles template the deployment should hold, each role under its owner (fw-IDENTITY-000020, migration
+    0.130.0), or None when its latest version already does, or it has none."""
+    from catalyst import roles
+
+    _, latest, held = roles.latest_template(dep.root)
+    if latest is None:
+        return None
+    wanted = roles.wanted_template(dep, kernel)
+    return None if wanted == held else wanted
 
 
 def _take_identity(dep: Deployment, kernel: Path | None, stamp: str) -> tuple[list[Path], list[str]]:
@@ -440,6 +440,16 @@ def _take_identity(dep: Deployment, kernel: Path | None, stamp: str) -> tuple[li
         )
         touched += written
         done.append(f"added the kernel's {names} role to the roles template as {written[0].name}")
+    owned = _owned_roles(dep, kernel)
+    if owned is not None:
+        written = _write_roles_template(
+            iam / "roles" / "templates",
+            owned,
+            stamp,
+            "Each role under its owner: the kernel's overarching roles, then the installed modules' (migration 0.130.0).",
+        )
+        touched += written
+        done.append(f"held each role under its owner in {written[0].name} (migration 0.130.0)")
     return touched, done
 
 
