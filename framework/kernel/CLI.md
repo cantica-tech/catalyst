@@ -574,9 +574,12 @@ copilot`). `kiro` (`~/.kiro/settings/mcp.json`), `antigravity`
 `~/.config/zed/settings.json`) get the MCP server only: their hooks cannot
 block a turn or are not documented, so the session runs `catalyst hook
 start` and `catalyst check` itself. Only catalyst's entries change (found
-by the launcher path, in JSON and TOML alike); each file is backed up once
-as `<file>.before-catalyst`; a file that is not plain JSON is left alone and
-the snippet to add is printed. `agents/claude-code/plugin` is the
+by the launcher path, in JSON and TOML alike); a file that holds something
+of the user's is backed up once as `<file>.before-catalyst`, a file catalyst
+created never is, and `uninstall` removes such a file, with the directories
+it leaves empty, once nothing of the user's is left in it, along with any
+object catalyst's entry emptied; a file that is not plain JSON is left alone
+and the snippet to add is printed. `agents/claude-code/plugin` is the
 same wiring as a Claude Code plugin; it runs the launcher in
 `$CATALYST_HOME/bin` (default `~/.catalyst/bin`). `status` reports each agent.
 

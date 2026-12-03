@@ -6,6 +6,14 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.130.0 — unreleased
+
+- Fixed: `catalyst agent` backs a file up as `<file>.before-catalyst` only when it holds something of the user's
+  (BUG-000068). A file catalyst created is never backed up, so a backup no longer holds only catalyst's entries, and
+  `uninstall` removes it, and the directories it leaves empty, once nothing of the user's is left; in the user's own
+  file, the objects catalyst's entry leaves empty (`"hooks": {}`, `"mcpServers": {}`) go too. Install then uninstall
+  leaves a machine as it was.
+
 ## 0.129.0 — 2026-12-03
 
 - Added: a module's guides (REQ-000132, fw-STRUCTURE-000039): how to write one kind of file, declared in

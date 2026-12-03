@@ -6,13 +6,16 @@ where its hooks need it, the end-of-turn check (`catalyst hook stop`) and the
 session-start invariants (`catalyst hook start`), in the agent's own format.
 Only the agent's user-level files are touched; catalyst's entries are found
 again by the launcher path, so uninstall leaves everything else as it was.
-A file is backed up once (`<file>.before-catalyst`) before catalyst first
-changes it, and a file that is not plain JSON is never rewritten: its
-snippet is printed for the user to add.
+A file that holds something of the user's is backed up once
+(`<file>.before-catalyst`) before catalyst first changes it; a file catalyst
+created is never backed up, and uninstall removes it (and the directories it
+leaves empty) once nothing of the user's is left in it. A file that is not
+plain JSON is never rewritten: its snippet is printed for the user to add.
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -233,35 +236,94 @@ def _load(file: Path) -> dict:
     return data
 
 
-def _save(file: Path, data: dict) -> None:
+def _backup_path(file: Path) -> Path:
+    return file.with_name(file.name + ".before-catalyst")
+
+
+def _write(file: Path, text: str, users: bool) -> None:
+    """Write `text` to `file`, first backing the file up once — only when it
+    holds something of the user's (`users`): a file catalyst created, or that
+    holds nothing but catalyst's entries, is never backed up (BUG-000068)."""
     file.parent.mkdir(parents=True, exist_ok=True)
-    backup = file.with_name(file.name + ".before-catalyst")
-    if file.is_file() and not backup.exists():
+    backup = _backup_path(file)
+    if users and file.is_file() and not backup.exists():
         shutil.copy2(file, backup)
-    file.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    file.write_text(text, encoding="utf-8")
+
+
+def _remove(file: Path) -> None:
+    """Remove a file that holds nothing of the user's, then each parent
+    directory it leaves empty, up to the home directory, so an install
+    followed by an uninstall leaves the machine as it was (BUG-000068)."""
+    file.unlink()
+    home = Path.home().resolve()
+    parent = file.parent.resolve()
+    while parent != home and home in parent.parents and not any(parent.iterdir()):
+        parent.rmdir()
+        parent = parent.parent
+
+
+def _settle(file: Path, text: str, users: bool, install: bool) -> str:
+    """Install writes `text`; uninstall removes a file left with nothing of
+    the user's and never backed up, else writes `text`. Returns the verb."""
+    if not install and not users and file.is_file() and not _backup_path(file).exists():
+        _remove(file)
+        return "removed"
+    if install or file.is_file():
+        _write(file, text, users)
+    return "set" if install else "cleared"
+
+
+def _pruned(value):
+    """`value` without the containers left empty (an empty object or list)."""
+    if isinstance(value, dict):
+        kept = {k: _pruned(v) for k, v in value.items()}
+        return {k: v for k, v in kept.items() if v not in ({}, [])}
+    if isinstance(value, list):
+        return [v for v in (_pruned(i) for i in value) if v not in ({}, [])]
+    return value
+
+
+def _users_json(data: dict, group: list[Change]) -> bool:
+    """Whether a JSON file holds anything besides catalyst's entries."""
+    rest = copy.deepcopy(data)
+    for change in group:
+        rest = _apply(rest, change, False)
+    return bool(_pruned(rest))
 
 
 def _apply(data: dict, change: Change, install: bool) -> dict:
     if not change.path:  # a file of catalyst's own
         return change.value if install else {}
     node = data
+    chain = []  # (container, key) down catalyst's path, to drop what uninstall empties
     for key in change.path[:-1]:
+        chain.append((node, key))
         node = node.setdefault(key, {}) if install else node.get(key, {})
         if not isinstance(node, dict):
             raise AgentError(f"{change.file}: '{key}' is not an object")
     last = change.path[-1]
+    removed = False
     if isinstance(change.value, list):  # hook entries: ours replaced, others kept
         kept = [item for item in node.get(last, []) if not _ours(item)]
         if install:
             node[last] = kept + change.value
         elif kept:
+            removed = len(kept) != len(node.get(last, []))
             node[last] = kept
         else:
+            removed = last in node
             node.pop(last, None)
     elif install:
         node[last] = change.value
     elif _ours(node.get(last)):
+        removed = True
         node.pop(last, None)
+    if removed:  # the objects catalyst's entry leaves empty go too, never one it did not empty (BUG-000068)
+        for parent, key in reversed(chain):
+            if parent.get(key) != {}:
+                break
+            parent.pop(key)
     return data
 
 
@@ -295,11 +357,7 @@ def _codex(install: bool) -> str:
     stripped = CODEX_TABLE.sub("", text).rstrip("\n")
     new = (stripped + "\n\n" + table if stripped else table) if install else (stripped + "\n" if stripped else "")
     if new != text:
-        file.parent.mkdir(parents=True, exist_ok=True)
-        backup = file.with_name(file.name + ".before-catalyst")
-        if file.is_file() and not backup.exists():
-            shutil.copy2(file, backup)
-        file.write_text(new, encoding="utf-8")
+        _settle(file, new, bool(stripped.strip()), install)
     return f"{file}: [mcp_servers.catalyst] {'set' if install else 'removed'}"
 
 
@@ -388,11 +446,7 @@ def _toml_apply(file: Path, blocks: list[TomlBlock], install: bool) -> str:
     ours = "\n".join(f"{b.header}\n{b.body}" for b in blocks)
     new = (stripped + "\n\n" + ours if stripped else ours) if install else (stripped + "\n" if stripped else "")
     if new != text:
-        file.parent.mkdir(parents=True, exist_ok=True)
-        backup = file.with_name(file.name + ".before-catalyst")
-        if file.is_file() and not backup.exists():
-            shutil.copy2(file, backup)
-        file.write_text(new, encoding="utf-8")
+        _settle(file, new, bool(stripped.strip()), install)
     return f"{file}: {'set' if install else 'removed'} " + ", ".join(sorted(headers))
 
 
@@ -472,18 +526,11 @@ def run(agent: str, install: bool) -> list[str]:
                     f"{file} cannot be rewritten (not plain JSON); add this yourself:\n" + json.dumps(snippet, indent=2)
                 ) from None
             raise
+        users = _users_json(data, group)
         for change in group:
             data = _apply(data, change, install)
-        if not install and not data and file.is_file() and not group[0].path:
-            file.unlink()
-            lines.append(f"{file}: removed")
-            continue
-        if install or file.is_file():
-            _save(file, data)
-        lines.append(
-            f"{file}: {'set' if install else 'cleared'} "
-            + ", ".join(".".join(c.path) or "(catalyst's own file)" for c in group)
-        )
+        verb = _settle(file, json.dumps(data, indent=2) + "\n", users, install)
+        lines.append(f"{file}: {verb} " + ", ".join(".".join(c.path) or "(catalyst's own file)" for c in group))
     if agent == "codex":
         lines.append(_codex(install))
     by_file: dict[Path, list[TomlBlock]] = {}

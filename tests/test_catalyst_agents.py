@@ -79,8 +79,48 @@ def test_every_agent_installs_at_user_level(home):
     for agent in agents.AGENTS:
         agents.run(agent, install=False)
     assert not (home / ".copilot" / "hooks" / "catalyst.json").exists()
-    assert "catalyst" not in (home / ".codex" / "config.toml").read_text(encoding="utf-8")
+    assert not (home / ".codex" / "config.toml").exists()  # catalyst created it: removed (BUG-000068)
     assert not any(r["installed"] for r in agents.status() if r["agent"] != "claude-code")
+
+
+def _tree(root):
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*"))
+
+
+@pytest.mark.parametrize("agent", agents.AGENTS)
+def test_install_then_uninstall_leaves_a_machine_without_the_agent_as_it_was(home, agent):
+    """BUG-000068: a file catalyst created is never backed up, and uninstall
+    removes it and the directories it leaves empty."""
+    before = _tree(home)
+    agents.run(agent, install=True)
+    agents.run(agent, install=True)  # a second install rewrites catalyst's own files: still no backup
+    assert not [p for p in _tree(home) if p.endswith(".before-catalyst")], agent
+    agents.run(agent, install=False)
+    assert _tree(home) == before
+
+
+def test_a_users_file_is_backed_up_once_with_the_users_content_and_kept_on_uninstall(home):
+    mine = {"theme": "dark"}
+    config = home / ".qwen" / "settings.json"
+    config.parent.mkdir()
+    config.write_text(json.dumps(mine), encoding="utf-8")
+    agents.run("qwen", install=True)
+    agents.run("qwen", install=True)
+    assert _json(home / ".qwen" / "settings.json.before-catalyst") == mine
+    agents.run("qwen", install=False)
+    assert _json(config) == mine
+
+
+def test_a_users_toml_file_with_only_catalysts_blocks_left_is_not_removed_when_backed_up(home):
+    hooks = home / ".vibe" / "hooks.toml"
+    hooks.parent.mkdir()
+    hooks.write_text('[[hooks]]\nname = "mine"\ntype = "post_agent"\ncommand = "y"\n', encoding="utf-8")
+    agents.run("vibe", install=True)
+    assert (home / ".vibe" / "hooks.toml.before-catalyst").is_file()
+    assert not (home / ".vibe" / "config.toml.before-catalyst").exists()  # created by catalyst
+    agents.run("vibe", install=False)
+    assert 'name = "mine"' in hooks.read_text(encoding="utf-8")
+    assert not (home / ".vibe" / "config.toml").exists()
 
 
 def test_a_file_that_is_not_plain_json_is_never_rewritten(home, capsys):
@@ -128,7 +168,7 @@ def test_codex_gets_both_hooks_where_codex_home_says(home, tmp_path, monkeypatch
     assert "[mcp_servers.catalyst]" in (codex / "config.toml").read_text(encoding="utf-8")
     assert [r["installed"] for r in agents.status() if r["agent"] == "codex"] == [True]
     agents.run("codex", install=False)
-    assert not _json(codex / "hooks.json").get("hooks")
+    assert not (codex / "hooks.json").exists()  # catalyst created it: removed (BUG-000068)
 
 
 def test_vibe_gets_its_server_and_hooks_in_toml_and_keeps_the_users_own(home):
@@ -178,7 +218,7 @@ def test_agents_with_claude_shaped_hooks_get_a_blocking_stop(home, agent, mcp, h
     assert wired["Stop"][0]["hooks"][0]["command"].endswith("hook stop")
     assert wired["SessionStart"][0]["hooks"][0]["command"].endswith("hook start --format json")
     agents.run(agent, install=False)
-    assert not _json(home / hooks).get("hooks")
+    assert not (home / hooks).exists() and not (home / mcp).exists()  # catalyst created them (BUG-000068)
 
 
 def test_grok_gets_its_server_in_toml_and_a_hooks_file_of_its_own(home):
@@ -200,7 +240,7 @@ def test_kimi_gets_its_hooks_in_toml_and_its_server_in_json(home):
     assert toml.count("[[hooks]]") == 2 and 'event = "Stop"' in toml and "hook start --quiet" in toml
     assert "catalyst" in _json(home / ".kimi-code" / "mcp.json")["mcpServers"]
     agents.run("kimi", install=False)
-    assert "catalyst" not in (home / ".kimi-code" / "config.toml").read_text(encoding="utf-8")
+    assert not (home / ".kimi-code").exists()  # catalyst created it all (BUG-000068)
 
 
 def test_mcp_only_agents_get_the_server_under_their_own_key(home, tmp_path, monkeypatch):
