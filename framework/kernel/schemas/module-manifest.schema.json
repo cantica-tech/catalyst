@@ -293,25 +293,39 @@
         "type": "object",
         "required": [
           "id",
+          "name",
           "actions"
         ],
         "properties": {
           "id": {
             "type": "string",
-            "description": "A role id of the kernel's roles template (e.g. `developer`)."
+            "pattern": "^[a-z][a-z0-9-]*$",
+            "description": "The role's provider id: never a kernel role's id, nor one another module declares (fw-IDENTITY-000020)."
+          },
+          "name": {
+            "type": "string",
+            "description": "The role's display name."
           },
           "actions": {
             "type": "array",
             "items": {
-              "type": "string",
-              "pattern": "^/"
+              "type": "string"
             },
-            "description": "The module's own `/commands` the role may run."
+            "description": "What the role does: each `/command` is one of this module's own and becomes a `cmd:` grant; other entries only describe."
+          },
+          "reconciliation": {
+            "type": "string",
+            "enum": [
+              "full",
+              "propose",
+              "none"
+            ],
+            "description": "The role's reconciliation level (INV-21); `none` when left out."
           }
         },
         "additionalProperties": false
       },
-      "description": "The module's commands each kernel role may run, added to `catalyst role document` (fw-IDENTITY-000014)."
+      "description": "The roles this module declares and owns (fw-IDENTITY-000014, fw-IDENTITY-000020), composed after the kernel's by `catalyst role document`. A module never names, extends or manages a kernel role or another module's."
     },
     "contributions": {
       "type": "object",

@@ -68,6 +68,17 @@ jobs:
         env:
           CATALYST_MODULES_DIR: ${{ runner.temp }}/modules
         run: python3 scripts/check_kernel_purity.py
+      - name: Each catalogued module's role-ownership audit (fw-IDENTITY-000020)
+        # A module's own CI blocks on its audit; here it only warns, since the modules checked out are their released
+        # branches, which may predate a kernel change the audit follows.
+        env:
+          PYTHONPATH: scripts
+        run: |
+          for dir in "$RUNNER_TEMP"/modules/*/; do
+            [ -f "$dir/module.yaml" ] || continue
+            python3 -m catalyst module audit "$dir" --kernel framework/kernel \
+              || echo "::warning::$(basename "$dir"): role-ownership audit failed (catalyst module audit)"
+          done
       - name: Every new commit cites an artifact or rule ID, or is a chore (catalyst trace)
         env:
           PYTHONPATH: scripts

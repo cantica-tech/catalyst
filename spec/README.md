@@ -59,6 +59,7 @@ against its schema, with the checker in `tests/schema_check.py`.
 | `unrecorded.schema.json` | `catalyst unrecorded --json` | — |
 | `sync-plan.schema.json` | `catalyst sync plan --json`, `catalyst module upgrade <id> --plan --json` | — |
 | `sync-apply.schema.json` | `catalyst sync apply --json`, `catalyst module upgrade <id> --json` | — |
+| `module-audit.schema.json` | `catalyst module audit --json` | — |
 | `module-list.schema.json` | `catalyst module list --json`, `catalyst module verify --json` | `GET /v1/modules` (under `modules`, local mode) |
 | `module-install.schema.json` | `catalyst module install <source> --json` | — |
 | `where.schema.json` | `catalyst where --json` | — |

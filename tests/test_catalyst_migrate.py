@@ -216,9 +216,25 @@ def _registry(project: Path, roles: list[dict]) -> Path:
     return dep.root
 
 
-def test_the_built_in_kernel_role_ids_are_the_kernel_templates():
-    roles = json.loads((KERNEL / "templates" / "roles.template.json").read_text(encoding="utf-8"))["roles"]
-    assert {r["name"]: r["id"] for r in roles} == migrate.KERNEL_ROLE_IDS
+def _all_versions(root: Path) -> dict[str, str]:
+    """Every role name any version of the roles template has held, with its id."""
+    out: dict[str, str] = {}
+    for f in (root / "IAM" / "roles" / "templates").glob("TEMPLATE-ROLES-v*.json"):
+        out.update({r["name"]: r["id"] for r in json.loads(f.read_text(encoding="utf-8"))["roles"]})
+    return out
+
+
+KERNEL_IDS = ["contributor", "rule-steward", "release-manager", "observer", "catalyst-admin", "criterion-admin"]
+
+
+def test_the_roles_the_kernel_held_before_0_130_0_are_frozen_with_its_migration():
+    """REQ-000134: the kernel's template as 0.129.0 shipped it is kept with migration 0.130.0, to recognise the roles
+    a module now owns in an older criterion; the kernel's own are not among them."""
+    from catalyst import roles
+
+    former = roles.former_kernel_ids(KERNEL)
+    assert former and not former & {r["id"] for r in roles.kernel_roles(KERNEL)}
+    assert {"Admin", "Criterion Admin"} <= set(roles.former_kernel_names(KERNEL))
 
 
 def test_the_identity_step_keeps_the_kernel_roles_under_the_kernel_ids(tmp_path):
@@ -233,14 +249,17 @@ def test_the_identity_step_keeps_the_kernel_roles_under_the_kernel_ids(tmp_path)
     ]
     root = _registry(project, roles)
     migrate.apply(project, None, "ada", ["people out of the criterion"], runtime=False)
-    ids = {r["name"]: r["id"] for r in _roles_template(root)}
-    assert ids == {
+    ids = _all_versions(root)
+    assert {k: ids[k] for k in ("Admin", "Tech Lead / Architect", "Knowledge Curator", "Auditor")} == {
         "Admin": "catalyst-admin",
         "Tech Lead / Architect": "tech-lead",
         "Knowledge Curator": "knowledge-curator",
         "Auditor": "auditors",
-        "Criterion Admin": "criterion-admin",  # the kernel's role added since (migration 0.109.0)
     }
+    assert ids["Criterion Admin"] == "criterion-admin"  # the kernel's role added since (migration 0.109.0)
+    # migration 0.130.0: the kernel's roles, then the criterion's own; a role the kernel used to hold that no
+    # installed module declares is gone
+    assert [r["id"] for r in _roles_template(root)] == [*KERNEL_IDS, "knowledge-curator", "auditors"]
     assert (root / "IAM" / "roles" / "roles.retired.json").is_file()
     assert not [s for s in migrate.plan(project, None).steps if s.kind == "identity"]
 
@@ -256,7 +275,8 @@ def test_a_roles_template_0_106_0_slugged_is_corrected_once(tmp_path):
     step = [s for s in migrate.plan(project, None).steps if s.kind == "identity"]
     assert step and "kernel's ids" in step[0].detail
     migrate.apply(project, None, "ada", ["the kernel roles under the kernel's ids"], runtime=False)
-    assert {r["name"]: r["id"] for r in _roles_template(root)} == {"Admin": "catalyst-admin", "Curator": "curator"}
+    held = {r["name"]: r["id"] for r in _roles_template(root)}
+    assert held["Admin"] == "catalyst-admin" and held["Curator"] == "curator" and "admin" not in held.values()
     assert not [s for s in migrate.plan(project, None).steps if s.kind == "identity"]
 
 
@@ -268,12 +288,16 @@ def test_the_criterion_admin_role_is_added_once_to_a_roles_template_without_it(t
     folder = root / "IAM" / "roles" / "templates"
     migrate.apply(project, None, "ada", ["people out of the criterion"], runtime=False)
     added = [r for r in _roles_template(root) if r["id"] == "criterion-admin"]
-    assert added == [migrate.ADDED_KERNEL_ROLES["criterion-admin"]]
+    assert [{k: v for k, v in r.items() if k != "owner"} for r in added] == [
+        migrate.ADDED_KERNEL_ROLES["criterion-admin"]
+    ]
     assert "Criterion Admin role (migration 0.109.0)" in (folder / "templates-role.md").read_text(encoding="utf-8")
     n, _ = migrate._latest_roles_template(folder)
-    dropped = [{"name": "Admin", "id": "catalyst-admin", "actions": ["*"]}]
+    dropped = [{"name": "Admin", "id": "catalyst-admin", "actions": ["*"], "owner": "kernel"}]
     (folder / f"TEMPLATE-ROLES-v{n + 1}.json").write_text(json.dumps({"roles": dropped}), encoding="utf-8")
-    assert not [s for s in migrate.plan(project, None).steps if s.kind == "identity"]
+    # 0.109.0 does not add it again; since 0.130.0 every criterion holds the kernel's roles, the kernel's to manage
+    step = [s for s in migrate.plan(project, None).steps if s.kind == "identity"]
+    assert step and "migration 0.109.0" not in step[0].detail and "migration 0.130.0" in step[0].detail
 
 
 def test_a_module_migration_a_recorded_move_crossed_lists_its_judgment_steps(tmp_path):
@@ -437,3 +461,54 @@ def test_the_plan_with_reference_steps_is_valid_json(tmp_path, capsys):
     plan = json.loads(capsys.readouterr().out)
     assert {"reference", "judgment"} <= {s["kind"] for s in plan["steps"]}
     assert schema_check.problems(plan, schema_check.load("migrate")) == []
+
+
+# --- migration 0.130.0: each role under its owner (REQ-000134, fw-IDENTITY-000020) --------------
+def _held_roles(project: Path, roles: list[dict]) -> Path:
+    """A deployment whose latest roles template holds `roles`, as a criterion made before 0.130.0 does."""
+    root = load(project).root
+    folder = root / "IAM" / "roles" / "templates"
+    n, _ = migrate._latest_roles_template(folder)
+    (folder / f"TEMPLATE-ROLES-v{n + 1}.json").write_text(json.dumps({"roles": roles}), encoding="utf-8")
+    return root
+
+
+def _before_0_130() -> list[dict]:
+    return json.loads((KERNEL / "migrations" / "0.130.0" / "kernel-roles-before-0.130.0.json").read_text())["roles"]
+
+
+def test_a_template_from_before_0_130_0_holds_the_kernels_roles_and_the_criterions_own(tmp_path):
+    from catalyst import check, roles
+
+    project = _home(tmp_path)
+    own = {"name": "Auditor", "id": "auditors", "actions": []}
+    root = _held_roles(project, [*_before_0_130(), own])
+    assert any("was the kernel's before 0.130.0" in p for p in roles.problems(load(project), KERNEL))
+    step = [s for s in migrate.plan(project, KERNEL).steps if s.kind == "identity"]
+    assert step and "migration 0.130.0" in step[0].detail
+    migrate.apply(project, KERNEL, "ada", ["each role under its owner"], runtime=False)
+    held = _roles_template(root)
+    assert [r["id"] for r in held] == [*KERNEL_IDS, "auditors"]
+    assert {r.get("owner") for r in held[:-1]} == {"kernel"} and "owner" not in held[-1]
+    assert roles.problems(load(project), KERNEL) == []
+    assert not [w for w in check.run(load(project)).warnings if w.startswith("roles:")]
+    assert not [s for s in migrate.plan(project, KERNEL).steps if s.kind == "identity"]
+
+
+def test_a_modules_declared_roles_are_held_under_it_and_a_grant_form_module_keeps_the_former_roles(tmp_path):
+    from types import SimpleNamespace
+
+    from catalyst import roles
+    from module_loader import RoleGrant
+
+    project = _home(tmp_path)
+    root = _held_roles(project, _before_0_130())
+    former = sorted(roles.former_kernel_ids(KERNEL))
+    old = SimpleNamespace(id="planner", roles=[RoleGrant(former[0], ["/plan"])])  # the grant form: not upgraded yet
+    dep = SimpleNamespace(root=root, installed=lambda: [old])
+    assert {r["id"] for r in roles.wanted_template(dep, KERNEL)} >= set(former)
+    new = SimpleNamespace(id="planner", roles=[RoleGrant(former[0], ["/plan"], "Planner Lead", "full")])
+    dep = SimpleNamespace(root=root, installed=lambda: [new])
+    wanted = roles.wanted_template(dep, KERNEL)
+    assert [(r["id"], r["owner"]) for r in wanted][-1] == (former[0], "planner")
+    assert not set(former[1:]) & {r["id"] for r in wanted}

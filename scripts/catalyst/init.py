@@ -581,6 +581,11 @@ def _install(req: InitRequest, created: list[Path]) -> list[str]:
         tdir = root / "IAM" / kind / "templates"
         tdir.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(kt / template, tdir / f"TEMPLATE-{kind.upper()}-v1.json")
+        if kind == "roles":  # each role under its owner: the kernel's, then the module's (fw-IDENTITY-000020)
+            from catalyst import roles as owned
+
+            composed, _ = owned.compose([manifest] if manifest is not None else [], owned.kernel_roles(kt.parent))
+            _write(tdir / "TEMPLATE-ROLES-v1.json", json.dumps({"roles": composed}, indent=2, ensure_ascii=False))
         _write(
             tdir / f"templates-{kind[:-1]}.md",
             f"# `{kind.upper()}` templates — catalog\n\n| Version | File | Timestamp | Notes |\n"

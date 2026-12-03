@@ -457,7 +457,7 @@ by catalyst at an identity's first signature (journaled), never edited or
 removed, merged by union in a shared criterion:
 
 ```json
-{"userid": "Xk3pQ9aB", "iss": "https://id.example.com/realms/catalyst", "sub": "3c154a14-…", "username": "alice", "name": "Alice Developer", "first_signed": "2026-10-23"}
+{"userid": "Xk3pQ9aB", "iss": "https://id.example.com/realms/catalyst", "sub": "3c154a14-…", "username": "alice", "name": "Alice Example", "first_signed": "2026-10-23"}
 ```
 
 The person is `iss` + `sub`; `username` (the journal's `actor` for their

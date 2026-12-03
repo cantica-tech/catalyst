@@ -1193,6 +1193,28 @@ def _sync_run(args, dep, src, plan_only: bool) -> int:
     return 0
 
 
+def cmd_module_audit(args) -> int:
+    """`module audit <path>`: a module's role-ownership audit (fw-IDENTITY-000020). Reads only."""
+    from catalyst import module_audit
+    from module_loader import REPO_ROOT
+
+    kernel = args.kernel or (REPO_ROOT / "framework" / "kernel")
+    found = module_audit.audit(args.path.resolve(), kernel if kernel.is_dir() else None)
+    if args.json:
+        print(json.dumps({"module": found.module, "errors": found.errors, "warnings": found.warnings}, indent=2))
+    else:
+        for e in found.errors:
+            print(f"error: {e}")
+        for w in found.warnings if args.warnings else []:
+            print(f"warning: {w}")
+        state = "FAILED" if found.errors else "passed"
+        print(
+            f"module {found.module}: role-ownership audit {state} ({len(found.errors)} error(s), "
+            f"{len(found.warnings)} warning(s){'' if args.warnings else '; --warnings lists them'})"
+        )
+    return 1 if found.errors else 0
+
+
 def cmd_module(args) -> int:
     """`module list|verify` (roadmap R4.9, N1): the criterion's record of its
     modules, and each module's tree against it."""
@@ -4187,6 +4209,16 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("id", nargs="?", help="one module (default: all)")
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=cmd_module)
+    q = mods.add_parser(
+        "audit",
+        help="a module checkout's role-ownership audit: its own roles only, no kernel or other module role named "
+        "(exit 1 on an error; no deployment needed)",
+    )
+    q.add_argument("path", type=Path, help="the module's checkout (the folder holding its module.yaml)")
+    q.add_argument("--kernel", type=Path, help="the framework/kernel to audit against (default: this catalyst's)")
+    q.add_argument("--warnings", action="store_true", help="also print the warnings")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(func=cmd_module_audit)
 
     p = sub.add_parser("where", help="the project's criterion: the home store, or a legacy working copy")
     p.add_argument("--json", action="store_true")
