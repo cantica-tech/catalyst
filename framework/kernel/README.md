@@ -16,7 +16,7 @@ generic template for standing the same system up in any project so it
 can create rules that fit that project's reality.
 
 The specification is written to be agent-agnostic, but only Claude Code is
-supported and tested today; other agents can follow `AGENT.md`/`SYSTEM.md`
+supported and tested today; other agents can follow `AGENTS.md`/`SYSTEM.md`
 and the `catalyst` CLI works from any shell, untested. Terms are defined in
 [`GLOSSARY.md`](GLOSSARY.md) — including the several things named
 "criterion" (the criterion in catalyst's home, the criterion repository, the

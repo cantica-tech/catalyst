@@ -3222,6 +3222,8 @@ def cmd_hook_start(args) -> int:
         print(text)
     elif args.format == "cursor":
         print(json.dumps({"additional_context": text}))
+    elif args.format == "vibe":  # Mistral Vibe reads snake_case
+        print(json.dumps({"hook_specific_output": {"additional_context": text}}))
     else:  # Codex, Copilot (CLI and VS Code), Gemini CLI, Claude Code
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}))
     return 0
@@ -3507,9 +3509,9 @@ def build_parser() -> argparse.ArgumentParser:
     q = hk.add_parser("start", help="session-start hook: print the invariants, record the session's baseline")
     q.add_argument(
         "--format",
-        choices=("text", "json", "cursor"),
+        choices=("text", "json", "cursor", "vibe"),
         default="text",
-        help="plain text (Claude Code), additionalContext JSON (Codex, Copilot, Gemini), Cursor's",
+        help="plain text (Claude Code), additionalContext JSON (Codex, Copilot, Gemini), Cursor's, Mistral Vibe's",
     )
     q.add_argument(
         "--quiet",
@@ -4114,6 +4116,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_where)
 
+    from catalyst import agents as agents_mod  # the agents catalyst can wire
+
     p = sub.add_parser("agent", help="wire catalyst into an agent at user level (MCP server, hooks), never a project")
     ags = p.add_subparsers(dest="agent_command", required=True)
     for verb, text in (
@@ -4121,7 +4125,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("uninstall", "remove catalyst's entries from it"),
     ):
         q = ags.add_parser(verb, help=text)
-        q.add_argument("agent", choices=("claude-code", "copilot", "vscode", "cursor", "codex", "gemini"))
+        q.add_argument("agent", choices=agents_mod.AGENTS)
         q.set_defaults(func=cmd_agent)
     q = ags.add_parser("status", help="which agents have catalyst")
     q.add_argument("--json", action="store_true")

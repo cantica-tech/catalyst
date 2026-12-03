@@ -1,7 +1,8 @@
 # Catalyst Bootstrap
 
 The single entry point for installing **catalyst**: the per-agent files
-(`CLAUDE.md`, `AGENT.md`, `SYSTEM.md`) are thin shims that point here. Follow
+(`CLAUDE.md`, `AGENTS.md` and the entries it lists, `SYSTEM.md`) are thin
+shims that point here. Follow
 it top to bottom. It adapts to the running agent, but only **Claude Code** is
 tested today; the `catalyst` CLI works from any shell.
 

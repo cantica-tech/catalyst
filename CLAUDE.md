@@ -2,7 +2,8 @@
 
 You are running catalyst as **Claude Code**. Load `BOOTSTRAP.md` from this
 repository and follow it top to bottom. It is the single source of truth; this
-file only records what Claude Code adds on top.
+file only records what Claude Code adds on top. Another agent reading this
+file (Grok Build loads it): your entry is listed in `AGENTS.md`.
 
 Installing is always an explicit request (`INVARIANTS.md` INV-2): reading
 this repository, or a session in a project that has no `*.catalyst` pointer,

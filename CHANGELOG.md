@@ -6,6 +6,21 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.128.0 — unreleased
+
+- Added: `catalyst agent install` wires twelve more agents (REQ-000133): `vibe` (Mistral Vibe), `qwen` (Qwen Code),
+  `junie` (JetBrains Junie), `grok` (xAI Grok Build), `devin` (Devin, formerly Windsurf) and `kimi` (Kimi Code) get
+  the MCP server, the session-start hook and the blocking end-of-turn check; `kiro`, `antigravity`, `amp`, `cline`,
+  `augment` and `zed` get the MCP server only, their hooks not able to block a turn or not documented. catalyst's
+  entries in an agent's TOML files are found by the launcher's path, like its JSON entries. `catalyst hook start
+  --format vibe` answers in Vibe's `hook_specific_output.additional_context`.
+- Changed: the generic agent entry `AGENT.md` is now `AGENTS.md`, the cross-agent convention most agents load on
+  their own; it lists every agent's entry. Added beside `CLAUDE.md`: `COPILOT.md` (Copilot CLI and VS Code agent
+  mode, reached through `.github/copilot-instructions.md`), `GEMINI.md` and `QWEN.md`, which their agents load by
+  name, and under `agents/` one entry per other agent (Codex, Cursor, Vibe, Junie, Grok Build, Devin, Kimi Code,
+  Kiro, Antigravity, Amp, Cline, Augment, Zed, Goose, OpenCode, Aider). Each states what `catalyst agent install`
+  wires for it. They serve catalyst's own repository; a deployment still writes none of them.
+
 ## 0.127.0 — 2026-11-30
 
 - Added: `catalyst identity start [--dir <checkout>] [--issuer <url>] [--wait <s>] [--last]` (REQ-000130,
