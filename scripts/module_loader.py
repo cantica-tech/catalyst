@@ -154,6 +154,19 @@ DEFAULT_TIERS: tuple[Tier, ...] = (
 
 
 @dataclass
+class Guide:
+    """A module's guide (fw-STRUCTURE-000039): how to write the files its
+    `applies_to` globs match, at template version `version`
+    (`guides/<name>/TEMPLATE-GUIDE-<NAME>-v<version>.md` in the module), and
+    the module's command that writes such a file, if it has one."""
+
+    name: str
+    version: int
+    applies_to: list[str] = field(default_factory=list)
+    command: str | None = None
+
+
+@dataclass
 class ModuleManifest:
     id: str
     name: str
@@ -175,6 +188,8 @@ class ModuleManifest:
     # (`rr-<NS>-NNN`, `INV-<NS>-n`) and old IDs that now name new ones
     namespace: str | None = None
     aliases: dict[str, str] = field(default_factory=dict)
+    # fw-STRUCTURE-000039: the guides it ships, by name (`catalyst.guides` renders and serves them)
+    guides: dict[str, Guide] = field(default_factory=dict)
     path: Path | None = None  # the module directory it was loaded from
 
 
@@ -691,6 +706,21 @@ def load_module(
                 )
             )
 
+    guides: dict[str, Guide] = {}
+    for name, g in (data.get("guides") or {}).items() if isinstance(data.get("guides"), dict) else []:
+        if isinstance(g, dict):
+            globs = g.get("applies_to") or []
+            try:
+                version = int(g.get("version") or 0)
+            except (TypeError, ValueError):
+                version = 0
+            guides[str(name)] = Guide(
+                name=str(name),
+                version=version,
+                applies_to=[str(x) for x in (globs if isinstance(globs, list) else [globs])],
+                command=str(g["command"]) if g.get("command") else None,
+            )
+
     mid = str(data.get("id", target_id))
     return ModuleManifest(
         id=mid,
@@ -708,6 +738,7 @@ def load_module(
         pull_requests=data["pull_requests"] if isinstance(data.get("pull_requests"), dict) else {},
         namespace=str(data["namespace"]).upper() if data.get("namespace") else None,
         aliases={str(k): str(v) for k, v in (data.get("aliases") or {}).items()},
+        guides=guides,
         path=mdir,
     )
 

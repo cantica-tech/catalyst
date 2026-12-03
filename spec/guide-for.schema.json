@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cantica-tech/catalyst/spec/guide-for.schema.json",
+  "title": "catalyst guide for",
+  "description": "What `guide for <path> --json` prints: the path relative to the project and the deployed guides whose globs match it, none for any other file (catalyst >= 0.128.0).",
+  "type": "object",
+  "required": [
+    "path",
+    "guides"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "path": {
+      "type": "string"
+    },
+    "guides": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "module",
+          "deployed",
+          "declared",
+          "latest",
+          "applies_to",
+          "command",
+          "path",
+          "text"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The guide's name."
+          },
+          "module": {
+            "type": "string",
+            "description": "The module that ships it."
+          },
+          "deployed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The template version rendered into the criterion; null when not rendered yet."
+          },
+          "declared": {
+            "type": "integer",
+            "description": "The version the module's manifest declares (what a new deployment gets)."
+          },
+          "latest": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The highest template version the module ships."
+          },
+          "applies_to": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The globs of the files it governs."
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The module's command that writes such a file, if any."
+          },
+          "path": {
+            "type": "string",
+            "description": "The rendered guide, relative to the criterion."
+          },
+          "text": {
+            "type": "string",
+            "description": "The rendered guide."
+          }
+        }
+      }
+    }
+  }
+}

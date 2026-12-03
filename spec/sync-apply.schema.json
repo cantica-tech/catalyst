@@ -88,7 +88,7 @@
         "properties": {
           "kind": {
             "type": "string",
-            "description": "What part of the deployment: cli, invariants, module, document, command, definition, version."
+            "description": "What part of the deployment: cli, invariants, module, document, command, definition, guide, version."
           },
           "target": {
             "type": "string",

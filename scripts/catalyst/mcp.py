@@ -181,6 +181,9 @@ class Server:
             from catalyst.laws import session_brief
 
             parts.append(session_brief(dep.root))  # the laws; `catalyst why` explains the rest
+            from catalyst.guides import brief
+
+            parts.append(brief(dep))  # the files a module's guide governs, and nothing else (fw-STRUCTURE-000039)
         return "\n\n".join(p for p in parts if p.strip())
 
     # --- methods -------------------------------------------------------------

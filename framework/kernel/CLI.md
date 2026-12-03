@@ -156,6 +156,10 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst unfreeze <item>` | remove an item from .frozen | `--as`, `--intent`, `--json` |
 | `catalyst definition list` | each deployed definition: its slug, version and description | `--json` |
 | `catalyst definition migrate <entity> <version>` | move definitions/<type>.md to a version that exists (INV-23) | `--as`, `--intent`, `--json`, `--kernel` |
+| `catalyst guide list` | each guide: its module, deployed and latest version, globs and command | `--json` |
+| `catalyst guide show <name>` | print a deployed guide | `--json` |
+| `catalyst guide for <path>` | the guides for writing a file; nothing for a file no guide matches | `--json` |
+| `catalyst guide migrate <name> <version>` | re-render a deployed guide from another template version (L6) | `--as`, `--intent`, `--json` |
 | `catalyst sync plan` | list what a sync would change, and the migrations to run | `--as`, `--base-kernel`, `--cli`, `--commands-dir`, `--intent`, `--json`, `--kernel`, `--module` |
 | `catalyst sync apply` | do the mechanical half of /sync-framework, then journal it | `--as`, `--base-kernel`, `--cli`, `--commands-dir`, `--intent`, `--json`, `--kernel`, `--module` |
 | `catalyst monitor` | onboard the source's new commits with their signals (a Criterion Admin's, an Admin's or the jōshi's) | `--as`, `--branch`, `--json`, `--no-fetch`, `--review` |
@@ -570,9 +574,12 @@ copilot`). `kiro` (`~/.kiro/settings/mcp.json`), `antigravity`
 `~/.config/zed/settings.json`) get the MCP server only: their hooks cannot
 block a turn or are not documented, so the session runs `catalyst hook
 start` and `catalyst check` itself. Only catalyst's entries change (found
-by the launcher path, in JSON and TOML alike); each file is backed up once
-as `<file>.before-catalyst`; a file that is not plain JSON is left alone and
-the snippet to add is printed. `agents/claude-code/plugin` is the
+by the launcher path, in JSON and TOML alike); a file that holds something
+of the user's is backed up once as `<file>.before-catalyst`, a file catalyst
+created never is, and `uninstall` removes such a file, with the directories
+it leaves empty, once nothing of the user's is left in it, along with any
+object catalyst's entry emptied; a file that is not plain JSON is left alone
+and the snippet to add is printed. `agents/claude-code/plugin` is the
 same wiring as a Claude Code plugin; it runs the launcher in
 `$CATALYST_HOME/bin` (default `~/.catalyst/bin`). `status` reports each agent.
 
@@ -1153,6 +1160,30 @@ Each refuses what its slash command refuses, writes, and journals one entry
   `definitions/<type>.md` with that version from the kernel's or the
   deployed module's `definitions/<type>/`; refuses a version that does not
   exist (INV-23).
+
+### Guides: `catalyst guide list|show|for|migrate`
+
+A module's guides say how to write one kind of file (fw-STRUCTURE-000039,
+`MODULE-SPECIFICATION.md` §6.7). Each is rendered once into the criterion's
+`guides/<name>.md` from the module's versioned template, its placeholders
+filled from the project file, and is served only for the files its globs
+match. Nothing of a guide is written into the project.
+
+- `catalyst guide list [--json]`: each guide the installed modules declare,
+  its module, the version deployed and the latest one shipped, its globs and
+  the module's command that writes such a file.
+- `catalyst guide show <name> [--json]`: the deployed guide, as rendered.
+- `catalyst guide for <path> [--json]`: the guides for writing `<path>`
+  (relative to the current directory, or absolute), followed while writing
+  it; prints nothing for a file no guide matches, exit `0` both ways. The
+  session start (`hook start`) and the `catalyst mcp` server's instructions
+  name each guide's globs, so an agent asks only before such a file.
+- `catalyst guide migrate <name> <version> [--as <user>] [--intent <why>]
+  [--json]`: re-render the deployed guide from that template version of its
+  module, journaled as `catalyst guide migrate`; needs the
+  `/migrate-definition` grant, and refuses a version the module does not
+  ship or the one already deployed. A sync never overwrites a deployed guide
+  (L6); it only renders a missing one.
 
 ### Writing verbs: `new`, `status set`, `link`, `restore`
 
@@ -2402,6 +2433,10 @@ What each command prints with `--json`, and the JSON Schema in `spec/` that desc
 | `catalyst unfreeze` | `spec/freeze.schema.json` |
 | `catalyst definition list` | `spec/definitions.schema.json` |
 | `catalyst definition migrate` | `spec/definition-migrate.schema.json` |
+| `catalyst guide list` | `spec/guide-list.schema.json` |
+| `catalyst guide show` | `spec/guide-show.schema.json` |
+| `catalyst guide for` | `spec/guide-for.schema.json` |
+| `catalyst guide migrate` | `spec/guide-migrate.schema.json` |
 | `catalyst sync plan` | `spec/sync-plan.schema.json` |
 | `catalyst sync apply` | `spec/sync-apply.schema.json` |
 | `catalyst monitor` | `spec/monitor.schema.json` |
@@ -2670,6 +2705,16 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 | `catalyst definition migrate` | `<entity>` | the entity type's definitions folder name, e.g. role |
 |  | `<version>` | the definition version to migrate the type's artifacts to |
 |  | `--kernel` `KERNEL` | framework/kernel of the catalyst release (default: this checkout's) |
+|  | `--as` `AS_USER` | you, as logged in: names only the verified identity, never another person (fw-IDENTITY-000002) |
+|  | `--intent` `INTENT` | why (repeatable; journaled) |
+|  | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst guide list` | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst guide show` | `<name>` | the guide's name, e.g. instruction-files |
+|  | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst guide for` | `<path>` | the file about to be written, from the current directory or absolute |
+|  | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst guide migrate` | `<name>` | the guide's name, e.g. instruction-files |
+|  | `<version>` | a template version the guide's module ships |
 |  | `--as` `AS_USER` | you, as logged in: names only the verified identity, never another person (fw-IDENTITY-000002) |
 |  | `--intent` `INTENT` | why (repeatable; journaled) |
 |  | `--json` | machine-readable output (JSON on stdout) |
