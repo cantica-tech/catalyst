@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## 0.129.0 — unreleased
+## 0.129.0 — 2026-12-03
 
 - Added: a module's guides (REQ-000132, fw-STRUCTURE-000039): how to write one kind of file, declared in
   `module.yaml` under `guides:` (a `version`, the `applies_to` globs, optionally the module's `command`) and shipped
