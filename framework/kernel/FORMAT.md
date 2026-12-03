@@ -149,6 +149,7 @@ one minor.
 | `bin/catalyst.pyz` | The vendored CLI. | — |
 | `ANALYSIS-PLAYBOOK.md` | The analysis process's phases, prompts and findings format, verbatim from the kernel (`/run-analysis`). | — |
 | `definitions/<type>.md` | One frozen definition per kernel and module entity type, plus `definitions/README.md` (INV-23). | Structure: one per type. |
+| `guides/<name>.md` | One module guide, rendered once from its versioned template and frozen; `catalyst guide migrate` moves it (fw-STRUCTURE-000039). | Structure: its first line names the guide, version and module. |
 | `modules/<module-id>/` | The whole active module tree, as released. | — |
 | `modules/modules.json` | The record of each installed module: id, version, source, commit, sha256 of its tree, date, and (catalyst >= 0.117.3) its `history`: each version move `{from, to, date, kernel}`, appended, never rewritten. Written by `init` and `sync apply`; read by `catalyst module list\|verify`, `check` and `migrate --since`. | — |
 | `modules/declined.json` | (catalyst >= 0.118.0) The optional module templates a person declined: each `{template, type, file, source, sha256, date, by}`, `sha256` of the seeded text. Written by `catalyst migrate --decline` (and cleared by naming the template in `migrate --apply --template`); read by `migrate`, which stops offering that exact template. | — |

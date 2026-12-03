@@ -102,10 +102,13 @@ file is the shape alone.
             definitions/                 # its entity types' definitions, versioned (migrate-definition)
             templates/                   # Document markdown templates
             migrations/                  # its migrations, applied by /sync-framework
+            guides/                      # its writing guides' versioned templates (fw-STRUCTURE-000039)
             code-of-conduct.module.md    # its §4 commands, composed into CODE-OF-CONDUCT.md
             rules-of-rules.module.md     # its rules of rules, composed into Rules-of-Rules.md
             INVARIANTS.module.md         # its laws
             ui/                          # what a client shows of its types, when the module ships it
+    guides/                              # each module guide, rendered once and frozen (`catalyst guide`)
+        <name>.md
     development/
         <folder>/                        # active-module entity types whose ETD stores them under development/
             templates/ ...               # same shape as a top-level <folder>/

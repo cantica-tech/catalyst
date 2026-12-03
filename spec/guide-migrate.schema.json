@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cantica-tech/catalyst/spec/guide-migrate.schema.json",
+  "title": "catalyst guide migrate",
+  "description": "What `guide migrate --json` prints: the guide moved, from which template version to which (catalyst >= 0.128.0).",
+  "type": "object",
+  "required": [
+    "guide",
+    "from",
+    "to"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "guide": {
+      "type": "string"
+    },
+    "from": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "to": {
+      "type": "integer"
+    }
+  }
+}

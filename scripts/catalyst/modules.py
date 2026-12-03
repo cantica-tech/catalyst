@@ -524,7 +524,8 @@ def meta_rules(directory: Path, name: str = "rules-of-rules.module.md") -> set[s
 def collision(manifest, tree: Path, kernel: Path, kernel_types: dict, installed: list, root: Path) -> str | None:
     """What the module at `tree` shares with the kernel or an installed
     module and must not (None: nothing): its id, an entity type, a folder,
-    a definition, a namespace, a command, a tier, or its grounding type."""
+    a definition, a namespace, a command, a tier, a guide, or its grounding
+    type; or guides it declares wrongly (fw-STRUCTURE-000039)."""
     if any(m.id == manifest.id for m in installed):
         return f"it is already installed (`catalyst module upgrade {manifest.id}` moves it to another release)"
     owners = [("the kernel", kernel_types)] + [(f"the module {m.id}", m.entity_types) for m in installed]
@@ -551,6 +552,14 @@ def collision(manifest, tree: Path, kernel: Path, kernel_types: dict, installed:
             other = theirs.get(tier.id)
             if other is not None and (other.artifact, other.commit) != (tier.artifact, tier.commit):
                 return f"its tier `{tier.id}` means something else in the module {m.id}"
+    from catalyst import guides
+
+    if wrong := guides.problems(manifest, tree):
+        return "its guides: " + "; ".join(wrong)
+    for m in installed:
+        shared = sorted(set(manifest.guides) & set(m.guides))
+        if shared:
+            return f"its guide `{shared[0]}` is also a guide of the module {m.id}"
     rules = meta_rules(tree)
     for owner, theirs in [("the kernel", meta_rules(kernel, "rules-of-rules.template.md"))] + [
         (f"the module {m.id}", meta_rules(root / "modules" / m.id)) for m in installed
@@ -632,7 +641,9 @@ def install(dep, kernel: Path, spec: str, actor: str, intent: list[str]) -> dict
             )
         before = _snapshot(root)
         stamp = datetime.date.today().isoformat()
-        init.seed_module(root, tree, manifest, params, stamp, source, commit, first=not installed)
+        init.seed_module(
+            root, tree, manifest, params, stamp, source, commit, first=not installed, pointer=dep.pointer
+        )
         compose.recompose(root, params, (kernel, have), (kernel, [*have, tree]))
         (root / compose.PARAMS_FILE).write_text(json.dumps(params.as_dict(), indent=2) + "\n", encoding="utf-8")
     after = _snapshot(root)

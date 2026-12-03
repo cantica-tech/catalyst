@@ -2011,6 +2011,52 @@ def cmd_definition_list(args) -> int:
     return 0
 
 
+def cmd_guide(args) -> int:
+    """`guide list|show|for|migrate` (fw-STRUCTURE-000039): the guides the
+    installed modules ship, rendered once into the criterion and served only
+    for the files they match."""
+    from catalyst import guides
+
+    dep = open_deployment(args)
+    try:
+        if args.guide_command == "list":
+            rows = guides.entries(dep)
+            if args.json:
+                print(json.dumps({"guides": rows}, indent=2))
+                return 0
+            for r in rows:
+                state = f"v{r['deployed']}" if r["deployed"] else "not rendered"
+                latest = f" (v{r['latest']} available)" if r["latest"] and r["latest"] != r["deployed"] else ""
+                command = f"  {r['command']}" if r["command"] else ""
+                print(f"{r['name']}  {r['module']}  {state}{latest}  {', '.join(r['applies_to'])}{command}")
+            return 0
+        if args.guide_command == "show":
+            entry, body = guides.find(dep, args.name), guides.text(dep, args.name)
+            if args.json:
+                print(json.dumps({**entry, "text": body}, indent=2))
+            else:
+                print(body, end="")
+            return 0
+        if args.guide_command == "for":
+            rel, found = guides.for_path(dep, args.path)
+            if args.json:
+                print(json.dumps({"path": rel, "guides": found}, indent=2))
+            else:
+                print("\n".join(g["text"].rstrip("\n") for g in found) + ("\n" if found else ""), end="")
+            return 0
+        from catalyst.corpus import load_corpus
+        from catalyst.ids import resolve_signer
+
+        signer = resolve_signer(dep, load_corpus(dep), args.as_user, "migrate-definition")
+        old, new = guides.migrate(dep, args.name, args.version, signer, args.intent or [])
+        out = {"guide": args.name, "from": old, "to": new}
+        print(json.dumps(out) if args.json else f"guide {args.name}: v{old or 0} -> v{new}")
+        return 0
+    except (guides.GuideError, IdError, JournalError) as exc:
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return 1
+
+
 def cmd_trace(args) -> int:
     from catalyst import unrecorded
     from catalyst.corpus import load_corpus
@@ -3207,7 +3253,12 @@ def cmd_hook_start(args) -> int:
             warning = provider.nobody_logged_in(dep)
         except Exception:  # a session must start whatever happens here
             warning = None
-        text = "\n".join([report, *([warning] if warning else []), session_brief(dep.root)])
+        from catalyst.guides import brief
+
+        guides = brief(dep)  # the files a module's guide governs (fw-STRUCTURE-000039)
+        text = "\n".join(
+            [report, *([warning] if warning else []), session_brief(dep.root), *([guides] if guides else [])]
+        )
         session = session_of(data)
         if session is not None:  # ADR-002: the Stop hook blocks on what this session breaks
             try:
@@ -3955,6 +4006,31 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--intent", action="append", help="why (repeatable; journaled)")
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=cmd_admin, admin="definition")
+
+    p = sub.add_parser("guide", help="the modules' writing guides, served only for the files they match")
+    gs = p.add_subparsers(dest="guide_command", required=True)
+    q = gs.add_parser("list", help="each guide: its module, deployed and latest version, globs and command")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(func=cmd_guide)
+    q = gs.add_parser("show", help="print a deployed guide")
+    q.add_argument("name", help="the guide's name, e.g. instruction-files")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(func=cmd_guide)
+    q = gs.add_parser("for", help="the guides for writing a file; nothing for a file no guide matches")
+    q.add_argument("path", help="the file about to be written, from the current directory or absolute")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(func=cmd_guide)
+    q = gs.add_parser("migrate", help="re-render a deployed guide from another template version (L6)")
+    q.add_argument("name", help="the guide's name, e.g. instruction-files")
+    q.add_argument("version", type=int, help="a template version the guide's module ships")
+    q.add_argument(
+        "--as",
+        dest="as_user",
+        help="you, as logged in: names only the verified identity, never another person (fw-IDENTITY-000002)",
+    )
+    q.add_argument("--intent", action="append", help="why (repeatable; journaled)")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(func=cmd_guide)
 
     p = sub.add_parser("sync", help="synchronize the deployment with a kernel (and module) release")
     sy = p.add_subparsers(dest="sync_command", required=True)

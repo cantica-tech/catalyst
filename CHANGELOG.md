@@ -6,6 +6,17 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.129.0 — unreleased
+
+- Added: a module's guides (REQ-000132, fw-STRUCTURE-000039): how to write one kind of file, declared in
+  `module.yaml` under `guides:` (a `version`, the `applies_to` globs, optionally the module's `command`) and shipped
+  as versioned templates, `guides/<name>/TEMPLATE-GUIDE-<NAME>-v<N>.md`, with the placeholders `{{agent}}`,
+  `{{project}}`, `{{guide}}` and `{{version}}`. `init`, `module install` and `sync apply` render a missing guide into
+  the criterion's `guides/<name>.md`, frozen after that; `catalyst guide list|show|for|migrate` lists, prints, serves
+  by path (nothing for a file no guide matches) and moves one to another version, journaled. The session start and
+  the `catalyst mcp` server's instructions name each guide's globs. A module whose guides are wrong, or that shares
+  a guide name with an installed module, is refused at install (`MODULE-SPECIFICATION.md` §6.7).
+
 ## 0.128.0 — 2026-12-03
 
 - Added: `catalyst migrate` rewrites, in every run whatever the kernel, the paths under `.criterion/` that a

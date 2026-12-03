@@ -52,7 +52,7 @@ def vt(version: str) -> tuple[int, ...]:
 
 @dataclass
 class Action:
-    kind: str  # cli, invariants, module, document, command, definition, version
+    kind: str  # cli, invariants, module, document, command, definition, guide, version
     target: str  # what it touches
     change: str  # add, update, conflict, skip
     detail: str = ""
@@ -457,6 +457,23 @@ def plan(dep: Deployment, src: Sources, commands: Path | None) -> Plan:
                         "new entity type; existing definitions are never touched (INV-23)",
                     )
                 )
+    from catalyst import guides
+
+    for manifest, module_dir in _guide_sources(dep, src):
+        for name, guide in sorted(manifest.guides.items()):
+            if (
+                not (deployed_defs.parent / "guides" / f"{name}.md").exists()
+                and guides.template_path(module_dir, name, guide.version).is_file()
+            ):
+                p.actions.append(
+                    Action(
+                        "guide",
+                        f".criterion/guides/{name}.md",
+                        "add",
+                        f"{manifest.id}'s guide, rendered from v{guide.version}; a deployed guide is never touched "
+                        "(fw-STRUCTURE-000039)",
+                    )
+                )
     planned = {a.target for a in p.actions}
     for etd in _generated_types(src):  # a v3 type's definition, generated when the module ships none
         from catalyst import generate
@@ -600,6 +617,24 @@ def _manifest(src: Sources):
     return load_module(module_dir=src.module) if src.module is not None else None
 
 
+def _guide_sources(dep: Deployment, src: Sources) -> list:
+    """(manifest, module directory) of each installed module, for its guides:
+    the module being moved read from the release it moves to (`src.module`),
+    every other one from its deployed copy."""
+    from module_loader import load_module
+
+    moving = src.target.id if src.target is not None and src.module is not None else None
+    out = []
+    for m in dep.installed():
+        if m.id == moving:
+            target = load_module(module_dir=src.module)
+            if target is not None:
+                out.append((target, src.module))
+        else:
+            out.append((m, dep.root / "modules" / m.id))
+    return out
+
+
 def _module_types(src: Sources) -> list:
     """Every type the target module declares."""
     manifest = _manifest(src)
@@ -703,6 +738,14 @@ def apply(
                     if generate.type_slug(etd) == name:
                         (root / "definitions" / f"{name}.md").write_text(generate.definition(etd), encoding="utf-8")
                         touched.append(root / "definitions" / f"{name}.md")
+        elif a.kind == "guide":
+            from catalyst import guides
+
+            name = Path(a.target).stem
+            for manifest, module_dir in _guide_sources(dep, src):
+                if name in manifest.guides:
+                    touched += guides.deploy_missing(root, manifest, module_dir, dep.pointer, only=name)
+                    break
         elif a.kind == "type-folder" and src.module is not None:
             from catalyst import init as init_mod
 
