@@ -6,14 +6,6 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## 0.130.0 — unreleased
-
-- Fixed: `catalyst agent` backs a file up as `<file>.before-catalyst` only when it holds something of the user's
-  (BUG-000068). A file catalyst created is never backed up, so a backup no longer holds only catalyst's entries, and
-  `uninstall` removes it, and the directories it leaves empty, once nothing of the user's is left; in the user's own
-  file, the objects catalyst's entry leaves empty (`"hooks": {}`, `"mcpServers": {}`) go too. Install then uninstall
-  leaves a machine as it was.
-
 ## 0.129.0 — 2026-12-03
 
 - Added: a module's guides (REQ-000132, fw-STRUCTURE-000039): how to write one kind of file, declared in
@@ -24,6 +16,14 @@ messages.
   by path (nothing for a file no guide matches) and moves one to another version, journaled. The session start and
   the `catalyst mcp` server's instructions name each guide's globs. A module whose guides are wrong, or that shares
   a guide name with an installed module, is refused at install (`MODULE-SPECIFICATION.md` §6.7).
+- Fixed: `catalyst agent` backs a file up as `<file>.before-catalyst` only when it holds something of the user's
+  (BUG-000068). A file catalyst created is never backed up, so a backup no longer holds only catalyst's entries, and
+  `uninstall` removes it, and the directories it leaves empty, once nothing of the user's is left; in the user's own
+  file, the objects catalyst's entry leaves empty (`"hooks": {}`, `"mcpServers": {}`) go too. Install then uninstall
+  leaves a machine as it was.
+- Fixed: `catalyst sync apply` writes and journals the project's pointer only when it changes (BUG-000069). A
+  release bump that had already set `kernel_version`, on the day of the sync, stopped the sync half-applied, the
+  criterion's version and CLI written but unjournaled.
 
 ## 0.128.0 — 2026-12-03
 
