@@ -3,10 +3,10 @@
 This folder holds one short, versioned prose definition per catalyst entity
 type — what the type *is* and what it's for, distinct from the
 `templates/*.template.md` files (which define an artifact's *fields and
-shape*, not its meaning). Deployed once into a project at
-`.criterion/definitions/<type>.md` and then left alone (`INVARIANTS.md`
-INV-23): see `catalyst init` in `CLI.md` for the deploy step and
-`SYNCHRONIZE.md` for the freeze rule.
+shape*, not its meaning). Deployed once into a project's criterion at
+`$HOME/.catalyst/projects/<name>/criterion/definitions/<type>.md`
+and then left alone (`INVARIANTS.md` INV-23): see `catalyst init` in `CLI.md`
+for the deploy step and `SYNCHRONIZE.md` for the freeze rule.
 
 ## Layout
 
@@ -32,12 +32,12 @@ to definitions instead of instance templates.
   kernel version).
 - **A deployed definition is frozen at whatever version it was deployed
   with.** `/sync-framework` only ever *creates* a missing
-  `.criterion/definitions/<type>.md` (for an entity type introduced after
-  the project's last sync) — it never overwrites one that's already
-  present, no matter how far the framework's own copy has moved on. The
-  only sanctioned way to move a deployed definition forward is the explicit
-  `/migrate-definition <entity-type> <version>` command, and only to a
-  version number that actually exists in this folder.
+  `$HOME/.catalyst/projects/<name>/criterion/definitions/<type>.md`
+  (for an entity type introduced after the project's last sync) — it never
+  overwrites one that's already present, no matter how far the framework's
+  own copy has moved on. The only sanctioned way to move a deployed
+  definition forward is the explicit `/migrate-definition <entity-type>
+  <version>` command, and only to a version number that actually exists in this folder.
 
 ## Entity types covered
 

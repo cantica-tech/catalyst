@@ -110,6 +110,9 @@ def test_stop_and_start_hooks_speak_each_agents_format(tmp_path, monkeypatch, ca
     monkeypatch.setattr("sys.stdin", io.StringIO(named))
     assert main(["hook", "start", "--format", "json"]) == 0
     assert "INV-1" in json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+    monkeypatch.setattr("sys.stdin", io.StringIO(named))
+    assert main(["hook", "start", "--format", "vibe"]) == 0  # Mistral Vibe reads snake_case
+    assert "INV-1" in json.loads(capsys.readouterr().out)["hook_specific_output"]["additional_context"]
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"cwd": str(tmp_path)})))
     assert main(["hook", "stop", "--format", "json"]) == 0 and capsys.readouterr().out == ""  # no project
 

@@ -24,7 +24,29 @@ from pathlib import Path
 
 import project_file
 
-AGENTS = ("claude-code", "copilot", "vscode", "cursor", "codex", "gemini")
+# Wired in full (MCP server, session start, an end-of-turn check that blocks) or, where an
+# agent's hooks cannot block or are not documented, its MCP server alone (MCP_ONLY).
+AGENTS = (
+    "claude-code",
+    "copilot",
+    "vscode",
+    "cursor",
+    "codex",
+    "gemini",
+    "vibe",
+    "qwen",
+    "junie",
+    "grok",
+    "devin",
+    "kimi",
+    "kiro",
+    "antigravity",
+    "amp",
+    "cline",
+    "augment",
+    "zed",
+)
+MCP_ONLY = ("vscode", "kiro", "antigravity", "amp", "cline", "augment", "zed")
 SERVER = "catalyst"
 
 
@@ -137,7 +159,60 @@ def changes(agent: str) -> list[Change]:
                 [_hook(_cmd("hook", "stop", "--format", "gemini"))],
             ),
         ]
+    if agent in ("vibe", "kimi", "grok"):  # TOML mostly (see toml_blocks)
+        return _toml_agent_json(agent)
+    if agent in ("qwen", "junie", "devin"):  # hooks in Claude Code's shape: exit 2 blocks a stop
+        mcp, hooks = {  # (the MCP servers' file, the hooks' file)
+            "qwen": (home / ".qwen" / "settings.json", home / ".qwen" / "settings.json"),
+            "junie": (home / ".junie" / "mcp" / "mcp.json", home / ".junie" / "config.json"),
+            "devin": (home / ".config" / "devin" / "mcp_config.json", home / ".config" / "devin" / "config.json"),
+        }[agent]
+        return [
+            Change(mcp, ("mcpServers", SERVER), server),
+            Change(hooks, ("hooks", "SessionStart"), [_hook(_cmd("hook", "start", "--format", "json"))]),
+            Change(hooks, ("hooks", "Stop"), [_hook(_cmd("hook", "stop"))]),
+        ]
+    mcp_only = {  # (file, key path) of the MCP server entry
+        "kiro": (home / ".kiro" / "settings" / "mcp.json", ("mcpServers", SERVER)),
+        "antigravity": (home / ".gemini" / "config" / "mcp_config.json", ("mcpServers", SERVER)),
+        "amp": (home / ".config" / "amp" / "settings.json", ("amp.mcpServers", SERVER)),
+        "cline": (cline_mcp_settings(), ("mcpServers", SERVER)),
+        "augment": (home / ".augment" / "settings.json", ("mcpServers", SERVER)),
+        "zed": (home / ".config" / "zed" / "settings.json", ("context_servers", SERVER)),
+    }
+    if agent in mcp_only:
+        file, path = mcp_only[agent]
+        return [Change(file, path, server)]
     raise AgentError(f"unknown agent '{agent}' (one of: {', '.join(AGENTS)})")
+
+
+def _toml_agent_json(agent: str) -> list[Change]:
+    """The JSON half of an agent whose main configuration is TOML (see `toml_blocks`)."""
+    home = Path.home()
+    if agent == "kimi":  # Kimi Code: the MCP server in mcp.json, the hooks in config.toml
+        return [
+            Change(home / ".kimi-code" / "mcp.json", ("mcpServers", SERVER), {"command": launcher(), "args": ["mcp"]})
+        ]
+    if agent == "grok":  # Grok Build: the MCP server in config.toml, a hooks file of catalyst's own
+        return [
+            Change(
+                home / ".grok" / "hooks" / "catalyst.json",
+                (),
+                {
+                    "hooks": {
+                        "SessionStart": [_hook(_cmd("hook", "start", "--format", "json"))],
+                        "Stop": [_hook(_cmd("hook", "stop"))],
+                    }
+                },
+            )
+        ]
+    return []  # Mistral Vibe: TOML only
+
+
+def cline_mcp_settings() -> Path:
+    """Cline CLI's MCP settings: `$CLINE_MCP_SETTINGS_PATH`, else under `~/.cline/data/settings`."""
+    override = os.environ.get("CLINE_MCP_SETTINGS_PATH")
+    return Path(override) if override else Path.home() / ".cline" / "data" / "settings" / "cline_mcp_settings.json"
 
 
 # --- JSON files ---------------------------------------------------------------
@@ -228,6 +303,110 @@ def _codex(install: bool) -> str:
     return f"{file}: [mcp_servers.catalyst] {'set' if install else 'removed'}"
 
 
+# --- TOML files with arrays of tables (Mistral Vibe) --------------------------------
+@dataclass
+class TomlBlock:
+    """One table catalyst owns in an agent's TOML file: its header (an array
+    of tables, `[[hooks]]`) and its body lines. catalyst's blocks are found
+    again by the launcher's path in their text, so the user's own blocks under
+    the same header are never touched."""
+
+    file: Path
+    header: str
+    body: str
+
+
+def _toml_mark() -> str:
+    """The launcher's path as it reads inside a TOML basic string (escaped as JSON escapes it)."""
+    return json.dumps(launcher())[1:-1]
+
+
+def _toml_chunks(text: str) -> list[str]:
+    """The file cut before each table header: the preamble, then one chunk per table."""
+    return re.split(r"(?m)^(?=\[)", text)
+
+
+def _toml_ours(chunk: str, headers: set[str]) -> bool:
+    return chunk.split("\n", 1)[0].strip() in headers and _toml_mark() in chunk
+
+
+def toml_blocks(agent: str) -> list[TomlBlock]:
+    """What `install` writes into an agent's TOML files."""
+    if agent == "kimi":  # Kimi Code: exit 2 on Stop starts another turn; SessionStart only observes
+        config = Path.home() / ".kimi-code" / "config.toml"
+        return [
+            TomlBlock(
+                config,
+                "[[hooks]]",
+                f'event = "SessionStart"\ncommand = {json.dumps(_cmd("hook", "start", "--quiet"))}\ntimeout = 60\n',
+            ),
+            TomlBlock(
+                config, "[[hooks]]", f'event = "Stop"\ncommand = {json.dumps(_cmd("hook", "stop"))}\ntimeout = 180\n'
+            ),
+        ]
+    if agent == "grok":
+        return [
+            TomlBlock(
+                Path.home() / ".grok" / "config.toml",
+                f"[mcp_servers.{SERVER}]",
+                f'command = {json.dumps(launcher())}\nargs = ["mcp"]\n',
+            )
+        ]
+    if agent == "vibe":
+        home = vibe_home()
+        launcher_str = json.dumps(launcher())
+        return [
+            TomlBlock(
+                home / "config.toml",
+                "[[mcp_servers]]",
+                f'name = "{SERVER}"\ntransport = "stdio"\ncommand = {launcher_str}\nargs = ["mcp"]\n'
+                # the first start after an upgrade can be slow, and `catalyst check` on a large criterion too
+                "startup_timeout_sec = 30\ntool_timeout_sec = 300\n",
+            ),
+            TomlBlock(
+                home / "hooks.toml",
+                "[[hooks]]",
+                'name = "catalyst-session-start"\ntype = "session_start"\n'
+                f"command = {json.dumps(_cmd('hook', 'start', '--format', 'vibe'))}\ntimeout = 60\n"
+                'description = "catalyst: record the session baseline, inject the project state and the laws"\n',
+            ),
+            TomlBlock(
+                home / "hooks.toml",
+                "[[hooks]]",
+                'name = "catalyst-stop"\ntype = "post_agent"\n'
+                f"command = {json.dumps(_cmd('hook', 'stop', '--format', 'gemini'))}\ntimeout = 180\n"
+                'description = "catalyst: keep the turn going while it leaves new catalyst check failures"\n',
+            ),
+        ]
+    return []
+
+
+def _toml_apply(file: Path, blocks: list[TomlBlock], install: bool) -> str:
+    text = file.read_text(encoding="utf-8") if file.is_file() else ""
+    headers = {b.header for b in blocks}
+    stripped = "".join(c for c in _toml_chunks(text) if not _toml_ours(c, headers)).rstrip("\n")
+    ours = "\n".join(f"{b.header}\n{b.body}" for b in blocks)
+    new = (stripped + "\n\n" + ours if stripped else ours) if install else (stripped + "\n" if stripped else "")
+    if new != text:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        backup = file.with_name(file.name + ".before-catalyst")
+        if file.is_file() and not backup.exists():
+            shutil.copy2(file, backup)
+        file.write_text(new, encoding="utf-8")
+    return f"{file}: {'set' if install else 'removed'} " + ", ".join(sorted(headers))
+
+
+def _toml_present(file: Path, header: str) -> bool:
+    if not file.is_file():
+        return False
+    return any(_toml_ours(c, {header}) for c in _toml_chunks(file.read_text(encoding="utf-8")))
+
+
+def vibe_home() -> Path:
+    """Mistral Vibe's configuration directory: `$VIBE_HOME`, else `~/.vibe`."""
+    return Path(os.environ.get("VIBE_HOME") or Path.home() / ".vibe")
+
+
 # --- Claude Code: the MCP server through its own CLI -------------------------------
 def _claude_mcp(install: bool) -> str:
     claude = shutil.which("claude")
@@ -262,6 +441,15 @@ NOTES = {
     "copilot": "VS Code's agent reads ~/.copilot/hooks too; register its MCP server with `catalyst agent install vscode`.",
     "gemini": "Gemini CLI connects to no MCP server in an untrusted folder: trust the project folder.",
     "codex": "Codex shows no MCP prompts: ask for a command by name, the agent uses the `command` tool.",
+    "vibe": "Vibe shows MCP tools, not prompts: ask for a command by name, Vibe calls `catalyst_command`.",
+    "devin": "Devin also runs the hooks in ~/.claude/settings.json: with claude-code wired too, catalyst's run twice.",
+    "grok": "Grok Build's way of blocking a stop is not documented: its Stop hook exits 2, as Claude Code's does.",
+    "kiro": "MCP server only: Kiro's hooks are not wired; run `catalyst hook start` and `catalyst check` yourself.",
+    "antigravity": "MCP server only: Antigravity's hooks are not wired; run `catalyst hook start` and `catalyst check` yourself.",
+    "amp": "MCP server only: Amp's hooks are plugins; run `catalyst hook start` and `catalyst check` yourself.",
+    "cline": "MCP server only: Cline has no end-of-turn hook; run `catalyst hook start` and `catalyst check` yourself.",
+    "augment": "MCP server only: Augment's Stop hook cannot block; run `catalyst hook start` and `catalyst check` yourself.",
+    "zed": "MCP server only: Zed has no hooks; run `catalyst hook start` and `catalyst check` yourself.",
 }
 
 
@@ -298,6 +486,11 @@ def run(agent: str, install: bool) -> list[str]:
         )
     if agent == "codex":
         lines.append(_codex(install))
+    by_file: dict[Path, list[TomlBlock]] = {}
+    for block in toml_blocks(agent):
+        by_file.setdefault(block.file, []).append(block)
+    for file, blocks in by_file.items():
+        lines.append(_toml_apply(file, blocks, install))
     if agent == "claude-code":
         lines.append(_claude_mcp(install))
     if install and agent in NOTES:
@@ -314,6 +507,8 @@ def status() -> list[dict]:
             parts["mcp_servers.catalyst"] = file.is_file() and bool(
                 CODEX_TABLE.search(file.read_text(encoding="utf-8"))
             )
+        for block in toml_blocks(agent):
+            parts[f"{block.file.name} {block.header}"] = _toml_present(block.file, block.header)
         if agent == "claude-code":
             parts["mcp (user scope)"] = _claude_mcp_present()
         rows.append({"agent": agent, "installed": all(v for v in parts.values() if v is not None), "parts": parts})

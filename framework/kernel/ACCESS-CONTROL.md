@@ -1,7 +1,8 @@
 # Access Control: Roles, Rights, and Automatic Write Authorization
 
-A reference document, deployed verbatim to `.criterion/ACCESS-CONTROL.md`
-on first instantiation and refreshed on `/sync-framework` whenever this
+A reference document, deployed verbatim to the criterion's
+`ACCESS-CONTROL.md` (`$HOME/.catalyst/projects/<name>/criterion/`) on first
+instantiation and refreshed on `/sync-framework` whenever this
 kernel version changes it (`catalyst init` in `CLI.md`,
 `SYNCHRONIZE.md` item 5) — same treatment as `CODE-OF-CONDUCT.md`/
 `Rules-of-Rules.md`. It explains mechanics that already live in

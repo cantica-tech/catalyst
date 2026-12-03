@@ -182,7 +182,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst runtime status` | runtimes, launcher and the criterion's runtime version | `--json` |
 | `catalyst runtime prune` | remove the runtimes no criterion in catalyst's home uses (a dry run without --yes) | `--json`, `--yes` |
 | `catalyst move` | move a legacy deployment into $HOME/.catalyst, or rename a project | `--as`, `--name`, `--no-runtime`, `--to-home` |
-| `catalyst migrate` | what this deployment is behind on (legacy layout, templates, judgment steps); --apply takes the mechanical part | `--apply`, `--as`, `--decline`, `--intent`, `--json`, `--kernel`, `--no-runtime`, `--since`, `--template` |
+| `catalyst migrate` | what this deployment is behind on (legacy layout, templates, .criterion paths, judgment steps); --apply takes the mechanical part | `--apply`, `--as`, `--decline`, `--intent`, `--json`, `--kernel`, `--no-runtime`, `--since`, `--template` |
 | `catalyst workspace init <file>` | create the meta criterion and make the folders with a catalyst.toml members | `--catalyst-client`, `--git-username`, `--identity-client`, `--identity-issuer`, `--kernel`, `--user` |
 | `catalyst workspace status <file>` | the workspace's criterion and which folders are members | `--json` |
 | `catalyst index regen` | rewrite every <folder>/<folder>.md index | `--check`, `--diff` |
@@ -476,7 +476,9 @@ always exits `0`, prints nothing outside a project, and only the report
 (with `catalyst open` as its to-do) when the criterion is not on this
 machine.
 `--format json` wraps the text as `hookSpecificOutput.additionalContext`
-(Codex, Copilot, Gemini CLI), `cursor` as `additional_context`.
+(Codex, Copilot, Gemini CLI, Qwen Code, Junie, Devin, Grok Build), `cursor`
+as `additional_context`, `vibe` as `hook_specific_output.additional_context`
+(Mistral Vibe).
 
 When the hook input carries the agent's session id, it also records what
 `catalyst check` fails on as the session's baseline, for `catalyst hook
@@ -547,11 +549,30 @@ SessionStart hooks in `~/.claude/settings.json`), `copilot` (`~/.copilot/mcp-con
 (the user profile's `mcp.json`), `cursor` (`~/.cursor/mcp.json`,
 `hooks.json`), `codex` (`[mcp_servers.catalyst]` in `config.toml`, and the
 Stop and SessionStart hooks in `hooks.json`, both in `$CODEX_HOME`, else
-`~/.codex`), `gemini` (`~/.gemini/settings.json`). `vscode` gets no hooks:
-VS Code's agent runs Copilot's (`agent install copilot`). Only
-catalyst's entries change (found by the launcher path); each file is backed
-up once as `<file>.before-catalyst`; a file that is not plain JSON is left
-alone and the snippet to add is printed. `agents/claude-code/plugin` is the
+`~/.codex`), `gemini` (`~/.gemini/settings.json`), `vibe` (Mistral Vibe:
+a `[[mcp_servers]]` table in `config.toml`, and `[[hooks]]` tables
+`session_start` — `hook start --format vibe` — and `post_agent` — `hook stop
+--format gemini` — in `hooks.toml`, both in `$VIBE_HOME`, else `~/.vibe`),
+`qwen` (`~/.qwen/settings.json`), `junie` (`~/.junie/mcp/mcp.json`,
+`~/.junie/config.json`), `devin` (Devin Desktop and CLI, formerly Windsurf:
+`~/.config/devin/mcp_config.json`, `config.json`) — these three take
+Claude Code's hook shape, `SessionStart` with `hook start --format json` and
+`Stop` with `hook stop` — `grok` (Grok Build: `[mcp_servers.catalyst]` in
+`~/.grok/config.toml`, the same two hooks in `~/.grok/hooks/catalyst.json`),
+`kimi` (Kimi Code: `~/.kimi-code/mcp.json`, and `[[hooks]]` tables
+`SessionStart` — `hook start --quiet` — and `Stop` in `config.toml`).
+`vscode` gets no hooks: VS Code's agent runs Copilot's (`agent install
+copilot`). `kiro` (`~/.kiro/settings/mcp.json`), `antigravity`
+(`~/.gemini/config/mcp_config.json`), `amp` (`amp.mcpServers` in
+`~/.config/amp/settings.json`), `cline` (`$CLINE_MCP_SETTINGS_PATH`, else
+`~/.cline/data/settings/cline_mcp_settings.json`), `augment`
+(`~/.augment/settings.json`) and `zed` (`context_servers` in
+`~/.config/zed/settings.json`) get the MCP server only: their hooks cannot
+block a turn or are not documented, so the session runs `catalyst hook
+start` and `catalyst check` itself. Only catalyst's entries change (found
+by the launcher path, in JSON and TOML alike); each file is backed up once
+as `<file>.before-catalyst`; a file that is not plain JSON is left alone and
+the snippet to add is printed. `agents/claude-code/plugin` is the
 same wiring as a Claude Code plugin; it runs the launcher in
 `$CATALYST_HOME/bin` (default `~/.catalyst/bin`). `status` reports each agent.
 
@@ -978,11 +999,19 @@ nothing and lists, in order:
   version and even copied raw, counts as held, so a team's own later version stays the latest. The kernel's are
   taken by `--apply` (its migrations require them where templates are kept); a module's are optional, as its
   migrations say, and taken only with `--template <prefix or name>` (repeatable, or `all`).
+- `reference`: each living Markdown file of the criterion that names a path under `.criterion/` (a name follows the
+  slash), the in-project place a criterion had before catalyst's home store, to be rewritten to
+  `$HOME/.catalyst/projects/<name>/criterion/` (fw-STRUCTURE-000037). Looked for in every run, whatever the kernel.
+  Not living, so never touched: the journal, the ledger, every `migrations/`, DEPLOYMENT.md's dated lines, entities in
+  a closed state, superseded template versions and templates catalogs, generated indexes, and the files a sync owns
+  (the invariants, the kernel documents copied or composed, `modules/<id>/`). Any other mention (the folder alone,
+  the `.criterion/<path>` notation, a bare `.criterion`), any in a rule document and any in a deployed definition
+  (frozen, INV-23: `definition migrate`) is a `judgment` step instead.
 - `judgment`: each step the migrations since the kernel before the last sync (or `--since <version>`) leave to a
   person, with its qualifier ("optional", "only if the owner asks") and its migration. Never taken.
 
-`--apply` takes the layout and the kernel's template steps, and the module templates asked for, journaled as one
-`catalyst migrate` entry; a second run finds nothing more to add. `--kernel` is a catalyst checkout's
+`--apply` takes the layout, the kernel's template steps, the module templates asked for and the reference steps,
+journaled as one `catalyst migrate` entry; a second run finds nothing more to add. `--kernel` is a catalyst checkout's
 `framework/kernel` or a kernel release (directory or zip); from a checkout it defaults to the checkout's own. Without
 one, the kernel's templates and migrations are not compared.
 
@@ -2451,7 +2480,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 | `catalyst hook commit-msg` | `<message_file>` | the file git passes the hook, holding the commit message |
 |  | `--route` | from the repository top: hand the message to each deployment owning a staged file |
 | `catalyst hook install` | `--yes` | the user agreed: write the hook (INV-4) |
-| `catalyst hook start` | `--format` `FORMAT` | plain text (Claude Code), additionalContext JSON (Codex, Copilot, Gemini), Cursor's (one of `text`, `json`, `cursor`; default `text`) |
+| `catalyst hook start` | `--format` `FORMAT` | plain text (Claude Code), additionalContext JSON (Codex, Copilot, Gemini), Cursor's, Mistral Vibe's (one of `text`, `json`, `cursor`, `vibe`; default `text`) |
 |  | `--quiet` | record the session's baseline (from the hook input) and print only the warning that no one is logged in: for an agent whose session already carries the laws |
 | `catalyst report` | `--since` `SINCE` | only history from this date/time on (ISO 8601) |
 |  | `--json` | machine-readable output (JSON on stdout) |
@@ -2706,8 +2735,8 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 | `catalyst module verify` | `<id>` | one module (default: all) |
 |  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst where` | `--json` | machine-readable output (JSON on stdout) |
-| `catalyst agent install` | `<agent>` | the agent to wire, at user level (one of `claude-code`, `copilot`, `vscode`, `cursor`, `codex`, `gemini`) |
-| `catalyst agent uninstall` | `<agent>` | the agent to unwire (one of `claude-code`, `copilot`, `vscode`, `cursor`, `codex`, `gemini`) |
+| `catalyst agent install` | `<agent>` | the agent to wire, at user level (one of `claude-code`, `copilot`, `vscode`, `cursor`, `codex`, `gemini`, `vibe`, `qwen`, `junie`, `grok`, `devin`, `kimi`, `kiro`, `antigravity`, `amp`, `cline`, `augment`, `zed`) |
+| `catalyst agent uninstall` | `<agent>` | the agent to unwire (one of `claude-code`, `copilot`, `vscode`, `cursor`, `codex`, `gemini`, `vibe`, `qwen`, `junie`, `grok`, `devin`, `kimi`, `kiro`, `antigravity`, `amp`, `cline`, `augment`, `zed`) |
 | `catalyst agent status` | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst agent run` | `<command>` | a command of CODE-OF-CONDUCT.md §4, e.g. check-rules |
 |  | `<arguments>` … | its arguments, as typed after the slash command |

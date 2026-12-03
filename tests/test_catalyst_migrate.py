@@ -329,3 +329,111 @@ def test_an_identity_pointer_named_by_url_and_realm_gets_its_issuer_once(tmp_pat
     assert any("by its issuer" in d for d in done)
     assert any(f["path"].endswith("IAM/identity.json") for f in journal_entries(root)[-1]["files"])
     assert not [s for s in migrate.plan(project, None).steps if s.kind == "identity"]
+
+
+# --- the criterion's old place in its living documents (fw-STRUCTURE-000037-yCNjAMXO, REQ-000131-yCNjAMXO) ---
+
+PLACE = "$HOME/.catalyst/projects/app/criterion/"
+
+
+def _living_and_history(root: Path) -> dict[str, Path]:
+    """A home deployment's files naming `.criterion`: some living, some history."""
+    from catalyst_fixtures import artifact, write
+
+    files = {
+        "open": write(
+            root / "items" / "ITEM-000101-ada-open.md",
+            artifact("ITEM-000101-ada", "Open", {"ID": "`ITEM-000101-ada`", "Status": "Open"})
+            + "See `.criterion/definitions/item.md` and run `python3 .criterion/bin/catalyst.pyz check`.\n",
+        ),
+        "done": write(
+            root / "items" / "ITEM-000102-ada-done.md",
+            artifact("ITEM-000102-ada", "Done", {"ID": "`ITEM-000102-ada`", "Status": "Done"})
+            + "Wrote `.criterion/definitions/item.md` then.\n",
+        ),
+        "bare": write(root / "notes" / "layout.md", "The `.criterion` submodule; the `.criterion/<path>` notation.\n"),
+        "other": write(root / "notes" / "other.md", "Not ours: `~/.criterion/x`, `app/.criterion/x`, `b.criterion`.\n"),
+        "rule": write(root / "rules" / "extra-rules.md", "### `x-A-000001` The rule\n\nKeep `.criterion/a.md`.\n"),
+        "migration": write(root / "notes" / "migrations" / "0.1.0.md", "Create `.criterion/definitions/x.md`.\n"),
+        "deployment": write(
+            root / "DEPLOYMENT.md",
+            "# Deployment\n\nThe CLI is `.criterion/bin/catalyst.pyz`.\n\n"
+            "- 2026-09-27 — moved `.criterion/README.md` into the submodule\n",
+        ),
+    }
+    old = root / "items" / "templates"
+    write(old / "TEMPLATE-ITEM-v1.md", "Copy to `.criterion/items/`.\n")
+    files["latest"] = write(old / "TEMPLATE-ITEM-v2.md", "Copy to `.criterion/items/x.md`.\n")
+    files["superseded"] = old / "TEMPLATE-ITEM-v1.md"
+    return files
+
+
+def test_a_living_document_s_paths_under_criterion_are_rewritten_to_its_home_place_once(tmp_path):
+    project = _home(tmp_path)
+    root = load(project).root
+    files = _living_and_history(root)
+    steps = migrate.plan(project, None).steps
+    rewritten = {s.target for s in steps if s.kind == "reference"}
+    assert rewritten == {
+        "items/ITEM-000101-ada-open.md",
+        "DEPLOYMENT.md",
+        "items/templates/TEMPLATE-ITEM-v2.md",
+    }
+    assert all(s.auto for s in steps if s.kind == "reference")
+    before, _ = migrate.apply(project, None, "ada", [])
+    assert all(s.taken for s in before.steps if s.kind == "reference")
+    text = files["open"].read_text(encoding="utf-8")
+    assert f"`{PLACE}definitions/item.md`" in text and f"python3 {PLACE}bin/catalyst.pyz check" in text
+    assert ".criterion/" not in text
+    deployment = files["deployment"].read_text(encoding="utf-8")
+    assert f"The CLI is `{PLACE}bin/catalyst.pyz`." in deployment
+    assert "- 2026-09-27 — moved `.criterion/README.md` into the submodule" in deployment  # a dated line: history
+    assert f"`{PLACE}items/x.md`" in files["latest"].read_text(encoding="utf-8")
+    entry = journal_entries(root)[-1]
+    assert (entry["command"], entry["tier"]) == ("catalyst migrate", "chore")
+    assert {f["path"].rsplit("/", 1)[-1] for f in entry["files"]} == {
+        "ITEM-000101-ada-open.md",
+        "DEPLOYMENT.md",
+        "TEMPLATE-ITEM-v2.md",
+    }
+    assert "rewrote" in " ".join(entry["intent"])
+    assert [s for s in migrate.plan(project, None).steps if s.kind == "reference"] == []
+
+
+def test_history_is_left_as_it_was_written(tmp_path):
+    project = _home(tmp_path)
+    root = load(project).root
+    files = _living_and_history(root)
+    kept = {k: files[k].read_text(encoding="utf-8") for k in ("done", "migration", "superseded", "other")}
+    journal = {p: p.read_bytes() for p in (root / "development").rglob("*.jsonl")}
+    migrate.apply(project, None, "ada", ["the old place, rewritten"])
+    assert {k: files[k].read_text(encoding="utf-8") for k in kept} == kept
+    assert all(p.read_bytes().startswith(b) for p, b in journal.items())  # the journal only grows
+
+
+def test_a_bare_mention_a_rule_s_words_and_a_deployed_definition_are_listed_for_a_person(tmp_path):
+    project = _home(tmp_path)
+    root = load(project).root
+    files = _living_and_history(root)
+    definition = root / "definitions" / "item.md"
+    definition.write_text(definition.read_text(encoding="utf-8") + "\nIn `.criterion/definitions/`.\n", "utf-8")
+    frozen = definition.read_text(encoding="utf-8")
+    judged = {s.target: s for s in migrate.plan(project, None).steps if s.kind == "judgment" and not s.auto}
+    assert {"notes/layout.md", "rules/extra-rules.md", "definitions/item.md"} <= set(judged)
+    assert "notes/other.md" not in judged
+    assert "rule's words" in judged["rules/extra-rules.md"].detail
+    assert "catalyst definition migrate item" in judged["definitions/item.md"].detail
+    assert judged["notes/layout.md"].source == "catalyst: the criterion's old place"
+    migrate.apply(project, None, "ada", ["the old place, rewritten"])
+    assert files["bare"].read_text(encoding="utf-8").count(".criterion") == 2
+    assert files["rule"].read_text(encoding="utf-8").endswith("Keep `.criterion/a.md`.\n")
+    assert definition.read_text(encoding="utf-8") == frozen
+
+
+def test_the_plan_with_reference_steps_is_valid_json(tmp_path, capsys):
+    project = _home(tmp_path)
+    _living_and_history(load(project).root)
+    assert main(["--project", str(project), "migrate", "--json"]) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert {"reference", "judgment"} <= {s["kind"] for s in plan["steps"]}
+    assert schema_check.problems(plan, schema_check.load("migrate")) == []

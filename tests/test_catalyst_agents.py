@@ -22,6 +22,8 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("APPDATA", str(user / "AppData"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(user / ".config"))
     monkeypatch.delenv("CODEX_HOME", raising=False)
+    monkeypatch.delenv("VIBE_HOME", raising=False)
+    monkeypatch.delenv("CLINE_MCP_SETTINGS_PATH", raising=False)
     monkeypatch.setenv("PATH", "")  # never the real `claude`
     launcher = Path(agents.launcher())
     launcher.parent.mkdir(parents=True)
@@ -127,3 +129,88 @@ def test_codex_gets_both_hooks_where_codex_home_says(home, tmp_path, monkeypatch
     assert [r["installed"] for r in agents.status() if r["agent"] == "codex"] == [True]
     agents.run("codex", install=False)
     assert not _json(codex / "hooks.json").get("hooks")
+
+
+def test_vibe_gets_its_server_and_hooks_in_toml_and_keeps_the_users_own(home):
+    """Mistral Vibe: `[[mcp_servers]]` in config.toml, `[[hooks]]` in hooks.toml; catalyst's
+    blocks are found by the launcher's path, so the user's blocks under the same headers stay."""
+    vibe = home / ".vibe"
+    vibe.mkdir()
+    mine = 'model = "devstral"\n\n[[mcp_servers]]\nname = "other"\ntransport = "stdio"\ncommand = "x"\n'
+    (vibe / "config.toml").write_text(mine, encoding="utf-8")
+    (vibe / "hooks.toml").write_text('[[hooks]]\nname = "mine"\ntype = "post_agent"\ncommand = "y"\n', encoding="utf-8")
+    agents.run("vibe", install=True)
+    agents.run("vibe", install=True)  # idempotent
+    config = (vibe / "config.toml").read_text(encoding="utf-8")
+    hooks = (vibe / "hooks.toml").read_text(encoding="utf-8")
+    assert config.count("[[mcp_servers]]") == 2 and config.count('name = "catalyst"') == 1
+    assert config.startswith(mine.rstrip("\n"))
+    assert hooks.count("[[hooks]]") == 3 and 'name = "mine"' in hooks
+    assert "hook start --format vibe" in hooks and "hook stop --format gemini" in hooks
+    assert (vibe / "config.toml.before-catalyst").read_text(encoding="utf-8") == mine
+    assert [r["installed"] for r in agents.status() if r["agent"] == "vibe"] == [True]
+    agents.run("vibe", install=False)
+    assert (vibe / "config.toml").read_text(encoding="utf-8") == mine
+    assert "catalyst" not in (vibe / "hooks.toml").read_text(encoding="utf-8")
+    assert [r["installed"] for r in agents.status() if r["agent"] == "vibe"] == [False]
+
+
+def test_vibe_home_is_honoured(home, tmp_path, monkeypatch):
+    monkeypatch.setenv("VIBE_HOME", str(tmp_path / "vibe-home"))
+    agents.run("vibe", install=True)
+    assert "[[mcp_servers]]" in (tmp_path / "vibe-home" / "config.toml").read_text(encoding="utf-8")
+    assert not (home / ".vibe").exists()
+
+
+@pytest.mark.parametrize(
+    ("agent", "mcp", "hooks"),
+    [
+        ("qwen", ".qwen/settings.json", ".qwen/settings.json"),
+        ("junie", ".junie/mcp/mcp.json", ".junie/config.json"),
+        ("devin", ".config/devin/mcp_config.json", ".config/devin/config.json"),
+    ],
+)
+def test_agents_with_claude_shaped_hooks_get_a_blocking_stop(home, agent, mcp, hooks):
+    """Qwen Code, Junie and Devin read Claude Code's hook shape: exit 2 on Stop keeps the agent working."""
+    agents.run(agent, install=True)
+    assert _json(home / mcp)["mcpServers"]["catalyst"] == {"command": agents.launcher(), "args": ["mcp"]}
+    wired = _json(home / hooks)["hooks"]
+    assert wired["Stop"][0]["hooks"][0]["command"].endswith("hook stop")
+    assert wired["SessionStart"][0]["hooks"][0]["command"].endswith("hook start --format json")
+    agents.run(agent, install=False)
+    assert not _json(home / hooks).get("hooks")
+
+
+def test_grok_gets_its_server_in_toml_and_a_hooks_file_of_its_own(home):
+    grok = home / ".grok"
+    grok.mkdir()
+    (grok / "config.toml").write_text('model = "grok-code"\n', encoding="utf-8")
+    agents.run("grok", install=True)
+    toml = (grok / "config.toml").read_text(encoding="utf-8")
+    assert toml.startswith('model = "grok-code"') and toml.count("[mcp_servers.catalyst]") == 1
+    assert set(_json(grok / "hooks" / "catalyst.json")["hooks"]) == {"SessionStart", "Stop"}
+    agents.run("grok", install=False)
+    assert (grok / "config.toml").read_text(encoding="utf-8") == 'model = "grok-code"\n'
+    assert not (grok / "hooks" / "catalyst.json").exists()
+
+
+def test_kimi_gets_its_hooks_in_toml_and_its_server_in_json(home):
+    agents.run("kimi", install=True)
+    toml = (home / ".kimi-code" / "config.toml").read_text(encoding="utf-8")
+    assert toml.count("[[hooks]]") == 2 and 'event = "Stop"' in toml and "hook start --quiet" in toml
+    assert "catalyst" in _json(home / ".kimi-code" / "mcp.json")["mcpServers"]
+    agents.run("kimi", install=False)
+    assert "catalyst" not in (home / ".kimi-code" / "config.toml").read_text(encoding="utf-8")
+
+
+def test_mcp_only_agents_get_the_server_under_their_own_key(home, tmp_path, monkeypatch):
+    agents.run("amp", install=True)
+    assert "catalyst" in _json(home / ".config" / "amp" / "settings.json")["amp.mcpServers"]
+    agents.run("zed", install=True)
+    assert "catalyst" in _json(home / ".config" / "zed" / "settings.json")["context_servers"]
+    override = tmp_path / "cline.json"
+    monkeypatch.setenv("CLINE_MCP_SETTINGS_PATH", str(override))
+    agents.run("cline", install=True)
+    assert "catalyst" in _json(override)["mcpServers"]
+    assert set(agents.MCP_ONLY) <= set(agents.AGENTS)
+    assert all(len(agents.changes(a)) == 1 for a in agents.MCP_ONLY)

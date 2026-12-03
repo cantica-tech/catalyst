@@ -126,10 +126,14 @@ It is its own git repository; shared, it has a remote (`catalyst share`),
 or, through a server (`share = "serve"`), a record of the server's state it
 last saw (`serve.json` in its git directory).
 Its `.venv` holds its runtime and is git-ignored. Paths in this section are
-relative to it. In the journal and in documents, `.criterion/<path>` names a
-file of the criterion — a namespace, not a directory in the project. A
-legacy deployment reaches it as `<project root>/.criterion` (a symlink, a
-submodule or a directory), read for one minor.
+relative to it. In the journal and the CLI's output, `.criterion/<path>` names
+a file of the criterion — a namespace, not a directory in the project; a
+document names it by its place,
+`$HOME/.catalyst/projects/<name>/criterion/<path>` (`catalyst migrate` rewrites
+the old notation in the criterion's living documents,
+fw-STRUCTURE-000037-yCNjAMXO). A legacy deployment reaches it as
+`<project root>/.criterion` (a symlink, a submodule or a directory), read for
+one minor.
 
 ### 2.1 Root files
 
