@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## 0.130.0 — unreleased
+## 0.130.0 — 2026-12-03
 
 - Changed: each role belongs to its owner (REQ-000134, fw-IDENTITY-000020; fw-IDENTITY-000014 and -000017 amended,
   -000015 retired). The kernel's roles template holds only overarching roles, in every criterion whatever its
