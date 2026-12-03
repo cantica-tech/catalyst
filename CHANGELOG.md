@@ -6,8 +6,19 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## 0.128.0 — unreleased
+## 0.128.0 — 2026-12-03
 
+- Added: `catalyst migrate` rewrites, in every run whatever the kernel, the paths under `.criterion/` that a
+  criterion's living documents still name, to `$HOME/.catalyst/projects/<name>/criterion/` (REQ-000131,
+  fw-STRUCTURE-000037): a `reference` step, taken by `--apply` and journaled with the run. History is left as written
+  (the journal, the ledger, migration notes, DEPLOYMENT.md's dated lines, closed entities, superseded template
+  versions), as are the files a sync owns and the generated indexes; a bare `.criterion`, the `.criterion/<path>`
+  notation, a rule document and a deployed definition are listed as judgment steps.
+- Changed: the kernel's deployed documents name the criterion's place instead of `.criterion/` (`ACCESS-CONTROL.md`,
+  `ANALYSIS-PLAYBOOK.md`, `definitions/README.md`), and the ledger definition is at v2 for the same reason; a
+  document names a criterion file by its place, `.criterion/<path>` staying the journal's and the CLI's notation
+  (`FORMAT.md` §2).
+- Fixed: `spec/migrate.schema.json` names the `identity` step kind `catalyst migrate` already emitted.
 - Added: `catalyst agent install` wires twelve more agents (REQ-000133): `vibe` (Mistral Vibe), `qwen` (Qwen Code),
   `junie` (JetBrains Junie), `grok` (xAI Grok Build), `devin` (Devin, formerly Windsurf) and `kimi` (Kimi Code) get
   the MCP server, the session-start hook and the blocking end-of-turn check; `kiro`, `antigravity`, `amp`, `cline`,

@@ -132,7 +132,7 @@ template versions the migrations ask for (`CLI.md`).
    recompositions below are one `catalyst recompose` run, `CLI.md`, which
    merges the new templates into the deployed documents without losing
    their local edits):
-   - refresh `.criterion/modules/<module-id>/` from the module's
+   - refresh the criterion's `modules/<module-id>/` from the module's
      catalogued repository, at the release matching the target kernel
      version (whole tree, never cherry-picked files), creating it if
      missing;
@@ -195,7 +195,7 @@ template versions the migrations ask for (`CLI.md`).
      DEFINITION-<TYPE>-vN.md` or the module's `definitions/<type>/
      DEFINITION-<TYPE>-vN.md`, `MODULE-SPECIFICATION.md` §6.3; latest
      version only — see `definitions/README.md` and
-     `INVARIANTS.md` INV-23). **Frozen once deployed**: a sync creates `.criterion/definitions/<type>.md` only for
+     `INVARIANTS.md` INV-23). **Frozen once deployed**: a sync creates the criterion's `definitions/<type>.md` only for
      a type that doesn't already have one there (e.g. a type this framework
      version or the active module introduced since the project's last sync) — it never
      overwrites or touches an existing `definitions/<type>.md`, no matter
@@ -311,5 +311,6 @@ changed in the active module has that module's migration instead.
 | `0.120.0` | `0.121.0` | [`0.121.0/exit-codes.md`](migrations/0.121.0/exit-codes.md) | No deployment exits `4`, `2` is a usage error only (REQ-000110, fw-STRUCTURE-000025); `id next --peek` (REQ-000111); module releases only in the distribution repository (REQ-000112). Mechanical: none. Judgment: a caller that tested `2` for "no deployment" tests `4`. |
 | `0.125.1` | `0.126.0` | [`0.126.0/hand-made-changes-and-single-user.md`](migrations/0.126.0/hand-made-changes-and-single-user.md) | Hand-made source changes onboarded (REQ-000129): commit signals as trailers, `catalyst monitor`, `signal`, the rule grant (`/rule`); single-user mode (REQ-000128); repository providers and pull requests as gates (REQ-000125). Mechanical: the governing documents recomposed. Judgment: provision the roles again, decide how the source is monitored. |
 | `0.126.0` | `0.127.0` | [`0.127.0/identity-start-and-monitor-branch.md`](migrations/0.127.0/identity-start-and-monitor-branch.md) | catalyst-users started and every start logged (REQ-000130, fw-IDENTITY-000018): `catalyst identity start`; `catalyst monitor` requires `--branch`. Mechanical: nothing. Judgment: name the monitored branch in scheduled runs. |
+| `0.127.0` | `0.128.0` | [`0.128.0/criterion-place-in-documents.md`](migrations/0.128.0/criterion-place-in-documents.md) | A criterion's documents name its place: `catalyst migrate` rewrites the `.criterion/` paths of its living documents to `$HOME/.catalyst/projects/<name>/criterion/` in every run, and lists other mentions, rule documents and deployed definitions for a person (REQ-000131, fw-STRUCTURE-000037). Mechanical: the kernel documents (sync), the paths (`migrate --apply`). Judgment: the listed mentions; optionally the ledger definition to v2. |
 
 <!-- end generated: migrations -->
