@@ -64,6 +64,8 @@ catalyst-<module-id>/
 ├── INVARIANTS.module.md        # Module invariants (§6.4)
 ├── Taskfile.module.yml         # Not read since kernel 0.70.0 (§6.5)
 ├── migrations/                 # Module migrations + migrations.md index (§6.6)
+├── guides/                     # Optional writing guides, versioned templates (§6.7)
+│   └── <name>/TEMPLATE-GUIDE-<NAME>-v1.md
 └── skills/                     # Optional agent skills
     └── <skill-name>/SKILL.md
 ```
@@ -89,6 +91,7 @@ catalyst-<module-id>/
 | `aliases` | `map` | No | Old ID → the ID it is now (`rr-META-009: rr-SE-001`). An old ID, short or widened and signed, keeps resolving: `validate` and `view` take it as the rule it now is, and `catalyst why <old>` explains the new one. |
 | `tiers` | `list[object]` | No | The module's ceremony tiers (`rr-META-006`), each `id`, `artifact` (the entity type the tier opens, or `none` when it needs no artifact, only its journal entry) and, for a tier with no artifact, `commit` (the commit-subject prefix that marks it, e.g. `chore:`). Every `--tier` and journal entry is checked against them, and `catalyst trace` accepts as ID-less only commits with a no-artifact tier's prefix. Without it: `chore` (no artifact, `chore:`), `fix` and `feature`. |
 | `pull_requests` | `object` | No | The module's default pull-request gate rules (design 35 §4, fw-STRUCTURE-000031), as `IAM/gates.json`'s `pull_requests` section declares rules (`framework/kernel/schemas/gates.schema.json`). Read from the installed module at each use; a project overlays them in its `IAM/gates.json` (a rule with one of these ids replaces it, `off` turns it off). `catalyst check` reports a malformed one. Without it: no default rules. |
+| `guides` | `map` | No | The module's guides (fw-STRUCTURE-000039), by name: how to write one kind of file. Each has a `version` (its template `guides/<name>/TEMPLATE-GUIDE-<NAME>-v<version>.md`, placeholders `{{agent}}`, `{{project}}`, `{{guide}}`, `{{version}}`), the `applies_to` globs of the files it governs, and optionally the module's `command` that writes one. Rendered once into the criterion's `guides/<name>.md`; `catalyst guide for <path>` serves it (kernel >= 0.128.0). |
 | `entities` | `map` | Conditional | Format 3: the module's types, by ID prefix, each declared in this file (§3.3): its name, folder, fields, states, guards, `due`, `created_by` (and `created_by_exclusive`), sections and definition. Required unless the module lists `entity_types`. |
 | `entity_types` | `list[object]` | Conditional | The module's ETD files (`id`, `schema`). Format 2; required unless the module declares `entities` (format 3). |
 | `commands` | `list[object]` | No | Slash commands the module adds (`name`, `description`, `argument_hint`); the command's text is its `code-of-conduct.module.md` §4 entry. `spec_path` is optional and unused. |
@@ -363,6 +366,33 @@ One-time migrations for the module's entity shapes, indexed in
 `migrations/migrations.md` with the same columns as the kernel index. The
 `From`/`Target` columns name kernel versions. `/sync-framework` applies kernel
 and module migrations together, in version order.
+
+### 6.7 Guides (`guides/`)
+
+A guide says how to write one kind of file, such as an agent's instruction
+files (fw-STRUCTURE-000039, kernel >= 0.128.0). The manifest declares each
+under `guides:` (§3.1): its `version`, the `applies_to` globs of the files it
+governs (`**/` any number of directories, `*` within one; a glob without `/`
+matches that file name anywhere) and optionally the module's §4 `command`
+that writes such a file.
+
+- **Versioned.** Each version is a template,
+  `guides/<name>/TEMPLATE-GUIDE-<NAME>-v<N>.md`, never edited once released:
+  a changed guide is a new version, declared in the manifest, with a module
+  migration naming `catalyst guide migrate` as its judgment step.
+- **Templated.** A template's placeholders are `{{agent}}` (the deployment's
+  agent by its name, from the project file), `{{project}}`, `{{guide}}` and
+  `{{version}}`; any other is refused at install. A guide never names an agent
+  itself (L9).
+- **Deployed once.** `init`, `module install` and `sync apply` render the
+  declared version into the criterion's `guides/<name>.md` when it is missing,
+  under a marker line naming the guide, its version and module; a deployed
+  guide is never overwritten, and moves only by `catalyst guide migrate`
+  (L6). Two modules of one deployment never share a guide name.
+- **Served by path.** `catalyst guide for <path>` prints the guides whose
+  globs match, and nothing for any other file; the session start and the
+  `catalyst mcp` server name each guide's globs, so an agent asks only before
+  writing such a file.
 
 ---
 

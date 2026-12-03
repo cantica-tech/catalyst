@@ -330,14 +330,16 @@ def seed_module(
     source: str | None = None,
     commit: str | None = None,
     first: bool = True,
+    pointer: dict | None = None,
 ) -> None:
     """Everything a module adds to the criterion at `root`, the same at
     `init` and at `catalyst module install`: its tree (`tree`: what a release
     ships, `modules.release_tree`) and its record, a folder per entity type
     with index, templates catalog and README, the paths it requires, the
-    definition of each of its types, and its invariants (`first`: it is the
-    deployment's first module)."""
-    from catalyst import generate, modules
+    definition of each of its types, its guides rendered with the project
+    file's values (`pointer`; fw-STRUCTURE-000039), and its invariants
+    (`first`: it is the deployment's first module)."""
+    from catalyst import generate, guides, modules
 
     global PARAMS
     PARAMS = params
@@ -361,6 +363,7 @@ def seed_module(
         target = defs / f"{generate.type_slug(etd)}.md"
         if etd.generated and not target.exists():
             _write(target, generate.definition(etd))
+    guides.deploy_missing(root, manifest, tree, pointer or {})
     # the first module's invariants sit at the criterion's root; a module
     # installed beside it keeps its own in its folder (`laws.files`)
     if first and (tree / "INVARIANTS.module.md").is_file():
@@ -397,6 +400,11 @@ def _install(req: InitRequest, created: list[Path]) -> list[str]:
     manifest = load_module(module_dir=module_src) if module_src else None
     if module_src is not None and manifest is None:
         raise InitError(f"{module_src} has no readable module.yaml")
+    if manifest is not None and module_src is not None:
+        from catalyst import guides
+
+        if wrong := guides.problems(manifest, module_src):
+            raise InitError(f"{manifest.id}'s guides: " + "; ".join(wrong))
     if (kernel / "manifest.json").is_file():  # a kernel release
         version = json.loads((kernel / "manifest.json").read_text(encoding="utf-8"))["version"]
     elif (kernel.parent.parent / "version.txt").is_file():  # catalyst's checkout
@@ -550,7 +558,15 @@ def _install(req: InitRequest, created: list[Path]) -> list[str]:
 
         with tempfile.TemporaryDirectory(prefix="catalyst-init-") as tmp:
             tree = modules.release_tree(module_src, Path(tmp) / "module", version)
-            seed_module(root, tree, manifest, params, stamp, *modules.source_of(module_src))
+            seed_module(
+                root,
+                tree,
+                manifest,
+                params,
+                stamp,
+                *modules.source_of(module_src),
+                pointer={"project_name": req.name, "agent": req.agent},
+            )
         steps.append(
             f"seeded module {manifest.id} {manifest.version} (recorded in {modules.RECORD}): "
             f"{len(manifest.entity_types)} entity folder(s), definitions, invariants"
