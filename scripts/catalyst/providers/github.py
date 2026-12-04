@@ -29,6 +29,7 @@ from catalyst.providers import (
     Merged,
     Opened,
     ProviderError,
+    protected_with,
 )
 from catalyst.providers.rest import Hosted, Rest, combine, quote
 
@@ -46,12 +47,13 @@ def repo_of(url: str, host: str = "github.com") -> str | None:
     return f"{m.group(1)}/{m.group(2)}" if m else None
 
 
-def protection_payload(check: str = "catalyst") -> dict:
-    """Branch protection catalyst asks for: the status check `check` required and up to date, pull requests
-    required (no approval count: reviews are the landing policy's, design 33), no force push or deletion;
-    admins keep their way around it."""
+def protection_payload(check: str = "catalyst", up_to_date: bool = True) -> dict:
+    """Branch protection catalyst asks for: the status check `check` required (and, with `up_to_date`, GitHub's
+    strict mode: a pull request's branch holds the protected branch's tip), pull requests required (no approval
+    count: reviews are the landing policy's, design 33), no force push or deletion; admins keep their way around
+    it."""
     return {
-        "required_status_checks": {"strict": True, "contexts": [check]},
+        "required_status_checks": {"strict": up_to_date, "contexts": [check]},
         "enforce_admins": False,
         "required_pull_request_reviews": {"required_approving_review_count": 0},
         "restrictions": None,
@@ -200,19 +202,19 @@ class GitHub(Hosted):
         self.call("PUT", f"/pulls/{number}/merge", {"merge_method": "merge", "sha": head})
 
     # protection, archiving
-    def _protection(self, branch: str, check: str) -> tuple[str, str]:
-        return f"/branches/{branch}/protection", json.dumps(protection_payload(check))
+    def _protection(self, branch: str, check: str, up_to_date: bool) -> tuple[str, str]:
+        return f"/branches/{branch}/protection", json.dumps(protection_payload(check, up_to_date))
 
-    def protection_plan(self, branch: str, check: str) -> str:
+    def protection_plan(self, branch: str, check: str, up_to_date: bool = True) -> str:
         """The request `protect` sends."""
-        path, payload = self._protection(branch, check)
+        path, payload = self._protection(branch, check, up_to_date)
         return f"PUT repos/{self.repo}{path}:\n{payload}"
 
-    def protect(self, branch: str, check: str) -> str:
+    def protect(self, branch: str, check: str, up_to_date: bool = True) -> str:
         """Protect `branch` (`protection_payload`)."""
-        path, payload = self._protection(branch, check)
+        path, payload = self._protection(branch, check, up_to_date)
         self.call("PUT", path, json.loads(payload))
-        return f"protected {self.repo}:{branch} — pull requests required, status check '{check}' required"
+        return f"protected {self.repo}:{branch} — {protected_with(check, up_to_date)}"
 
     def archive(self) -> str:
         """Archive the repository, read only."""

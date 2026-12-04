@@ -393,11 +393,13 @@ def _product_provider(dep: Deployment):
     return provider, url
 
 
-def protect(dep: Deployment, branch: str | None, apply: bool, check: str = GATE_CHECK) -> str:
+def protect(dep: Deployment, branch: str | None, apply: bool, check: str = GATE_CHECK, up_to_date: bool = False) -> str:
     """Make `check` a required status check on the product's `branch` (its main one by default), through the
-    product repository's provider: pull requests required, the check required. Without `apply`, what it would do
-    (L3). A provider that cannot protect a branch is said, never skipped; catalyst writes no CI job into the
-    project (L5): the project's CI must report `check` itself."""
+    product repository's provider: pull requests required, the check required. With `up_to_date`, a pull
+    request's branch must also hold the protected branch's tip (GitHub's strict mode); off by default, since a
+    development branch that never takes main's merges back would otherwise be out of date on every pull request
+    (BUG-000076). Without `apply`, what it would do (L3). A provider that cannot protect a branch is said, never
+    skipped; catalyst writes no CI job into the project (L5): the project's CI must report `check` itself."""
     from catalyst import pr_merges
 
     provider, url = _product_provider(dep)
@@ -405,12 +407,18 @@ def protect(dep: Deployment, branch: str | None, apply: bool, check: str = GATE_
     if target == "HEAD":
         target = proc_branch(dep)
     if not apply:
+        branches = (
+            "a pull request's branch must hold its tip (--up-to-date)"
+            if up_to_date
+            else "a pull request's branch need not hold its tip (--up-to-date to require it)"
+        )
         return (
-            f"protect the product's {target} on {provider.name} ({url}): would {provider.protection_plan(target, check)}"
+            f"protect the product's {target} on {provider.name} ({url}): would "
+            f"{provider.protection_plan(target, check, up_to_date)}\n{branches}"
             f"\nits CI must report the status check {check!r} (`catalyst gate <base>..<head>`), or every pull "
             "request waits on it\n(re-run with --yes to apply)"
         )
-    return provider.protect(target, check)
+    return provider.protect(target, check, up_to_date)
 
 
 def proc_branch(dep: Deployment) -> str:

@@ -2133,10 +2133,10 @@ def cmd_gate(args) -> int:
         from catalyst import providers
 
         try:
-            plan = pr_gates.protect(dep, args.branch, apply=False)
+            plan = pr_gates.protect(dep, args.branch, apply=False, up_to_date=args.up_to_date)
             if not _assented(args, plan, "Protect the product's branch?", "branch protection"):
                 return NEEDS_ASSENT
-            print(pr_gates.protect(dep, args.branch, apply=True))
+            print(pr_gates.protect(dep, args.branch, apply=True, up_to_date=args.up_to_date))
         except providers.ProviderError as exc:
             print(f"catalyst: gate --protect: {exc}", file=sys.stderr)
             return 1
@@ -3646,6 +3646,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--protect",
         action="store_true",
         help="make the gate a required check (catalyst-gate) on the product's main branch, through its provider",
+    )
+    p.add_argument(
+        "--up-to-date",
+        action="store_true",
+        help="--protect: also require a pull request's branch to hold the protected branch's tip (off by default)",
     )
     p.add_argument("--branch", help="--proposals, --decline, --protect: the product branch (default: the main one)")
     p.add_argument("--yes", action="store_true", help="--protect: the user agreed (INV-4)")
