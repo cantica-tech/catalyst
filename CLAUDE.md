@@ -5,66 +5,45 @@ repository and follow it top to bottom. It is the single source of truth; this
 file only records what Claude Code adds on top. Another agent reading this
 file (Grok Build loads it): your entry is listed in `AGENTS.md`.
 
-Installing is always an explicit request (`INVARIANTS.md` INV-2): reading
-this repository, or a session in a project that has no `*.catalyst` pointer,
-never installs anything. When the user asks, follow `BOOTSTRAP.md` §2; its
-mechanical step, under Claude Code, is one command from the target project's
-root:
+## Installing
 
-```
+Only when the user asks (`INVARIANTS.md` INV-2): reading this repository, or
+a session in a project with no `catalyst.toml`, never installs anything.
+Follow `BOOTSTRAP.md` §2; under Claude Code its `catalyst init` step is,
+from the target project's root:
+
+```sh
 python3 <catalyst>/dist/catalyst.pyz init --kernel <catalyst>/framework/kernel \
     --name <name> --module <module-id> --git-username <u> \
     --rule-doc <file>:<prefix> --agent claude-code
 ```
 
-(from a catalyst checkout, `task catalyst -- --project <target root> init
-...` runs the same from source; `task build:cli` builds `dist/catalyst.pyz`).
-The criterion goes to `$HOME/.catalyst/projects/<name>/criterion` with its
-own runtime, and `catalyst.toml` is the only file added to the project; a
-`.criterion` holding only the deployment ledger (`.ledger/`) is moved into
-the criterion. Add
-`--module-dir <dir>` when the module is not checked out next to the project
-or catalyst as `catalyst-<module-id>`, and one `--rule-doc` per rule
-document. Once per machine, `catalyst agent install claude-code` wires
-Claude Code at user level (the `catalyst mcp` server, the Stop hook and a
-silent session-start hook; `agents/claude-code/plugin` is the same as a
-plugin) — nothing goes into
-the project. Then carry on with the judgment steps of `BOOTSTRAP.md` §2.
+Add one `--rule-doc` per rule document, and `--module-dir <dir>` when the
+module is not checked out next to the project or catalyst as
+`catalyst-<module-id>`. From a catalyst checkout, `task catalyst -- --project
+<target root> init ...` runs the same from source (`task build:cli` builds
+`dist/catalyst.pyz`). Once per machine, `catalyst agent install claude-code`
+wires Claude Code at user level (`agents/claude-code/plugin` is the same as a
+plugin); nothing goes into the project.
 
-Capabilities you have (use them per `BOOTSTRAP.md §1`):
+## What Claude Code adds
 
-- **Sub-agents:** use `Agent` calls with `run_in_background: true`, launched in
-  the same message so they run in parallel, `subagent_type: general-purpose`,
-  and `model: opus` for the long reading passes in `ANALYSIS-PLAYBOOK.md`.
-- **Persistent memory:** record the deployment target note there.
-- **Slash commands:** the commands of `CODE-OF-CONDUCT.md` §4 (the
-  deployed copy of `framework/kernel/rules-of-development.template.md` §4,
-  with the active module's `code-of-conduct.module.md` §4 inserted at its
-  end — the canonical, complete list; never hand-maintain a shortlist
-  elsewhere) reach you as the prompts of the user-level `catalyst mcp`
-  server: `/check-rules` is `/catalyst:check-rules`. Each returns the
-  command's `catalyst spec <name>`, read at runtime, so it stays correct
-  across a `/sync-framework`. Never write command files into a project;
-  `catalyst sync apply` retires the unedited ones older versions wrote.
-  This repository keeps only `.claude/commands/dogfood.md`
+- **Sub-agents:** for the long reading passes in `ANALYSIS-PLAYBOOK.md`,
+  launch `Agent` calls in one message with `run_in_background: true`,
+  `subagent_type: general-purpose` and `model: opus`.
+- **Persistent memory:** keep the deployment note
+  (`INSTANTIATION-GUIDE.md` §6) there.
+- **Slash commands:** the commands of the project's `CODE-OF-CONDUCT.md` §4
+  are the user-level `catalyst mcp` server's prompts: `/check-rules` is
+  `/catalyst:check-rules`. Never write command files into a project. This
+  repository keeps only `.claude/commands/dogfood.md`
   (catalyst-development-only).
-- **Taskfiles:** `catalyst init` composes `Taskfile.common.yml` **inside
-  the criterion** from
-  `framework/kernel/templates/Taskfile.common.template.yml` plus the
-  module's `Taskfile.module.yml` — one task per entry in
-  `CODE-OF-CONDUCT.md` §4, same canonical-list rule as slash commands
-  (`scripts/check_command_parity.py` checks it). Each task is
-  a thin `{{.AGENT_CMD}} "/<name> {{.CLI_ARGS}}"` dispatch run from the
-  caller's directory. Never create or edit the project's own
-  `Taskfile.yml`: `catalyst task <name> -- <args>` runs a common task from
-  the project's root, and `catalyst task` lists them.
-- **Hooks:** `catalyst agent install claude-code` registers
-  `catalyst hook stop` as the user-level Stop hook (it exits `0` outside a
-  deployment) and `catalyst hook start --quiet` as the session-start hook,
-  which records what the check already fails on so the Stop hook blocks
-  only on what the session breaks (ADR-002); the server's instructions
-  carry the invariants. You do not
-  need to simulate these; the harness runs them. Never add catalyst hooks
-  to a project's `.claude/settings.json`.
+- **Tasks:** `catalyst task <name> -- <args>` runs a command's common task
+  from the project's root, and `catalyst task` lists them. Never create or
+  edit the project's own `Taskfile.yml`.
+- **Hooks:** the harness runs `catalyst hook start --quiet` at session start
+  and `catalyst hook stop` as the Stop hook, which blocks only on what this
+  session broke (ADR-002). Do not simulate them, and never add catalyst
+  hooks to a project's `.claude/settings.json`.
 
 Everything else: `BOOTSTRAP.md`.
