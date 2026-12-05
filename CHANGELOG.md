@@ -6,6 +6,21 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.131.0 — 2026-12-05
+
+- Fixed: `catalyst gate --protect` no longer forces a pull request's branch to hold the protected branch's tip
+  (BUG-000076). Requiring an up-to-date branch is off by default; `--up-to-date` opts in (GitHub `strict`, Forgejo
+  `block_on_outdated_branch`; on GitLab the project's merge method decides, and the plan says so).
+- Added: catalyst's own CI runs `catalyst gate` on every pull request as the `catalyst-gate` job, the status check
+  `catalyst gate --protect` makes required. It clones the criterion with the read-only deploy key and fails rather
+  than skipping without it.
+- Changed: the identity core is vendored from catalyst-users 0.12.0; `provision_roles` gains keyword-only `exact`,
+  `plan` and `criterion` arguments that catalyst does not pass, so its behaviour is unchanged.
+- Fixed: the membership ledger's at-rest test decodes the stored ciphertext before looking for plaintext
+  (BUG-000072).
+- Changed: `AGENTS.md`, `CLAUDE.md`, `QWEN.md` and `.github/copilot-instructions.md` rewritten by the
+  instruction-files guide, with a test for `AGENTS.md`'s agent table.
+
 ## 0.130.0 — 2026-12-03
 
 - Changed: each role belongs to its owner (REQ-000134, fw-IDENTITY-000020; fw-IDENTITY-000014 and -000017 amended,
