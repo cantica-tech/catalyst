@@ -121,9 +121,31 @@ def test_github_protects_a_branch_after_saying_what_it_will_send():
     assert plan.startswith("PUT repos/o/r/branches/criterion/protection:\n") and not rec.calls
     assert json.loads(plan.split("\n", 1)[1]) == github.protection_payload("catalyst")
     assert gh.protect("criterion", "catalyst") == (
-        "protected o/r:criterion — pull requests required, status check 'catalyst' required"
+        "protected o/r:criterion — pull requests required, status check 'catalyst' required, branches up to date"
     )
-    assert rec.calls[0][2]["required_status_checks"]["contexts"] == ["catalyst"]
+    assert rec.calls[0][2]["required_status_checks"] == {"strict": True, "contexts": ["catalyst"]}
+
+
+def test_each_provider_requires_an_up_to_date_branch_only_when_asked():
+    """BUG-000076: whether a pull request's branch must hold the protected branch's tip is the caller's choice."""
+    from catalyst.providers.forgejo import protection
+    from catalyst.providers.gitlab import UP_TO_DATE_ELSEWHERE
+
+    assert github.protection_payload("c", up_to_date=False)["required_status_checks"] == {
+        "strict": False,
+        "contexts": ["c"],
+    }
+    gh, rec = provider({("PUT", "/branches/main/protection"): (200, {})})
+    assert '"strict": false' in gh.protection_plan("main", "c", up_to_date=False)
+    assert gh.protect("main", "c", up_to_date=False).endswith("status check 'c' required")
+    assert rec.calls[0][2]["required_status_checks"]["strict"] is False
+
+    assert protection("main", "c", up_to_date=False)["block_on_outdated_branch"] is False
+    assert protection("main", "c")["block_on_outdated_branch"] is True
+
+    gl, _ = gitlab({})
+    assert UP_TO_DATE_ELSEWHERE in gl.protection_plan("main", "c", up_to_date=True)
+    assert UP_TO_DATE_ELSEWHERE not in gl.protection_plan("main", "c", up_to_date=False)
 
 
 def test_a_refusal_names_the_request_and_what_github_said():

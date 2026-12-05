@@ -39,6 +39,11 @@ CAPABILITIES = (PULL_REQUESTS, REVIEWS, REQUIRED_CHECKS, MERGE, BRANCH_PROTECTIO
 GROUPS = ("full", "review", "plain")
 
 
+def protected_with(check: str, up_to_date: bool) -> str:
+    """What a branch protected by `Provider.protect` requires now, as the providers report it."""
+    return f"pull requests required, status check '{check}' required" + (", branches up to date" if up_to_date else "")
+
+
 class ProviderError(Exception):
     """A provider's call failed: the host refused it, could not be reached, or its tool is missing."""
 
@@ -118,12 +123,13 @@ class Provider:
         raise CapabilityError(self.name, MERGE)
 
     # protection, archiving
-    def protection_plan(self, branch: str, check: str) -> str:
+    def protection_plan(self, branch: str, check: str, up_to_date: bool = True) -> str:
         """What `protect` would do, for the owner's yes (L3)."""
         raise CapabilityError(self.name, BRANCH_PROTECTION)
 
-    def protect(self, branch: str, check: str) -> str:
-        """Protect `branch`: pull requests and the status check `check` required, no force push or deletion."""
+    def protect(self, branch: str, check: str, up_to_date: bool = True) -> str:
+        """Protect `branch`: pull requests and the status check `check` required, no force push or deletion; with
+        `up_to_date`, a pull request's branch must also hold the protected branch's tip before it merges."""
         raise CapabilityError(self.name, BRANCH_PROTECTION)
 
     def archive(self) -> str:

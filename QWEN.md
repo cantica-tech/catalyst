@@ -25,8 +25,9 @@ Once per machine, at user level, never in the project:
   runs `catalyst hook start --format json` and `Stop` runs `catalyst hook
   stop` (exit 2 keeps the turn going while the check fails on what the
   session broke).
-- `catalyst open --agent qwen` records Qwen Code as this user's agent
-  for a project.
+- `catalyst open --agent qwen` records Qwen Code as this user's agent for
+  a project, so `catalyst task` dispatches to `qwen -p`; `catalyst agent
+  run` has no Qwen adapter yet.
 
 Never write a `QWEN.md` or `.qwen/` settings into a deployed project: the
 project holds `catalyst.toml` and nothing else of catalyst (law L5).

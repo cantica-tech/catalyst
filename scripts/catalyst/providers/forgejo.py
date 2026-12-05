@@ -22,6 +22,7 @@ from catalyst.providers import (
     Merged,
     Opened,
     ProviderError,
+    protected_with,
 )
 from catalyst.providers.rest import Hosted, Rest, combine, env_token, quote, remote_parts
 
@@ -42,9 +43,9 @@ def repo_of(url: str, host: str = CLOUD) -> str | None:
     return parts[2]
 
 
-def protection(branch: str, check: str) -> dict:
+def protection(branch: str, check: str, up_to_date: bool = True) -> dict:
     """The branch protection rule catalyst asks for: no direct push or force push, the status check `check`
-    required and the branch up to date, no minimum approvals (reviews are the landing policy's, design 33). A
+    required (and, with `up_to_date`, a pull request's branch up to date), no minimum approvals (reviews are the landing policy's, design 33). A
     protected branch cannot be deleted. `enable_force_push` is read by newer servers only; on Forgejo 11 (checked
     live, 2026-11-22) a branch closed to pushes refuses force pushes with them."""
     return {
@@ -55,7 +56,7 @@ def protection(branch: str, check: str) -> dict:
         "enable_status_check": True,
         "status_check_contexts": [check],
         "required_approvals": 0,
-        "block_on_outdated_branch": True,
+        "block_on_outdated_branch": up_to_date,
     }
 
 
@@ -153,20 +154,20 @@ class Forgejo(Hosted):
         self.call("POST", f"/pulls/{number}/merge", {"Do": "merge", "head_commit_id": head})
 
     # protection, archiving
-    def protection_plan(self, branch: str, check: str) -> str:
+    def protection_plan(self, branch: str, check: str, up_to_date: bool = True) -> str:
         """The request `protect` sends (a `PATCH` instead when the branch has a rule already)."""
-        return f"POST {self.endpoint('/branch_protections')}:\n{json.dumps(protection(branch, check))}"
+        return f"POST {self.endpoint('/branch_protections')}:\n{json.dumps(protection(branch, check, up_to_date))}"
 
-    def protect(self, branch: str, check: str) -> str:
+    def protect(self, branch: str, check: str, up_to_date: bool = True) -> str:
         """Protect `branch` (`protection`): a rule it has already is updated, never doubled."""
         rule = f"/branch_protections/{quote(branch)}"
-        body = protection(branch, check)
+        body = protection(branch, check, up_to_date)
         already = self.call("GET", rule, ok=(404,))
         if isinstance(already, dict) and already.get("rule_name", already.get("branch_name")):
             self.call("PATCH", rule, body)
         else:
             self.call("POST", "/branch_protections", body)
-        return f"protected {self.repo}:{branch} — pull requests required, status check '{check}' required"
+        return f"protected {self.repo}:{branch} — {protected_with(check, up_to_date)}"
 
     def archive(self) -> str:
         """Archive the repository, read only."""

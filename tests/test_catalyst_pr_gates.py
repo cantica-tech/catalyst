@@ -229,7 +229,14 @@ def test_protect_makes_the_gate_a_required_check_after_the_owners_yes(project, m
     assert main(["--project", str(project), "gate", "--protect"]) == 3  # the preview: nothing sent
     said = capsys.readouterr().out
     assert "protect the product's main on github (git@github.com:o/r.git)" in said and "'catalyst-gate'" in said
+    assert "need not hold its tip (--up-to-date to require it)" in said and '"strict": false' in said
     assert rec.calls == []
     assert main(["--project", str(project), "gate", "--protect", "--yes"]) == 0
-    assert "status check 'catalyst-gate' required" in capsys.readouterr().out
-    assert rec.calls[0][2]["required_status_checks"]["contexts"] == [pr_gates.GATE_CHECK]
+    assert capsys.readouterr().out.strip().endswith("status check 'catalyst-gate' required")
+    # BUG-000076: an up-to-date branch is not required unless asked for
+    assert rec.calls[0][2]["required_status_checks"] == {"strict": False, "contexts": [pr_gates.GATE_CHECK]}
+    assert main(["--project", str(project), "gate", "--protect", "--up-to-date"]) == 3
+    assert "must hold its tip (--up-to-date)" in capsys.readouterr().out
+    assert main(["--project", str(project), "gate", "--protect", "--up-to-date", "--yes"]) == 0
+    assert capsys.readouterr().out.strip().endswith("branches up to date")
+    assert rec.calls[-1][2]["required_status_checks"]["strict"] is True
