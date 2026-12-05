@@ -106,8 +106,13 @@ def test_the_ledger_is_encrypted_chained_and_signed(opened):
     assert entries[0]["prev"] == "" and entries[1]["prev"] == heads[0] and ledger.head() == heads[1]
     with sqlite3.connect(app.db) as c:
         raw = b"".join(str(v).encode() for row in c.execute("SELECT * FROM ledger") for v in row)
+        sealed = b"".join(base64.b64decode(ct) for (ct,) in c.execute("SELECT ct FROM ledger"))
         meta = dict(c.execute("SELECT key, value FROM meta").fetchall())
-    assert b"bob" not in raw and b"ann" not in raw and b"joins" not in raw  # nothing readable at rest
+    # Nothing readable at rest. An entry is sealed as JSON, so its values in clear would be quoted: looked for in
+    # the decoded sealed bytes (a leak stored base64 would hide from the column's text) and in every column as
+    # stored. A quote never occurs in base64, where a bare `bob` may by chance (BUG-000072-yCNjAMXO).
+    for word in ("bob", "ann", "joins"):
+        assert f'"{word}"'.encode() not in sealed and f'"{word}"'.encode() not in raw
     key = (app.db.parent / "master.key").read_text().strip()
     assert meta["members.key_command"].endswith("show_key.py") and key not in json.dumps(meta)  # the key is not stored
     assert ledger.members() == {"ann", "bob"}

@@ -122,7 +122,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst badge` | a README badge: an SVG of check's result or of the rules in use | `--metric`, `--out` |
 | `catalyst unrecorded <range>` | commits whose product changes the journal does not record | `--json`, `--strict` |
 | `catalyst trace <range>` | check that every commit in a range cites an artifact or rule ID | `--pattern-only` |
-| `catalyst gate <range>` | pull requests as gates: fail a range of commits that break the block rules (fw-STRUCTURE-000031) | `--as`, `--branch`, `--decline`, `--from-provider`, `--intent`, `--json`, `--proposals`, `--protect`, `--rules`, `--yes` |
+| `catalyst gate <range>` | pull requests as gates: fail a range of commits that break the block rules (fw-STRUCTURE-000031) | `--as`, `--branch`, `--decline`, `--from-provider`, `--intent`, `--json`, `--proposals`, `--protect`, `--rules`, `--up-to-date`, `--yes` |
 | `catalyst recompose` | merge kernel/module template changes into the deployed documents, keeping local edits (three-way) | `--base-kernel`, `--base-module`, `--check`, `--force`, `--kernel`, `--module-dir` |
 | `catalyst spec <command> <part>` | print only what one command needs from CODE-OF-CONDUCT §4 | `--budget`, `--general`, `--json` |
 | `catalyst id next <prefix>` | next <PREFIX>-NNNNNN-<userid> for an entity type | `--as`, `--count`, `--json`, `--peek` |
@@ -805,13 +805,18 @@ lacks, is left out. The inbox and `check` never call the provider.
 `--proposals --json` prints `spec/gate-proposals.schema.json`; the inbox
 lists the same moves (kind `merge-proposal`).
 
-`--protect [--branch <b>] [--yes]` makes the gate a required check: through
-the product repository's provider (`origin`'s: GitHub, GitLab, Forgejo), it
-protects the main branch (`--branch`, else the one `--proposals` reads),
-with pull requests and the status check `catalyst-gate` required. Without
-`--yes` it prints what it would send and exits `3` (INV-4); a provider that
-cannot protect a branch is named and nothing happens. On GitLab the whole
-pipeline must succeed, as the provider says. catalyst writes no CI job into
+`--protect [--branch <b>] [--up-to-date] [--yes]` makes the gate a required
+check: through the product repository's provider (`origin`'s: GitHub,
+GitLab, Forgejo), it protects the main branch (`--branch`, else the one
+`--proposals` reads), with pull requests and the status check
+`catalyst-gate` required. A pull request's branch need not hold the
+protected branch's tip, so a development branch that never takes main's
+merges back still merges; `--up-to-date` requires it (GitHub's strict mode,
+Forgejo's outdated-branch block; on GitLab the project's merge method
+decides it, as the preview says). Without `--yes` it prints what it would
+send and exits `3` (INV-4); a provider that cannot protect a branch is
+named and nothing happens. On GitLab the whole pipeline must succeed, as
+the provider says. catalyst writes no CI job into
 the project (L5): the project's own CI reports the check, a job named
 `catalyst-gate` that fetches the history (as `trace`'s CI does), readies
 the criterion (`catalyst open`) and runs, for a pull request,
@@ -2551,6 +2556,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--proposals` | list the moves merges on the main branch propose (gate ii) |
 |  | `--decline` | the artifact's owner declines the move a merge proposes for it, journaled (L4) |
 |  | `--protect` | make the gate a required check (catalyst-gate) on the product's main branch, through its provider |
+|  | `--up-to-date` | --protect: also require a pull request's branch to hold the protected branch's tip (off by default) |
 |  | `--branch` `BRANCH` | --proposals, --decline, --protect: the product branch (default: the main one) |
 |  | `--yes` | --protect: the user agreed (INV-4) |
 |  | `--from-provider` | --proposals, --decline: also the pull requests the product's provider lists as merged (squash, rebase) |

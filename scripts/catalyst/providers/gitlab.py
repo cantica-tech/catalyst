@@ -88,6 +88,13 @@ class GlabCall:
         return (int(m.group(1) or m.group(2)) if m else 0), data
 
 
+#: What GitLab's `protect` says when asked for an up-to-date branch it cannot require through a protection.
+UP_TO_DATE_ELSEWHERE = (
+    "(GitLab cannot require an up-to-date branch through its protection: set the project's merge method to "
+    "fast-forward or semi-linear for that)"
+)
+
+
 class GitLab(Hosted):
     """One GitLab project, reached through `call` (a token's `Rest`, or a `GlabCall`)."""
 
@@ -185,12 +192,15 @@ class GitLab(Hosted):
             ),
         ]
 
-    def protection_plan(self, branch: str, check: str) -> str:
-        """The requests `protect` sends, and that GitLab requires the whole pipeline rather than `check` alone."""
+    def protection_plan(self, branch: str, check: str, up_to_date: bool = True) -> str:
+        """The requests `protect` sends, and that GitLab requires the whole pipeline rather than `check` alone. A
+        branch's protection cannot require an up-to-date branch on GitLab (the project's merge method does), so
+        `up_to_date` is said, never silently dropped."""
         lines = [f"{m} {self.endpoint(p)}:\n{json.dumps(b)}" for m, p, b in self._protection(branch)]
-        return "\n".join(lines) + f"\n(GitLab requires the whole pipeline to succeed, not the check {check!r} alone)"
+        plan = "\n".join(lines) + f"\n(GitLab requires the whole pipeline to succeed, not the check {check!r} alone)"
+        return plan + (f"\n{UP_TO_DATE_ELSEWHERE}" if up_to_date else "")
 
-    def protect(self, branch: str, check: str) -> str:
+    def protect(self, branch: str, check: str, up_to_date: bool = True) -> str:
         """Protect `branch`: merges only through merge requests whose pipeline succeeded, pushes by maintainers
         only, no force push; GitLab's protected branches cannot be deleted. A branch protected already is
         protected anew with these settings."""
@@ -201,10 +211,11 @@ class GitLab(Hosted):
                 if isinstance(already, dict) and already.get("name"):
                     self.call("DELETE", protected)
             self.call(method, path, body)
-        return (
+        said = (
             f"protected {self.repo}:{branch} — merge requests required, the pipeline must succeed "
             f"(GitLab requires the whole pipeline, not the check {check!r} alone)"
         )
+        return said + (f"\n{UP_TO_DATE_ELSEWHERE}" if up_to_date else "")
 
     def archive(self) -> str:
         """Archive the project, read only."""
