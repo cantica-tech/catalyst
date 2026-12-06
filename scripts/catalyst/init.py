@@ -59,6 +59,96 @@ def local_modules(project: Path) -> dict[str, Path]:
     return found
 
 
+#: The three pull-request gates of design 35 §4, by key: (its flag, how the proposal names it).
+GATES = {
+    "criterion_prs": ("--gate-criterion-prs", "gate (i)   the criterion's changes land through pull requests"),
+    "merge_moves": ("--gate-merge-moves", "gate (ii)  a merged product pull request proposes status moves"),
+    "merge_checks": ("--gate-merge-checks", "gate (iii) `catalyst gate` checks product pull requests"),
+}
+
+
+@dataclass
+class Chosen:
+    """One choice of the install proposal: its value and where it came from (a flag, the profile, a URL, a
+    default), so the proposal says why (L10)."""
+
+    value: object
+    source: str
+
+
+@dataclass
+class Choices:
+    """The repository providers and the gates `init` proposes and records (design 35 §3 to §4, REQ-000125
+    Requirement 3). A provider's value is (kind, REST root), kind None when it is left to the remote's URL."""
+
+    product: Chosen
+    criterion: Chosen
+    gates: dict[str, Chosen]
+
+
+def choose(
+    project: Path,
+    provider: str | None = None,
+    provider_api: str | None = None,
+    criterion_provider: str | None = None,
+    criterion_provider_api: str | None = None,
+    gates: dict[str, bool | None] | None = None,
+    machine: dict | None = None,
+) -> Choices:
+    """Resolve the install's providers and gates: a flag wins; else `origin`'s URL when it names a public host;
+    else the machine profile's default (`catalyst setup`); else the URL's plain git, or nothing yet. The criterion
+    takes the product's unless named. A gate is on unless its flag turns it off."""
+    from catalyst import profile, providers
+
+    for kind in (provider, criterion_provider):
+        if kind and kind not in providers.KINDS:
+            raise InitError(f"provider {kind!r}: one of {', '.join(providers.KINDS)}")
+    machine = profile.read() if machine is None else machine
+    if provider:
+        product = Chosen((provider, provider_api), "--provider")
+    else:
+        origin = proc.git(project, "remote", "get-url", "origin")
+        url = origin.stdout.strip() if origin.returncode == 0 else ""
+        detected = providers.detect(url) if url else None
+        default = profile.provider_for(machine)
+        if detected and detected != "git":
+            product = Chosen((detected, provider_api), "origin's URL")
+        elif default[0]:
+            product = Chosen((default[0], provider_api or default[1]), f"profile: repository = {machine['repository']}")
+        elif detected:
+            product = Chosen(("git", None), "origin's URL: no public host")
+        else:
+            product = Chosen((None, provider_api), "not recorded: read from origin's URL once it has one")
+    if criterion_provider:
+        criterion = Chosen((criterion_provider, criterion_provider_api), "--criterion-provider")
+    else:
+        kind, api = product.value  # type: ignore[misc]
+        criterion = Chosen((kind, criterion_provider_api or api), "as the product's")
+    chosen = {
+        key: Chosen(True, "default") if (gates or {}).get(key) is None else Chosen(bool(gates[key]), flag)
+        for key, (flag, _) in GATES.items()
+    }
+    return Choices(product, criterion, chosen)
+
+
+def describe(choices: Choices) -> list[str]:
+    """The proposal's lines for the providers and the gates, each with where it came from."""
+
+    def provider_text(chosen: Chosen) -> str:
+        kind, api = chosen.value  # type: ignore[misc]
+        what = (kind or "from the remote's URL") + (f" at {api}" if api else "")
+        return f"{what}  ({chosen.source})"
+
+    lines = [
+        f"product provider    {provider_text(choices.product)}",
+        f"criterion provider  {provider_text(choices.criterion)}",
+    ]
+    for key, (_, label) in GATES.items():
+        g = choices.gates[key]
+        lines.append(f"{label}: {'on' if g.value else 'off'}  ({g.source})")
+    return lines
+
+
 @dataclass
 class InitRequest:
     project: Path
@@ -78,6 +168,9 @@ class InitRequest:
     # who to sign as, when named (`--user`, `--git-username`); None: whoever the provider verifies, so a git
     # name that differs from the provider's never refuses the install (BUG-000040)
     verify_as: str | None = None
+    # the repository providers and gates chosen at install (REQ-000125 Requirement 3); None: nothing recorded,
+    # every gate on (today's behaviour)
+    choices: Choices | None = None
     # a single-user criterion (fw-IDENTITY-000016): `duke`, `duchess` or `jōshi`; its one person is this machine's
     # local account, verified by the operating system, with no catalyst-users at all
     mode: str | None = None
@@ -669,6 +762,16 @@ def _install(req: InitRequest, created: list[Path]) -> list[str]:
         encoding="utf-8",
     )
     pointer["journal_since"] = head.stdout.strip() if head.returncode == 0 else ""
+    gate_files = []
+    if req.choices is not None:
+        for side, chosen in (("product", req.choices.product), ("criterion", req.choices.criterion)):
+            kind, api = chosen.value  # type: ignore[misc]
+            if kind:
+                pointer[f"{side}_provider"] = kind
+            if api:
+                pointer[f"{side}_provider_api"] = api
+        gate_files, said = _write_gates(root, manifest, req.choices)
+        steps.extend(said)
     import project_file
 
     pointer_path = project / (project_file.NAME if home_store else f"{req.name}.catalyst")
@@ -751,6 +854,7 @@ def _install(req: InitRequest, created: list[Path]) -> list[str]:
                 str(root / "rules" / "Rules-of-Rules.md"),
                 str(root / provider.POINTER),
                 str(root / provider.SIGNERS),
+                *(str(f) for f in gate_files),
             ],
             actor=installer.username,
             allow_unchanged=True,
@@ -780,6 +884,44 @@ PRODUCT_GIT_NOTICE = (
     "note: wrote the journaled product files' blobs into the product repository's .git, "
     "kept by the ref refs/catalyst/journal (no commit, no branch, nothing pushed)"
 )
+
+
+def _write_gates(root: Path, manifest, choices: Choices) -> tuple[list[Path], list[str]]:
+    """Write what turns a gate off; a gate on writes nothing (no file is today's behaviour). Gate (i) off: the
+    `standard` landing policy with `pull_requests: false`, the batch landing after the check alone. Gates (ii) and
+    (iii) off: the installed module's default `propose` / `block` rule ids in `IAM/gates.json` `pull_requests.off`
+    (a module installed later contributes its own, on)."""
+    from catalyst import landing
+
+    files: list[Path] = []
+    said: list[str] = []
+    on = {key: bool(c.value) for key, c in choices.gates.items()}
+    if not on["criterion_prs"]:
+        policy = landing.policy(landing.DEFAULT_POLICY)
+        policy["pull_requests"] = False
+        path = root / landing.LANDING
+        _write(path, json.dumps(policy, indent=2, ensure_ascii=False))
+        files.append(path)
+        said.append(f"gate (i) off: wrote {landing.LANDING.as_posix()} (standard policy, `pull_requests: false`)")
+    declared = getattr(manifest, "pull_requests", None) or {}
+    off = [
+        str(rule["id"])
+        for key, kind in (("merge_moves", "propose"), ("merge_checks", "block"))
+        if not on[key]
+        for rule in declared.get(kind) or []
+        if isinstance(rule, dict) and rule.get("id")
+    ]
+    for key, kind, n in (("merge_moves", "propose", "ii"), ("merge_checks", "block", "iii")):
+        if not on[key] and not (declared.get(kind) or []):
+            said.append(f"gate ({n}) off: no module default `{kind}` rule to turn off")
+    if off:
+        from catalyst.gates import GATES as GATES_FILE
+
+        path = root / GATES_FILE
+        _write(path, json.dumps({"pull_requests": {"off": off}}, indent=2, ensure_ascii=False))
+        files.append(path)
+        said.append(f"gates off: wrote {GATES_FILE.as_posix()} pull_requests.off = {', '.join(off)}")
+    return files, said
 
 
 def _is_repo(path: Path) -> bool:

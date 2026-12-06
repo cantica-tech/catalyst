@@ -28,9 +28,11 @@ guide is the judgment it leaves to the agent. Work it from
    - The agent (`--agent <id>`), and optionally where tests live
      (`--test-locations`; on the greenfield path, from the testing
      decision, §3).
-4. **Run `catalyst init`** from the project root. It refuses where catalyst
-   is already installed, commits nothing in the project, and adds only
-   `catalyst.toml` to it.
+   - The repository providers and pull-request gates (`CLI.md` `init`).
+4. **Run `catalyst init`** from the project root: it exits `3` with its
+   proposal; show it, and re-run with `--yes` once the user agrees. It
+   refuses where catalyst is already installed, commits nothing in the
+   project, and adds only `catalyst.toml` to it.
 5. **Wire the agent**, once per machine: `catalyst agent install <agent>`
    (user level only). Never write command files, hooks or a `Taskfile.yml`
    into the project; `catalyst task <command>` runs the criterion's tasks.

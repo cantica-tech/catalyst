@@ -3179,6 +3179,45 @@ def cmd_init(args) -> int:
         return _init(args, kernel)
 
 
+def _on_off(value: str | None) -> bool | None:
+    """A gate flag's `on` / `off`, None when not given."""
+    return None if value is None else value == "on"
+
+
+def cmd_setup(args) -> int:
+    """`catalyst setup`: the machine's repository provider, as the profile's default (design 35 §3); the local
+    choice starts Forgejo in Docker. Checks first, proposes what is missing (exit 3), applies it with --yes."""
+    from catalyst import setup
+    from catalyst.local_server import LocalServerError
+    from catalyst.profile import ProfileError
+
+    try:
+        found = setup.plan(args.repository)
+    except setup.SetupError as exc:
+        print(f"catalyst setup: {exc}\n{setup.MENU}")
+        return NEEDS_ASSENT
+    except (ProfileError, LocalServerError) as exc:
+        print(f"catalyst setup: {exc}", file=sys.stderr)
+        return 1
+    if not found.actions:
+        print(setup.status_line(found))
+        return 0
+    preview = "catalyst setup — proposed (re-run with --yes to apply):\n" + "\n".join(f"  {a}" for a in found.actions)
+    if not _assented(args, preview, ask="Apply?", act="setting up this machine"):
+        return NEEDS_ASSENT
+    try:
+        done = setup.apply(found)
+    except LocalServerError as exc:
+        print(f"catalyst setup: {exc}", file=sys.stderr)
+        return 1
+    for line in done:
+        print(f"- {line}")
+    print(setup.status_line(found))
+    if found.start_server:
+        print(setup.NEXT_LOCAL)
+    return 0
+
+
 def _init(args, kernel: Path) -> int:
     from catalyst.init import InitError, InitRequest, git_user_name, init, local_modules
 
@@ -3210,6 +3249,36 @@ def _init(args, kernel: Path) -> int:
     for spec in args.rule_doc or []:
         doc, _, prefix = spec.partition(":")
         docs.append((doc if doc.endswith(".md") else doc + ".md", prefix or "br"))
+    from catalyst.init import choose, describe
+    from catalyst.profile import ProfileError
+
+    try:  # the providers and the gates, proposed before anything is written (REQ-000125 Requirement 3)
+        choices = choose(
+            project,
+            provider=args.provider,
+            provider_api=args.provider_api,
+            criterion_provider=args.criterion_provider,
+            criterion_provider_api=args.criterion_provider_api,
+            gates={
+                "criterion_prs": _on_off(args.gate_criterion_prs),
+                "merge_moves": _on_off(args.gate_merge_moves),
+                "merge_checks": _on_off(args.gate_merge_checks),
+            },
+        )
+    except (InitError, ProfileError) as exc:
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    proposal = "\n".join(
+        [
+            "catalyst init — proposed (re-run with --yes to apply):",
+            f"  name                {args.name}",
+            f"  module              {args.module or 'none (`catalyst module install` later)'}",
+            f"  user                {user}",
+            *(f"  {line}" for line in describe(choices)),
+        ]
+    )
+    if not _assented(args, proposal, ask="Install?", act="installing catalyst"):
+        return NEEDS_ASSENT
     try:
         steps = init(
             InitRequest(
@@ -3229,6 +3298,7 @@ def _init(args, kernel: Path) -> int:
                 runtime=not args.no_runtime,
                 identity=None if args.mode else _identity_doc(args),
                 mode=args.mode,
+                choices=choices,
             )
         )
     except InitError as exc:
@@ -3547,7 +3617,37 @@ def build_parser() -> argparse.ArgumentParser:
         help="single-user (fw-IDENTITY-000016): this machine's local account is the one person, the jōshi, with "
         "every right; no catalyst-users",
     )
+    p.add_argument(
+        "--provider",
+        choices=["github", "gitlab", "forgejo", "git"],
+        help="the product repository's provider, recorded in catalyst.toml (default: origin's public host, else "
+        "the profile's `catalyst setup` choice)",
+    )
+    p.add_argument("--provider-api", help="a self-hosted product provider's REST root (`<server>/api/v1`)")
+    p.add_argument(
+        "--criterion-provider",
+        choices=["github", "gitlab", "forgejo", "git"],
+        help="the criterion repository's provider (default: the product's)",
+    )
+    p.add_argument("--criterion-provider-api", help="a self-hosted criterion provider's REST root")
+    for flag, what in (
+        ("--gate-criterion-prs", "gate (i): the criterion's changes land through pull requests"),
+        ("--gate-merge-moves", "gate (ii): a merged product pull request proposes status moves"),
+        ("--gate-merge-checks", "gate (iii): `catalyst gate` checks product pull requests"),
+    ):
+        p.add_argument(flag, choices=["on", "off"], help=f"{what} (default: on)")
+    p.add_argument("--yes", action="store_true", help="apply the proposal (without it: printed, exit 3)")
     p.set_defaults(func=cmd_init)
+
+    p = sub.add_parser("setup", help="ready this machine: the repository provider init proposes (design 35 §3)")
+    p.add_argument(
+        "--repository",
+        choices=["hosted", "local", "git"],
+        help="hosted (read from each remote's URL), local (Forgejo in Docker here) or git (plain git); default: "
+        "the profile's",
+    )
+    p.add_argument("--yes", action="store_true", help="apply what is missing (without it: printed, exit 3)")
+    p.set_defaults(func=cmd_setup)
 
     p = sub.add_parser("check", help="run every check: structure, chain, journal, indexes")
     p.add_argument("--strict", action="store_true", help="treat warnings as errors")

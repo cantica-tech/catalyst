@@ -6,6 +6,24 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.132.0 — unreleased
+
+- Added: the repository provider and the three pull-request gates are chosen at install (REQ-000125 Requirement 3,
+  STEP-000177, design 35 §3–§4). `catalyst init --provider`/`--provider-api` and `--criterion-provider`/
+  `--criterion-provider-api` name the product's and the criterion's providers, recorded in `catalyst.toml`
+  (`product_provider`, `product_provider_api`, `criterion_provider`, `criterion_provider_api`). The default is
+  `origin`'s public host, else the machine profile's choice, else plain git. catalyst then reaches the provider
+  `catalyst.toml` names, so a self-hosted server works. `--gate-criterion-prs`, `--gate-merge-moves` and
+  `--gate-merge-checks` (`on`/`off`, on by default) turn a gate off: gate (i) writes `IAM/landing.json` with
+  `pull_requests: false`, and gates (ii) and (iii) list the module's default rule ids in `IAM/gates.json`
+  `pull_requests.off`.
+- Changed: `catalyst init` proposes before it installs. Without `--yes` it prints the proposal (the project, the
+  module, the installer, the providers and each gate, with where each came from) and exits `3`. A script or CI that
+  ran `init` adds `--yes`.
+- Added: `catalyst setup [--repository hosted|local|git] [--yes]` readies the machine's repository provider as the
+  default `init` proposes, in `$CATALYST_HOME/profile.toml`. `local` starts Forgejo 17.0.2 in Docker
+  (`catalyst-forgejo`, port 3000); it is idempotent. The other parts of design 34's `setup` are REQ-000123's.
+
 ## 0.131.0 — 2026-12-05
 
 - Fixed: `catalyst gate --protect` no longer forces a pull request's branch to hold the protected branch's tip

@@ -111,7 +111,8 @@ Every command and its options, from the CLI itself; the sections below describe 
 | Command | What it does | Options |
 |---|---|---|
 | `catalyst validate` | validate the traceability chain against the ETDs | `--json`, `--strict` |
-| `catalyst init` | install catalyst into this project (explicit only, INV-2) | `--agent`, `--at`, `--catalyst-client`, `--git-username`, `--identity-client`, `--identity-issuer`, `--kernel`, `--mode`, `--module`, `--module-dir`, `--name`, `--no-module`, `--no-runtime`, `--rule-doc`, `--test-locations`, `--user`, `--userid` |
+| `catalyst init` | install catalyst into this project (explicit only, INV-2) | `--agent`, `--at`, `--catalyst-client`, `--criterion-provider`, `--criterion-provider-api`, `--gate-criterion-prs`, `--gate-merge-checks`, `--gate-merge-moves`, `--git-username`, `--identity-client`, `--identity-issuer`, `--kernel`, `--mode`, `--module`, `--module-dir`, `--name`, `--no-module`, `--no-runtime`, `--provider`, `--provider-api`, `--rule-doc`, `--test-locations`, `--user`, `--userid`, `--yes` |
+| `catalyst setup` | ready this machine: the repository provider init proposes (design 35 §3) | `--repository`, `--yes` |
 | `catalyst check` | run every check: structure, chain, journal, indexes | `--json`, `--strict` |
 | `catalyst hook stop` | end-of-turn hook: block the stop with the failures | `--format`, `--strict` |
 | `catalyst hook commit-msg <message_file>` | git commit-msg hook: the message must trace to the chain | `--route` |
@@ -245,6 +246,10 @@ catalyst init --name <name> (--module <module-id> | --no-module) [--identity-iss
               [--user <name>] [--git-username <u>] [--rule-doc <file>:<prefix> ...] [--test-locations <where>]
               [--agent <id>] [--no-runtime]
               [--kernel <framework/kernel>] [--module-dir <dir>]
+              [--provider github|gitlab|forgejo|git] [--provider-api <url>]
+              [--criterion-provider github|gitlab|forgejo|git] [--criterion-provider-api <url>]
+              [--gate-criterion-prs on|off] [--gate-merge-moves on|off] [--gate-merge-checks on|off]
+              [--yes]
 ```
 
 Installs catalyst into the project (the current directory, or
@@ -252,6 +257,34 @@ Installs catalyst into the project (the current directory, or
 request (INV-2); nothing runs it on load. It is the mechanical half of
 an install; the agent decides its inputs and does the judgment steps after
 it (`INSTANTIATION-GUIDE.md` §1).
+
+Without `--yes` it installs nothing: it prints its proposal and exits `3`
+(an interactive terminal asks instead). The proposal names the project, the
+module, the installer, the product's and the criterion's repository
+providers and the three pull-request gates, each with where its value came
+from. The agent shows it to the user and re-runs with `--yes` once they agree
+(L3; REQ-000125 Requirement 3).
+
+- `--provider` names the product repository's provider (design 35 §3,
+  fw-STRUCTURE-000030), recorded as `catalyst.toml`'s `product_provider`;
+  `--provider-api` is a self-hosted server's REST root
+  (`product_provider_api`). Without it: `origin`'s URL when it names a public
+  host (github.com, gitlab.com, codeberg.org), else the machine profile's
+  `catalyst setup` choice, else plain git when `origin` is on another host,
+  else nothing is recorded and the URL decides later. A self-hosted server is
+  never guessed from its URL.
+- `--criterion-provider` and `--criterion-provider-api` name the criterion
+  repository's, recorded as `criterion_provider` and
+  `criterion_provider_api`; default: the product's. The two may differ.
+- The three gates (design 35 §4, fw-STRUCTURE-000031) are on by default. Only
+  turning one off writes anything:
+  - `--gate-criterion-prs off` (gate i): `IAM/landing.json` with the
+    `standard` policy and `pull_requests: false`, so `criterion push` lands
+    after the check alone.
+  - `--gate-merge-moves off` (gate ii) and `--gate-merge-checks off`
+    (gate iii): the module's default `propose` or `block` rule ids, listed in
+    `IAM/gates.json` `pull_requests.off`. A module installed later brings its
+    own rules, on.
 
 - `--name` names the project: `catalyst.toml`'s `project_name`, and its
   criterion's directory in catalyst's home.
@@ -329,6 +362,33 @@ journals the install as the first entry. The pointer's `journal_since` is
 the project's `HEAD` at install (`""` with no commit yet): the baseline
 after which [changes made outside catalyst](#catalyst-unrecorded-range---strict---json)
 are checked.
+
+### `catalyst setup [--repository hosted|local|git] [--yes]`
+
+Readies this machine, once, safe to re-run (design 34 §3). Today it readies
+the repository provider (design 35 §3, REQ-000125 Requirement 3); the other
+parts of design 34 §3 are still to come (REQ-000123).
+
+- `--repository` is the machine's default, recorded in
+  `$CATALYST_HOME/profile.toml` (`repository`, and `provider_api` for
+  `local`). Each `catalyst init` proposes it for a project whose `origin`
+  names no public host:
+  - `hosted`: the provider is read from each remote's URL; a self-hosted
+    one is named at `init` (`--provider`, `--provider-api`).
+  - `local`: Forgejo in Docker on this machine
+    (`codeberg.org/forgejo/forgejo:17.0.2`, container `catalyst-forgejo`, HTTP
+    on port 3000, SSH on 2222, data in `$CATALYST_HOME/services/forgejo/data`),
+    so pull requests, reviews and checks, and every gate with them, work
+    locally. `setup` creates the container when it is missing, starts it when
+    it is stopped and leaves it running otherwise.
+  - `git`: plain git, a bare repository on disk or over SSH.
+- Without `--repository`, the profile's choice. With neither, it prints the
+  three answers and exits `3`.
+- It checks first and does only what is missing. Something to do is printed
+  and exits `3` until `--yes` (an interactive terminal asks instead). Nothing
+  to do prints `✓ repository …` and exits `0`.
+- No provider token is written into the profile; it stays in the provider's
+  own CLI or the OS keychain.
 
 ### `catalyst recompose --base-kernel <dir> --base-module <dir> --kernel <dir> [--module-dir <dir>] [--check]`
 
@@ -2531,6 +2591,16 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--identity-client` `IDENTITY_CLIENT` | its public client with the device grant (default: catalyst-cli) |
 |  | `--catalyst-client` `CATALYST_CLIENT` | the client whose roles are catalyst grants (default: catalyst) |
 |  | `--mode` `MODE` | single-user (fw-IDENTITY-000016): this machine's local account is the one person, the jōshi, with every right; no catalyst-users (one of `duke`, `duchess`, `jōshi`, `joshi`) |
+|  | `--provider` `PROVIDER` | the product repository's provider, recorded in catalyst.toml (default: origin's public host, else the profile's `catalyst setup` choice) (one of `github`, `gitlab`, `forgejo`, `git`) |
+|  | `--provider-api` `PROVIDER_API` | a self-hosted product provider's REST root (`<server>/api/v1`) |
+|  | `--criterion-provider` `CRITERION_PROVIDER` | the criterion repository's provider (default: the product's) (one of `github`, `gitlab`, `forgejo`, `git`) |
+|  | `--criterion-provider-api` `CRITERION_PROVIDER_API` | a self-hosted criterion provider's REST root |
+|  | `--gate-criterion-prs` `GATE_CRITERION_PRS` | gate (i): the criterion's changes land through pull requests (default: on) (one of `on`, `off`) |
+|  | `--gate-merge-moves` `GATE_MERGE_MOVES` | gate (ii): a merged product pull request proposes status moves (default: on) (one of `on`, `off`) |
+|  | `--gate-merge-checks` `GATE_MERGE_CHECKS` | gate (iii): `catalyst gate` checks product pull requests (default: on) (one of `on`, `off`) |
+|  | `--yes` | apply the proposal (without it: printed, exit 3) |
+| `catalyst setup` | `--repository` `REPOSITORY` | hosted (read from each remote's URL), local (Forgejo in Docker here) or git (plain git); default: the profile's (one of `hosted`, `local`, `git`) |
+|  | `--yes` | apply what is missing (without it: printed, exit 3) |
 | `catalyst check` | `--strict` | treat warnings as errors |
 |  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst hook stop` | `--strict` | block on warnings too, not only on errors |

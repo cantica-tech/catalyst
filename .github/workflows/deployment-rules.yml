@@ -55,7 +55,7 @@ jobs:
             # the home layout, as every deployment: the criterion goes to $CATALYST_HOME/projects/ci/criterion,
             # one scratch home per module
             export CATALYST_HOME="$RUNNER_TEMP/deployments/$id/home"
-            (cd "$proj" && python3 -m catalyst init --kernel "$GITHUB_WORKSPACE/framework/kernel" \
+            (cd "$proj" && python3 -m catalyst init --yes --kernel "$GITHUB_WORKSPACE/framework/kernel" \
               --name ci --module "$id" --module-dir "$dir" --user "CI" --git-username catalyst-ci \
               --agent claude-code)
             echo "::group::$id"

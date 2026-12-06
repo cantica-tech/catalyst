@@ -47,6 +47,7 @@ def project(tmp_path, monkeypatch, capsys):
                 "--project",
                 str(app),
                 "init",
+                "--yes",
                 "--kernel",
                 str(KERNEL),
                 "--name",
@@ -315,7 +316,7 @@ def test_the_knowledge_base_module_is_installed_beside_another_module(tmp_path, 
     monkeypatch.setenv("CATALYST_HOME", str(tmp_path / "home"))
     app = tmp_path / "app"
     subprocess.run(["git", "init", "-q", str(app)], check=True)
-    init = ["--project", str(app), "init", "--kernel", str(KERNEL), "--name", "app", "--no-module"]
+    init = ["--project", str(app), "init", "--yes", "--kernel", str(KERNEL), "--name", "app", "--no-module"]
     assert main([*init, "--git-username", "ada", "--agent", "claude-code", "--no-runtime"]) == 0
     monkeypatch.chdir(app)
     _install(capsys, notes_module(tmp_path / "modules"))  # the module that governs the project
