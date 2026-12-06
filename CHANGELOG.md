@@ -6,6 +6,16 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.132.1 — unreleased
+
+- Fixed: `catalyst gate` and the commit hook agree on an acknowledged break (BUG-000077). The hook lets a commit with
+  a `Catalyst-Ack:` line through. The gate shows the acknowledgement and fails on the break until a holder of the
+  rule grant settles it (`catalyst signal settle <commit> --how rule|dismiss`). After that it prints the break as
+  `SETTLED` and passes. `signal settle` now accepts a commit the monitor never onboarded, recording the warnings and
+  breaks its message carries first, and takes any revision (`HEAD`, a branch) as well as a SHA prefix. An artifact
+  cited both in full and by its short ID now counts as one break, in the hook's trailers and in the gate.
+  `catalyst gate --json`'s breaches gain `acknowledged` and `settled`.
+
 ## 0.132.0 — 2026-12-06
 
 - Added: the repository provider and the three pull-request gates are chosen at install (REQ-000125 Requirement 3,

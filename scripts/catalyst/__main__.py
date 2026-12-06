@@ -2166,7 +2166,8 @@ def cmd_gate(args) -> int:
     except ValueError as exc:
         print(f"catalyst: {exc}", file=sys.stderr)
         return 1
-    failed = bool(breaches or found.problems)
+    failing = [b for b in breaches if b.fails]
+    failed = bool(failing or found.problems)
     if args.json:
         print(
             json.dumps(
@@ -2183,14 +2184,23 @@ def cmd_gate(args) -> int:
     for problem in found.problems:
         print(f"ERROR   rules: {problem}")
     for b in breaches:
+        if not b.fails:
+            print(f"SETTLED {b.sha} {b.subject[:60]!r}: {b.rule}: {b.reason} (settled: {b.settled})")
+            continue
         print(f"ERROR   {b.sha} {b.subject[:60]!r}: {b.rule}: {b.reason}")
+        if b.acknowledged:
+            print(
+                f"        acknowledged ({b.acknowledged}); it fails until a holder of the rule grant settles it: "
+                f"`catalyst signal settle {b.sha} --how rule|dismiss`"
+            )
     if found.problems:
         print("catalyst gate FAILED: the pull-request rules are malformed (`catalyst check` says the same)")
     else:
         rules = ", ".join(r.id for r in found.block) or "none"
         print(
             f"catalyst gate {'FAILED' if failed else 'passed'}: {checked} commit(s) checked against {rules}, "
-            f"{len(breaches)} breach(es)"
+            f"{len(failing)} breach(es)"
+            + (f", {len(breaches) - len(failing)} settled" if len(failing) < len(breaches) else "")
         )
     return 1 if failed else 0
 
@@ -2314,7 +2324,8 @@ def _commit_signals(dep, corpus, message_file: Path, prefixes: tuple[str, ...]) 
     if not signals.holds_rule_grant(user) or signals.acknowledged(message):
         print(
             "catalyst: the commit goes through with its break recorded in the message, for the holders of the rule "
-            "grant to settle (`catalyst signal settle`)",
+            "grant to settle (`catalyst signal settle`); until they do, `catalyst gate` fails a pull request "
+            "carrying it",
             file=sys.stderr,
         )
         return 0
@@ -4232,7 +4243,7 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--as", dest="as_user", help="you, as logged in: names only the verified identity")
     q.set_defaults(func=cmd_signal)
     q = sg.add_parser("settle", help="settle a commit's warnings and breaks, journaled")
-    q.add_argument("commit", help="the source commit (a prefix of its sha)")
+    q.add_argument("commit", help="the source commit: a revision (`HEAD`, a branch) or a prefix of its sha")
     q.add_argument(
         "--how",
         required=True,

@@ -282,15 +282,15 @@ def _note_tier(dep: Deployment) -> str | None:
     return next((t.id for t in tiers.tiers_for(dep) if not t.needs_artifact), None)
 
 
-def _record_signals(dep: Deployment, entry: dict, signals: list[Signal]) -> None:
+def _record_signals(dep: Deployment, entry: dict, signals: list[Signal], command: str = "catalyst monitor") -> None:
     """The onboarding entry's signals, as a journal entry of their own pointing at the commit (entries are never
-    rewritten): the monitor's record of what the commit carries."""
+    rewritten): the record of what the commit carries, by the monitor or by `command`."""
     from catalyst import journal
 
     record = {
         "timestamp": journal.now(),
         "actor": entry.get("actor"),
-        "command": "catalyst monitor",
+        "command": command,
         "action": "signal",
         "artifact": f"commit {str(entry.get('commit', ''))[:10]}",
         "targets": sorted({s.subject for s in signals if s.subject}),
@@ -331,15 +331,38 @@ def recorded(dep: Deployment) -> list[Waiting]:
     return out
 
 
-def settled(dep: Deployment) -> set[tuple[str, int]]:
+def settlements(dep: Deployment) -> dict[tuple[str, int], str]:
+    """Each settled signal, (commit, index) → how it was settled (`HOW`)."""
     from catalyst import journal
 
-    out = set()
+    out: dict[tuple[str, int], str] = {}
     for _, entry, _ in journal.read(dep):
         if entry and entry.get("action") == "settle":
             for s in entry.get("settles") or []:
                 if isinstance(s, dict):
-                    out.add((str(s.get("commit")), int(s.get("index", -1))))
+                    out[(str(s.get("commit")), int(s.get("index", -1)))] = str(s.get("how") or "")
+    return out
+
+
+def settled(dep: Deployment) -> set[tuple[str, int]]:
+    """The settled signals, as (commit, index)."""
+    return set(settlements(dep))
+
+
+#: How a break is settled for `catalyst gate`: only by a holder of the rule grant (BUG-000077). `code` says a later
+#: commit brought the code back in line, which leaves the breaking commit in the pull request as it was.
+GATE_SETTLES = ("rule", "dismiss")
+
+
+def settled_breaks(dep: Deployment) -> dict[tuple[str, str], str]:
+    """The breaks `catalyst gate` no longer fails on: (full commit SHA, gate rule id) → how a holder of the rule
+    grant settled it (`GATE_SETTLES`)."""
+    done = settlements(dep)
+    out: dict[tuple[str, str], str] = {}
+    for w in recorded(dep):
+        how = done.get((w.commit, w.index))
+        if w.signal.kind == "break" and w.signal.subject and how in GATE_SETTLES:
+            out[(w.commit, w.signal.subject)] = how
     return out
 
 
@@ -350,6 +373,24 @@ def waiting(dep: Deployment) -> list[Waiting]:
 
 
 HOW = ("code", "rule", "dismiss")
+
+
+def _record_carried(dep: Deployment, sha: str, user: dict) -> bool:
+    """Record the warnings and breaks commit `sha`'s own message carries, when nothing recorded them yet: a commit
+    whose files were journaled as it was made is never onboarded by the monitor, yet its trailers are what
+    `catalyst gate` reads (BUG-000077). Whether anything was recorded."""
+    if any(w.commit == sha for w in recorded(dep)):
+        return False
+    carried = [s for s in parse(message_of(dep, sha)) if s.kind != "note"]
+    if not carried:
+        return False
+    _record_signals(
+        dep,
+        {"actor": str(user.get("git_username") or user.get("name")), "commit": sha},
+        carried,
+        "catalyst signal settle",
+    )
+    return True
 
 
 def settle(
@@ -371,10 +412,14 @@ def settle(
         raise journal.JournalError(f"--how is one of {', '.join(HOW)}")
     if not intent or not all(i.strip() for i in intent):
         raise journal.JournalError("say why (--intent)")
-    open_ = [w for w in waiting(dep) if w.commit.startswith(commit)]
+    user = resolve_signer(dep, corpus, as_user, "journal")
+    sha = _git(dep.project_root, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}").strip()
+    key = sha or commit  # a revision (a SHA, `HEAD`, a branch) is matched as its commit; else as a SHA prefix
+    open_ = [w for w in waiting(dep) if w.commit.startswith(key)]
+    if not open_ and sha and _record_carried(dep, sha, user):
+        open_ = [w for w in waiting(dep) if w.commit == sha]
     if not open_:
         raise journal.JournalError(f"no warning or break waits for commit {commit}")
-    user = resolve_signer(dep, corpus, as_user, "journal")
     if how in ("rule", "dismiss") and not holds_rule_grant(user):
         raise journal.JournalError(
             f"{user.get('git_username')} does not hold the rule grant (cmd:rule): only a holder settles by a rule "
