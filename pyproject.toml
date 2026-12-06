@@ -6,3 +6,6 @@ dynamic = ["version"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# One worker per core (pytest-xdist, requirements-dev.txt): the suite runs in minutes, not twenty. Each test
+# already has its own CATALYST_HOME (tests/conftest.py), so workers share nothing. `-n 0` runs serially.
+addopts = "-n auto"

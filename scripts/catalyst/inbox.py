@@ -64,10 +64,9 @@ def inbox(dep: Deployment, corpus: Corpus, grants: list[str] | None = None) -> d
             "author": c.author,
             "files": [{"path": p, "before": b, "after": a} for p, b, a in c.changes],
         }
-        noted = any(s.kind == "note" for s in signals.parse(signals.message_of(dep, c.sha)))
         settle = (
             ["catalyst monitor (a Criterion Admin, an Admin, or the jōshi, onboards it)"]
-            if noted
+            if c.noted
             else [f"catalyst journal adopt {c.short} --intent <why>", f"git revert {c.short}"]
         )
         items.append(_item(KINDS[0], c.short, c.subject, evidence, settle))
