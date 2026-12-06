@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cantica-tech/catalyst/spec/unrecorded.schema.json",
   "title": "catalyst unrecorded",
-  "description": "What `catalyst unrecorded --json` prints: each commit that changed a governed file without a journal entry, with the files it changed (blob before and after; null when absent). Empty when every change is recorded.",
+  "description": "What `catalyst unrecorded --json` prints: each commit that changed a governed file without a journal entry, with the files it changed (blob before and after; null when absent). `waits_for_monitor` is true when the commit's message carries a commit-note (`Catalyst-Note`): the source's monitor (`catalyst monitor`) onboards it, rather than `catalyst journal adopt`. Empty when every change is recorded.",
   "type": "array",
   "items": {
     "type": "object",
@@ -10,7 +10,8 @@
       "commit",
       "author",
       "subject",
-      "files"
+      "files",
+      "waits_for_monitor"
     ],
     "additionalProperties": false,
     "properties": {
@@ -51,6 +52,10 @@
             }
           }
         }
+      },
+      "waits_for_monitor": {
+        "type": "boolean",
+        "description": "The commit carries a commit-note and waits for the source's monitor (fw-STRUCTURE-000035)."
       }
     }
   }

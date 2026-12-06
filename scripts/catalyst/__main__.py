@@ -2094,23 +2094,20 @@ def cmd_trace(args) -> int:
         checked, failures = trace(
             repo, args.range, corpus, scoped=dep is not None and not dep.standalone, prefixes=commit_prefixes(dep)
         )
-        manual, lvl = [], "warning"
+        manual = []
         if corpus is not None and not dep.standalone and unrecorded.baseline_missing(dep):
             print(f"WARNING unrecorded-change: {unrecorded.MISSING_BASELINE}")
         elif corpus is not None and not dep.standalone and unrecorded.baseline(dep) is not None:
-            pairs, lvl = unrecorded.recorded(dep), unrecorded.level(dep)
-            for c in unrecorded.commits(repo, unrecorded.scoped(dep, [args.range])):
-                missing = unrecorded.unrecorded_in(c, pairs)
-                if missing:
-                    manual.append(unrecorded.Commit(c.sha, c.author, c.subject, missing))
+            manual = unrecorded.unrecorded_commits(repo, unrecorded.scoped(dep, [args.range]), unrecorded.recorded(dep))
     except ValueError as exc:
         print(f"catalyst: {exc}", file=sys.stderr)
         return 1
     for f in failures:
         print(f"ERROR   {f.sha} {f.subject[:60]!r}: {f.reason}")
-    for c in manual:
+    levels = [unrecorded.level_of(dep, c) for c in manual]
+    for c, lvl in zip(manual, levels, strict=True):
         print(f"{'ERROR  ' if lvl == 'error' else 'WARNING'} unrecorded-change: {unrecorded.describe(c)}")
-    failed = bool(failures) or (lvl == "error" and bool(manual))
+    failed = bool(failures) or "error" in levels
     print(
         f"catalyst trace {'FAILED' if failed else 'passed'}: {checked} commit(s) checked, "
         f"{len(failures)} without a trace"
@@ -2262,13 +2259,8 @@ def cmd_unrecorded(args) -> int:
         print(f"catalyst: {unrecorded.MISSING_BASELINE}", file=sys.stderr)
         return 1
     try:
-        pairs = unrecorded.recorded(dep)
         revs = unrecorded.scoped(dep, [args.range or "HEAD"])
-        found = [
-            unrecorded.Commit(c.sha, c.author, c.subject, m)
-            for c in unrecorded.commits(dep.project_root, revs)
-            if (m := unrecorded.unrecorded_in(c, pairs))
-        ]
+        found = unrecorded.unrecorded_commits(dep.project_root, revs, unrecorded.recorded(dep))
     except ValueError as exc:
         print(f"catalyst: {exc}", file=sys.stderr)
         return 1
@@ -2280,6 +2272,7 @@ def cmd_unrecorded(args) -> int:
                     "author": c.author,
                     "subject": c.subject,
                     "files": [{"path": p, "before": b, "after": a} for p, b, a in c.changes],
+                    "waits_for_monitor": c.noted,
                 }
                 for c in found
             ],
@@ -2291,8 +2284,10 @@ def cmd_unrecorded(args) -> int:
         for c in found:
             print(unrecorded.describe(c))
         level = "error" if args.strict else unrecorded.level(dep)
-        print(f"{len(found)} commit(s) with changes not in the journal (checked as {level}s)")
-    return 1 if found and (args.strict or unrecorded.level(dep) == "error") else 0
+        waiting = sum(c.noted for c in found)
+        note = f", {waiting} waiting for the source's monitor" if waiting else ""
+        print(f"{len(found)} commit(s) with changes not in the journal{note} (checked as {level}s)")
+    return 1 if any(unrecorded.level_of(dep, c, args.strict) == "error" for c in found) else 0
 
 
 def _commit_signals(dep, corpus, message_file: Path, prefixes: tuple[str, ...]) -> int:

@@ -481,3 +481,38 @@ def test_a_legacy_deployment_is_warned_about_and_read_only_at_a_release_format(t
     capsys.readouterr()
     assert main(["--project", str(proj), "status", "set", item, "Open", "--as", "ada"]) == 1
     assert "read-only: this project uses the legacy pointer" in capsys.readouterr().err
+
+
+def test_a_commit_carrying_a_commit_note_waits_for_the_monitor_and_is_never_a_format_error(proj, capsys):
+    """BUG-000078: a hand commit whose message carries the hook's commit-note is onboarded by the source's monitor
+    (fw-STRUCTURE-000035). check, trace and unrecorded name the monitor, not `journal adopt`, and only `--strict`
+    fails on it; a commit without a note keeps the adopt advice and the format's level."""
+    noted = manual_commit(proj, msg="chore: hand edit\n\nCatalyst-Note: -1 onboards 1 file(s): +src/app.py")
+    set_pointer(proj, strict_journal=True)  # the format's level is error
+    waits = "waits for the source's monitor (`catalyst monitor`)"
+
+    report = check_run(load(proj))
+    assert any("unrecorded-change" in w and waits in w for w in report.warnings)
+    assert not any("unrecorded-change" in e for e in report.errors)
+
+    assert main(["trace", "HEAD~1..HEAD"]) == 0
+    out = capsys.readouterr().out
+    assert f"WARNING unrecorded-change: {noted[:10]}" in out and waits in out and "journal adopt" not in out
+
+    assert main(["unrecorded"]) == 0
+    out = capsys.readouterr().out
+    assert waits in out and "1 waiting for the source's monitor" in out
+    assert main(["unrecorded", "--json"]) == 0
+    listed = json.loads(capsys.readouterr().out)
+    assert listed[0]["commit"] == noted and listed[0]["waits_for_monitor"] is True
+    assert schema_check.problems(listed, schema_check.load("unrecorded")) == []
+    assert main(["unrecorded", "--strict"]) == 1  # the release gate still wants it onboarded
+    capsys.readouterr()
+
+    plain = manual_commit(proj, path="src/other.py", msg="Hand edit ITEM-000001")
+    report = check_run(load(proj))
+    errors = [e for e in report.errors if "unrecorded-change" in e]
+    assert len(errors) == 1 and plain[:10] in errors[0] and f"catalyst journal adopt {plain[:10]}" in errors[0]
+    assert main(["unrecorded", "--json"]) == 1
+    flags = {c["commit"]: c["waits_for_monitor"] for c in json.loads(capsys.readouterr().out)}
+    assert flags == {noted: True, plain: False}

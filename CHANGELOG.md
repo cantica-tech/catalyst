@@ -6,6 +6,14 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.132.2 — unreleased
+
+- Fixed: `catalyst check`, `catalyst trace` and `catalyst unrecorded` report a hand commit carrying the commit hook's
+  commit-note as waiting for the source's monitor (BUG-000078). They name `catalyst monitor`, as `catalyst inbox`
+  already did, instead of `catalyst journal adopt`, which journaled the commit without its signals. Such a commit is
+  only ever a warning at the format's level; `catalyst unrecorded --strict` still fails on it until the monitor
+  onboards it. `catalyst unrecorded --json` gains `waits_for_monitor`.
+
 ## 0.132.1 — 2026-12-06
 
 - Fixed: `catalyst gate` and the commit hook agree on an acknowledged break (BUG-000077). The hook lets a commit with
