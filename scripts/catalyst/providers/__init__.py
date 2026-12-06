@@ -161,6 +161,27 @@ def detect(url: str) -> str:
     return "forgejo" if forgejo.repo_of(url) else "git"
 
 
+#: The sides of a deployment whose provider `catalyst.toml` may record (`<side>_provider`, `<side>_provider_api`).
+SIDES = ("product", "criterion")
+
+
+def chosen(pointer: dict, side: str) -> tuple[str | None, str | None]:
+    """(kind, api) recorded in the project file for `side` (`product` or `criterion`), chosen at `catalyst init`
+    (REQ-000125 Requirement 3); (None, None) when nothing is recorded, the URL then deciding."""
+    if side not in SIDES:
+        raise ValueError(f"side {side!r}: one of {', '.join(SIDES)}")
+    kind = str(pointer.get(f"{side}_provider") or "").strip().lower() or None
+    api = str(pointer.get(f"{side}_provider_api") or "").strip() or None
+    return kind, api
+
+
+def for_side(pointer: dict, side: str, url: str, *, token: str | None = None, transport=None):
+    """The provider of the deployment's `side` repository at `url`: the kind and REST root its project file records,
+    else what `detect` reads from the URL."""
+    kind, api = chosen(pointer, side)
+    return for_remote(url, kind, token=token, api=api, transport=transport)
+
+
 def for_remote(url: str, kind: str | None = None, *, token: str | None = None, api: str | None = None, transport=None):
     """The provider for the repository at `url`: of `kind`, else the kind `detect` reads from the URL. A hosted
     provider authenticates with `token` when one is given (the server's), else as its module says (the person's

@@ -424,6 +424,7 @@ def _cli_init(tmp: Path, *extra: str) -> tuple[int, Path]:
             "--project",
             str(project),
             "init",
+            "--yes",
             "--name",
             "app",
             "--kernel",

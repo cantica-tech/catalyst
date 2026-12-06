@@ -199,7 +199,7 @@ def product_provider(dep: Deployment):
     url = proc.git(dep.project_root, "remote", "get-url", "origin").stdout.strip()
     if not url:
         raise providers.ProviderError("the product repository has no `origin` remote")
-    provider = providers.for_remote(url)
+    provider = providers.for_side(dep.pointer, "product", url)
     provider.require(providers.PULL_REQUESTS)
     return provider
 

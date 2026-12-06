@@ -20,7 +20,8 @@ item is checked on its own, which keeps a long install from drifting.
 
 ## Install (guide §1 steps 4–5)
 
-- [ ] `catalyst init` exited `0`
+- [ ] `catalyst init`'s proposal (providers, gates) shown and agreed
+- [ ] `catalyst init` exited `0` (re-run with `--yes`)
 - [ ] The module's `INVARIANTS.module.md` read
 - [ ] `catalyst agent install <agent>` run once on this machine; nothing
       written into the project but `catalyst.toml`

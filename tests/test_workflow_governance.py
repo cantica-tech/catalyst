@@ -71,7 +71,7 @@ def project(tmp_path, monkeypatch, capsys):
     )
     app = tmp_path / "app"
     subprocess.run(["git", "init", "-q", str(app)], check=True)
-    argv = ["--project", str(app), "init", "--kernel", str(KERNEL), "--name", "app", "--module", "doc-process"]
+    argv = ["--project", str(app), "init", "--yes", "--kernel", str(KERNEL), "--name", "app", "--module", "doc-process"]
     argv += ["--module-dir", str(module), "--git-username", "ada", "--rule-doc", "doc-rules.md:dr"]
     assert main([*argv, "--agent", "claude-code", "--no-runtime"]) == 0, capsys.readouterr().err
     monkeypatch.chdir(app)

@@ -824,7 +824,14 @@ def push(
         share_pins(wc)
     except CriterionError as exc:  # the pins go with the next push; the work is safe
         print(f"catalyst: journal pins not shared yet ({exc})")
-    pr, note = open_pull_request(wc, branch, topic, message) if open_pr else (None, None)
+    pr, note = (None, None)
+    if open_pr:
+        try:  # the criterion's provider as its project file records it (REQ-000125 Requirement 3)
+            chosen = providers.for_side(dep.pointer, "criterion", remote_url(wc) or "")
+        except providers.ProviderError as exc:
+            chosen, note = None, str(exc)
+        if chosen is not None:
+            pr, note = open_pull_request(wc, branch, topic, message, chosen)
     return PushResult(topic, commits, pr, regenerated, note)
 
 
@@ -1383,7 +1390,7 @@ def protect(dep: Deployment, apply: bool, check: str = "catalyst") -> str:
     (L3). A provider that cannot protect a branch is said, never skipped."""
     url = remote_url(dep.root) or ""
     try:
-        provider = providers.for_remote(url)
+        provider = providers.for_side(dep.pointer, "criterion", url)
         provider.require(providers.BRANCH_PROTECTION)
     except providers.ProviderError as exc:
         raise CriterionError(f"branch protection: {exc} (origin: {url or 'none'})") from exc

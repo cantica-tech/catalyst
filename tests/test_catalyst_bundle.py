@@ -70,6 +70,7 @@ def test_init_without_kernel_uses_the_bundled_one_and_vendors_the_running_pyz(py
             "--project",
             str(project),
             "init",
+            "--yes",
             "--name",
             "app",
             "--module",

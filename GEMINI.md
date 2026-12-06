@@ -19,6 +19,10 @@ catalyst init --kernel <catalyst>/framework/kernel --name <name> \
     --agent gemini
 ```
 
+`init` first prints its proposal (the repository providers and the three
+pull-request gates) and exits `3`: show it to the user, then re-run with
+`--yes` once they agree.
+
 Once per machine, at user level, never in the project:
 
 - `catalyst agent install gemini` registers the `catalyst mcp` server and an
