@@ -1,2 +1,3 @@
 pytest>=8
+pytest-xdist>=3.8  # runs the suite on every core (pyproject.toml addopts -n auto); -n 0 runs it serially
 pycryptodome==3.23.0  # catalyst serve's membership ledger (design 32): the server's host only
