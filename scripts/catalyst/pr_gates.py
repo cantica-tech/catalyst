@@ -87,12 +87,21 @@ class Rules:
 
 @dataclass(frozen=True)
 class Breach:
-    """A commit that breaks a block rule, and why."""
+    """A commit that breaks a block rule, and why. `acknowledged`: the commit's `Catalyst-Ack:` reason, if any;
+    `settled`: how a holder of the rule grant settled the break (`catalyst signal settle`), if they did. Only an
+    unsettled breach fails the gate: an acknowledgement alone does not (BUG-000077)."""
 
     sha: str
     subject: str
     rule: str
     reason: str
+    acknowledged: str | None = None
+    settled: str | None = None
+
+    @property
+    def fails(self) -> bool:
+        """Whether this breach fails the gate."""
+        return self.settled is None
 
 
 # --- reading the rules --------------------------------------------------------------------------------------------
@@ -315,10 +324,12 @@ def breaches(
             if reason:
                 out.append((rule.id, reason))
         elif rule.check == "cited-state" and not marked:
+            seen: set[str] = set()
             for token in dict.fromkeys(cited(message)):
                 art = _artifact(corpus, token, all_ids)
-                if art is None or (rule.types and art.prefix not in rule.types):
+                if art is None or art.id in seen or (rule.types and art.prefix not in rule.types):
                     continue
+                seen.add(art.id)  # an artifact cited in full and by its short ID is one breach
                 if moment is not None and status_at is not None:
                     state = status_at.status(art, moment)
                     then = f" when the commit was made ({moment.isoformat(timespec='seconds')})"
@@ -333,8 +344,8 @@ def gate(
     repo, rev_range: str, dep: Deployment, corpus: Corpus, scoped: bool = False
 ) -> tuple[int, list[Breach], Rules]:
     """Apply the block rules to each non-merge commit of `rev_range` in `repo`: (commits checked, the breaches, the
-    rules). `scoped`: only commits that change a file this deployment governs, or none (fw-STRUCTURE-000017)."""
-    from catalyst import proc
+    rules); a breach a holder of the rule grant settled is kept, marked, and does not fail (`Breach.fails`). `scoped`: only commits that change a file this deployment governs, or none (fw-STRUCTURE-000017)."""
+    from catalyst import proc, signals
     from catalyst.scope import governs
     from catalyst.trace import changed_files, commits
 
@@ -347,6 +358,7 @@ def gate(
         prefix = proc.git(repo, "rev-parse", "--show-prefix").stdout.strip()
     dates = _commit_dates(repo, rev_range)
     status_at = StatusAt(dep) if any(r.check == "cited-state" for r in found.block) else None
+    settled = signals.settled_breaks(dep)
     checked, out = 0, []
     for sha, parents, body in commits(repo, rev_range):
         if len(parents) > 1:
@@ -358,7 +370,8 @@ def gate(
         checked += 1
         subject = body.splitlines()[0] if body else ""
         broken = breaches(dep, corpus, body, found.block, dates.get(sha), status_at)
-        out += [Breach(sha[:10], subject, rid, why) for rid, why in broken]
+        ack = signals.acknowledged(body)
+        out += [Breach(sha[:10], subject, rid, why, ack, settled.get((sha, rid))) for rid, why in broken]
     return checked, out, found
 
 

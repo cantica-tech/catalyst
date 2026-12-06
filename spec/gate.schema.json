@@ -7,7 +7,7 @@
   "required": ["passed", "checked", "rules", "breaches", "problems"],
   "additionalProperties": false,
   "properties": {
-    "passed": { "type": "boolean", "description": "No commit breaks a rule, and the rules are well formed." },
+    "passed": { "type": "boolean", "description": "No commit breaks a rule unsettled, and the rules are well formed." },
     "checked": { "type": "integer", "minimum": 0, "description": "The commits checked: merges, and commits that change only files the deployment does not govern, are not." },
     "rules": { "type": "array", "items": { "type": "string" }, "description": "The ids of the block rules applied, in order." },
     "breaches": {
@@ -20,7 +20,9 @@
           "sha": { "type": "string", "description": "The commit, abbreviated to 10 characters." },
           "subject": { "type": "string" },
           "rule": { "type": "string", "description": "The id of the rule it breaks." },
-          "reason": { "type": "string" }
+          "reason": { "type": "string" },
+          "acknowledged": { "type": ["string", "null"], "description": "The commit's `Catalyst-Ack:` reason, if any. An acknowledgement alone does not keep a breach from failing (catalyst >= 0.132.1, BUG-000077)." },
+          "settled": { "type": ["string", "null"], "description": "How a holder of the rule grant settled the break (`rule` or `dismiss`, `catalyst signal settle`); a settled breach does not fail (catalyst >= 0.132.1, BUG-000077)." }
         }
       }
     },
