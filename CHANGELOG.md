@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## 0.132.2 — unreleased
+## 0.132.2 — 2026-12-06
 
 - Fixed: `catalyst check`, `catalyst trace` and `catalyst unrecorded` report a hand commit carrying the commit hook's
   commit-note as waiting for the source's monitor (BUG-000078). They name `catalyst monitor`, as `catalyst inbox`
