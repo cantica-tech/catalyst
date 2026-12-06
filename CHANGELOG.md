@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## 0.132.0 — unreleased
+## 0.132.0 — 2026-12-06
 
 - Added: the repository provider and the three pull-request gates are chosen at install (REQ-000125 Requirement 3,
   STEP-000177, design 35 §3–§4). `catalyst init --provider`/`--provider-api` and `--criterion-provider`/
