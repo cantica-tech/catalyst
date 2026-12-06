@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## 0.132.1 — unreleased
+## 0.132.1 — 2026-12-06
 
 - Fixed: `catalyst gate` and the commit hook agree on an acknowledged break (BUG-000077). The hook lets a commit with
   a `Catalyst-Ack:` line through. The gate shows the acknowledgement and fails on the break until a holder of the
