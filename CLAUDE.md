@@ -18,6 +18,10 @@ python3 <catalyst>/dist/catalyst.pyz init --kernel <catalyst>/framework/kernel \
     --rule-doc <file>:<prefix> --agent claude-code
 ```
 
+`init` first prints its proposal (the repository providers and the three
+pull-request gates) and exits `3`: show it to the user, then re-run with
+`--yes` once they agree.
+
 Add one `--rule-doc` per rule document, and `--module-dir <dir>` when the
 module is not checked out next to the project or catalyst as
 `catalyst-<module-id>`. From a catalyst checkout, `task catalyst -- --project
