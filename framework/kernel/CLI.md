@@ -458,7 +458,10 @@ working copy (`--working-copy`) has no pointer and skips this check.
 **Unrecorded changes.** Each commit after the pointer's `journal_since`
 with an [unrecorded change](#catalyst-unrecorded-range---strict---json) is reported
 at that command's level: a warning during the beta, an error from format
-`1.0` or under `"strict_journal": true`. A pointer with no `journal_since`
+`1.0` or under `"strict_journal": true`. A commit whose message carries
+the commit hook's commit-note (`Catalyst-Note`) waits for the source's
+monitor instead: it is reported as waiting (`catalyst monitor` onboards
+it, not `journal adopt`), and only ever as a warning. A pointer with no `journal_since`
 is a warning (history not checked; migration `0.42.0` adds the field). A
 bare working copy skips this check. Uncommitted changes are read only
 where the deployment governs ([What a deployment governs](#what-a-deployment-governs));
@@ -777,7 +780,9 @@ With a working copy (not `--pattern-only`) and a `journal_since` in the
 pointer, it also prints one `unrecorded-change` line per commit of the
 range (after the baseline) with [unrecorded changes](#catalyst-unrecorded-range---strict---json),
 as `WARNING` during the beta and `ERROR` from format `1.0` or under
-`"strict_journal": true`; only at error level do they fail the trace.
+`"strict_journal": true`; only at error level do they fail the trace. A
+commit carrying a commit-note is always a `WARNING`, naming the source's
+monitor (`catalyst monitor`), which onboards it.
 
 `--pattern-only` needs no deployment: it accepts any well-formed full or
 six-digit short ID (`<PREFIX>-NNNNNN[-<userid>]`,
@@ -1742,13 +1747,19 @@ crashed on: history is then not checked until the full history is
 fetched (`check` and `trace` warn; `unrecorded` exits `1`). The working copy (`.criterion`) is never
 a product file. Prints one line per commit — sha, author, subject, the
 files — then a count; `--json` prints a list of `{commit, author,
-subject, files: [{path, before, after}]}`.
+subject, files: [{path, before, after}], waits_for_monitor}`. A commit
+whose message carries the commit hook's commit-note (`Catalyst-Note`)
+waits for the source's monitor (`waits_for_monitor: true`): its line names
+`catalyst monitor`, which onboards it with its signals, instead of
+`journal adopt`, and the count says how many wait.
 
 Severity follows the format rollout: a **warning** while the pointer's
 `format` is a release candidate (`1.0-rc`, the beta), an **error** from
 format `1.0`, or earlier when the pointer sets `"strict_journal": true`;
 `--strict` checks at error level whatever the format (a release gate:
-nothing leaves with a commit the journal does not record).
+nothing leaves with a commit the journal does not record). Without
+`--strict`, a commit waiting for the source's monitor is a warning even
+at error level.
 Exits `1` only when something is found at error level (and on a bad range,
 a standalone working copy, or a pointer with no `journal_since` and no
 `<range>`); `0` otherwise. `/adopt` resolves each one.

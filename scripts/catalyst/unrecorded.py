@@ -20,7 +20,11 @@ pointer sets `"strict_journal": true`.
 
 `catalyst journal adopt <commit>` records a manual commit in the journal
 after the fact (`origin: manual`, the git author as actor); rejecting one
-means reverting it.
+means reverting it. A commit whose message carries a commit-note
+(`Catalyst-Note`, written by the commit hook) is not adopted by hand: it waits
+for the source's monitor (`catalyst monitor`), which onboards it with its
+signals (fw-STRUCTURE-000035). It is reported as waiting, and only ever as a
+warning at the format's level; `--strict` still fails on it (BUG-000078).
 """
 
 from __future__ import annotations
@@ -45,6 +49,7 @@ class Commit:
     subject: str
     changes: list[tuple[str, str | None, str | None]] = field(default_factory=list)  # path, before, after
     time: float = 0.0  # committer time
+    noted: bool = False  # its message carries a commit-note: the source's monitor onboards it
 
     @property
     def short(self) -> str:
@@ -238,6 +243,35 @@ def scoped(dep: Deployment, revs: list[str]) -> list[str]:
     return revs + ([f"^{base}"] if base else [])
 
 
+def noted(repo: Path, sha: str) -> bool:
+    """Whether commit `sha`'s message carries a commit-note (`Catalyst-Note`): the commit hook wrote it, and the
+    source's monitor, not `catalyst journal adopt`, onboards the commit (fw-STRUCTURE-000035)."""
+    from catalyst import signals
+
+    res = _git(repo, "log", "-1", "--format=%B", sha)
+    return res.returncode == 0 and any(s.kind == "note" for s in signals.parse(res.stdout))
+
+
+def unrecorded_commits(repo: Path, revs: list[str], journaled: Journaled) -> list[Commit]:
+    """The commits in `revs` with at least one unrecorded change, each one's `changes` narrowed to those and `noted`
+    set (`noted`), oldest first."""
+    out = []
+    for c in commits(repo, revs):
+        missing = unrecorded_in(c, journaled)
+        if missing:
+            out.append(Commit(c.sha, c.author, c.subject, missing, c.time, noted(repo, c.sha)))
+    return out
+
+
+def level_of(dep: Deployment, commit: Commit, strict: bool = False) -> str:
+    """The level `commit`'s unrecorded changes are reported at: the deployment's (`level`), except that a commit
+    waiting for the source's monitor (`Commit.noted`) is a warning; `strict` (a release gate) makes every one an
+    error."""
+    if strict:
+        return "error"
+    return "warning" if commit.noted else level(dep)
+
+
 def since_baseline(dep: Deployment, rev: str = "HEAD") -> list[Commit]:
     """Commits after the baseline with at least one unrecorded change (each
     commit's `changes` narrowed to those), in the history of `rev` (the
@@ -246,13 +280,7 @@ def since_baseline(dep: Deployment, rev: str = "HEAD") -> list[Commit]:
         return []
     if _git(dep.project_root, "rev-parse", "--verify", "-q", rev).returncode != 0:
         return []  # no commits yet
-    journaled = recorded(dep)
-    out = []
-    for c in commits(dep.project_root, scoped(dep, [rev])):
-        missing = unrecorded_in(c, journaled)
-        if missing:
-            out.append(Commit(c.sha, c.author, c.subject, missing, c.time))
-    return out
+    return unrecorded_commits(dep.project_root, scoped(dep, [rev]), recorded(dep))
 
 
 def staged(dep: Deployment) -> list[tuple[str, str | None, str | None]]:
@@ -272,12 +300,14 @@ def staged(dep: Deployment) -> list[tuple[str, str | None, str | None]]:
 
 
 def describe(commit: Commit) -> str:
+    """One line for an unrecorded commit: what it changed, and what settles it — the source's monitor for a commit
+    carrying a commit-note, `catalyst journal adopt` otherwise."""
     paths = [p for p, _, _ in commit.changes]
     shown = ", ".join(paths[:3]) + (f" (+{len(paths) - 3} more)" if len(paths) > 3 else "")
-    return (
-        f"{commit.short} by {commit.author} ({commit.subject[:50]!r}): {shown} not in the journal "
-        f"(`catalyst journal adopt {commit.short}`)"
-    )
+    head = f"{commit.short} by {commit.author} ({commit.subject[:50]!r}): {shown}"
+    if commit.noted:
+        return f"{head} not in the journal yet: waits for the source's monitor (`catalyst monitor`)"
+    return f"{head} not in the journal (`catalyst journal adopt {commit.short}`)"
 
 
 # --- adopt ---------------------------------------------------------------

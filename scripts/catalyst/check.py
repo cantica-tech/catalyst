@@ -212,8 +212,8 @@ def run(dep: Deployment) -> Report:
                 "changes committed outside catalyst are not checked (migration 0.42.0)"
             )
         else:
-            sink = report.errors if unrecorded.level(dep) == "error" else report.warnings
             for c in manual:
+                sink = report.errors if unrecorded.level_of(dep, c) == "error" else report.warnings
                 sink.append(f"unrecorded-change: {unrecorded.describe(c)}")
     from catalyst import analysis
 
