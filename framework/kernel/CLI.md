@@ -816,9 +816,13 @@ of commits (a pull request's, or a push's) that breaks the block rules.
 with a working copy so are commits that change no file the deployment
 governs. Prints one `ERROR <sha> '<subject>': <rule>: <reason>` line per
 rule a commit breaks, then a summary naming the rules applied; exits `1`
-if any is broken, if the rules are malformed, and on a bad range. `--json`
-prints `{passed, checked, rules, breaches, problems}`. Run it in any
-provider's CI as a required check.
+if any is broken, if the rules are malformed, and on a bad range. A break
+a holder of the rule grant settled (`signal settle --how rule|dismiss`)
+prints as `SETTLED …` and does not fail; a commit's `Catalyst-Ack:` is
+shown with its break, which fails until settled. `--json` prints
+`{passed, checked, rules, breaches, problems}`, each breach with its
+`acknowledged` and `settled`. Run it in any provider's CI as a required
+check.
 
 The rules come from each installed module's `module.yaml`
 (`pull_requests: {block: [...], propose: [...]}`, read from the installed
@@ -922,7 +926,8 @@ commit through.
 - `catalyst signal list [--all] [--json]`: the warnings and breaks recorded and not settled (`--all`: also settled).
 - `catalyst signal settle <commit> --how code|rule|dismiss [--by <commit|rule>] --intent <why>`: settles a commit's
   warnings and breaks, journaled (`settle` entries). `rule` (a rule was amended or created) and `dismiss` (not a real
-  break) need the rule grant.
+  break) need the rule grant, and only they clear a break for `catalyst gate`. A commit the monitor never onboarded
+  has the warnings and breaks its own message carries recorded first.
 
 The inbox lists them as `commit-warning` and `commit-break`, for holders of the rule grant (the monitor, the Tech
 Leads) only; a commit carrying a note and not yet onboarded is an `unrecorded-commit` settled by `catalyst monitor`.
@@ -2842,7 +2847,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--subject` `SUBJECT` | the rule (or ID) it is about |
 |  | `--text` `TEXT` | what the change breaks or threatens, and where |
 |  | `--as` `AS_USER` | you, as logged in: names only the verified identity |
-| `catalyst signal settle` | `<commit>` | the source commit (a prefix of its sha) |
+| `catalyst signal settle` | `<commit>` | the source commit: a revision (`HEAD`, a branch) or a prefix of its sha |
 |  | `--how` `HOW` | code: the code was brought back in line; rule: a rule was amended or created; dismiss: not a real break (rule and dismiss need the rule grant) (one of `code`, `rule`, `dismiss`) |
 |  | `--by` `BY` | the commit that changed the code, or the rule amended or created |
 |  | `--intent` `INTENT` | why (repeatable; journaled) |

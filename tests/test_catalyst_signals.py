@@ -129,6 +129,17 @@ def test_a_break_stops_a_holder_of_the_rule_grant_until_acknowledged(project, ca
     assert code == 0
 
 
+def test_an_artifact_cited_in_full_and_by_its_short_id_is_one_break(project):
+    """BUG-000077: the hook wrote one break per spelling of the same artifact."""
+    project, _ = project
+    write(project / ".criterion" / gates.GATES, json.dumps({"pull_requests": BLOCK}))
+    item = project / ".criterion" / "items" / "ITEM-000001-first-item.md"
+    item.write_text(item.read_text(encoding="utf-8").replace("| Open |", "| Done |"), encoding="utf-8")
+    _stage(project, "src/b.py", "y = 2\n")
+    _, message = _hook(project, f"More work on {ITEM}\n\nCatalyst-Ack: ITEM-000001 closed first\n")
+    assert message.count("Catalyst-Break:") == 1
+
+
 def test_a_break_goes_through_for_someone_who_cannot_settle_it_recorded_in_the_message(project, capsys):
     project, who = project
     who["now"] = DEV

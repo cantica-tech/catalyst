@@ -150,6 +150,53 @@ def test_gate_names_each_commit_and_rule_it_breaks(lived, capsys):
     assert sorted(b["rule"] for b in report["breaches"]) == ["cites-an-artifact", "no-finished-item"]
 
 
+def test_an_acknowledged_break_fails_until_a_holder_of_the_rule_grant_settles_it(lived, capsys):
+    """BUG-000077: the gate reads a commit's `Catalyst-Ack:` but fails on it until the break is settled, and
+    `signal settle` can settle a break only the commit's own message carries (no monitor ran)."""
+    project, item = lived
+    message = (
+        f"feat({item}): after it was closed, again {item[:11]}\n\n"
+        "Catalyst-Ack: closed before the commit\n"
+        f"Catalyst-Break: 1 [no-finished-item] cites {item}, which was Done\n"
+    )
+    _commit(project, message, "h.txt", when="2099-01-01T00:00:00Z")
+    sha = subprocess.run(
+        ["git", "-C", str(project), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    assert main(["--project", str(project), "gate", "HEAD~1..HEAD"]) == 1
+    out = capsys.readouterr().out
+    assert out.count("ERROR") == 1  # cited in full and by its short ID: one breach
+    assert "acknowledged (closed before the commit)" in out and f"catalyst signal settle {sha[:10]}" in out
+
+    settle = ["--project", str(project), "signal", "settle", sha[:10], "--as", "ada", "--intent", "closed first"]
+    assert main([*settle, "--how", "dismiss"]) == 0
+    capsys.readouterr()
+    assert main(["--project", str(project), "gate", "HEAD~1..HEAD"]) == 0
+    out = capsys.readouterr().out
+    assert f"SETTLED {sha[:10]}" in out and "0 breach(es), 1 settled" in out
+    assert main(["--project", str(project), "gate", "HEAD~1..HEAD", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert schema_check.problems(report, schema_check.load("gate")) == []
+    assert report["passed"] is True
+    assert report["breaches"][0]["settled"] == "dismiss"
+    assert report["breaches"][0]["acknowledged"] == "closed before the commit"
+
+
+def test_a_break_settled_by_code_still_fails_the_gate(lived, capsys):
+    """Only a holder of the rule grant (`rule`, `dismiss`) clears a break for the gate: `code` says a later commit
+    fixed it, which leaves the breaking commit in the pull request."""
+    project, item = lived
+    message = (
+        f"feat({item}): after it was closed\n\nCatalyst-Break: 1 [no-finished-item] cites {item}, which was Done\n"
+    )
+    _commit(project, message, "h.txt", when="2099-01-01T00:00:00Z")
+    settle = ["--project", str(project), "signal", "settle", "HEAD", "--as", "ada", "--intent", "fixed later"]
+    assert main([*settle, "--how", "code", "--by", "abc1234"]) == 0
+    capsys.readouterr()
+    assert main(["--project", str(project), "gate", "HEAD~1..HEAD"]) == 1
+    assert "1 breach(es)" in capsys.readouterr().out
+
+
 def test_an_artifact_is_judged_by_its_status_when_the_commit_was_made(project, monkeypatch):
     from catalyst import journal
 
