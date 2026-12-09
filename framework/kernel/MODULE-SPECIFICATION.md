@@ -151,7 +151,8 @@ generates what the module would otherwise ship (module v3, M3):
   `values` for an enum, `backref`, `required_when_closed`, `hint`), `states`,
   `status_hint`,
   `initial`, `closed`, `guards` (each `section_written`, `nonempty`,
-  `children_closed` or `holds: <condition>`), `due` (`<date field>` or
+  `children_closed`, `holds: <condition>` or `subsections_have: <section> /
+  <label>`, any of them ending with ` since <YYYY-MM-DD>`), `due` (`<date field>` or
   `<date field> + <n> days`: when an open entity is overdue), `storage: rows`
   for a type kept as table rows, `contributors_create` (default `true`;
   `false` keeps creating it to admins: design 31, `fw-STRUCTURE-000020`),
@@ -242,7 +243,7 @@ format and live in `framework/kernel/entities/`.
 | `initial` | `string` | Yes | Status on creation. |
 | `states` | `list[string]` | Yes | All valid statuses. |
 | `closed_states` | `list[string]` | Yes | Statuses meaning done. |
-| `guards` | `map` | No | State → the conditions entering it requires, each one of `children_closed: <field>` (every artifact the field cites is in a closed state), `nonempty: <field>`, `section_written: <heading>` (the section's text differs from the type's template's), `holds: <condition>` (a condition on its fields, e.g. `Classification at least Confidential`: `<Field> is\|is not\|in\|not in\|at least\|at most <value>` or `<Field> is set\|is empty`, ordered by the field's enum values, else as numbers or dates). `catalyst status set` refuses to enter a state while one fails (`--force` overrides it, journaled); `catalyst check` warns about an artifact already in a guarded state that fails one. |
+| `guards` | `map` | No | State → the conditions entering it requires, each one of `children_closed: <field>` (every artifact the field cites is in a closed state), `nonempty: <field>`, `section_written: <heading>` (the section's text differs from the type's template's), `holds: <condition>` (a condition on its fields, e.g. `Classification at least Confidential`: `<Field> is\|is not\|in\|not in\|at least\|at most <value>` or `<Field> is set\|is empty`, ordered by the field's enum values, else as numbers or dates), `subsections_have: <section> / <label>` (every `###` subsection of `## <section>` has a `- **<label>**:` item holding a link or a code span; a section with no subsection passes). Any of them may end with ` since <YYYY-MM-DD>`: `catalyst check` then skips it for an artifact that entered the state before that date or at no journaled time. `catalyst status set` refuses to enter a state while one fails (`--force` overrides it, journaled); `catalyst check` warns about an artifact already in a guarded state that fails one. |
 | `transitions` | `list[object]` | No | Allowed `from` → `to` moves. |
 | `due` | `string` | No | When an open entity of the type is due: a date field (`Due`), or a date field plus days (`Checked + 30 days`). Past it, `catalyst inbox` lists it as `overdue`, with the role a governing workflow escalates to, and `catalyst check` warns. |
 
