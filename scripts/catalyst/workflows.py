@@ -133,7 +133,9 @@ def problems(dep: Deployment, corpus: Corpus) -> list[str]:
 
 
 def definition_problems(dep: Deployment) -> list[str]:
-    """What is wrong with a type's `due` or a guard's `holds` (`check` reports each as an error)."""
+    """What is wrong with a type's `due` or one of its guards (`check` reports each as an error)."""
+    from catalyst import guards as guard_rules
+
     out = []
     for prefix, etd in sorted(dep.etds.items()):
         if etd.workflow.due:
@@ -149,10 +151,13 @@ def definition_problems(dep: Deployment) -> list[str]:
                     out.append(f"{prefix}: `due` names `{name}`, a {fd.kind} field, not a date")
         for state, guards in etd.workflow.guards.items():
             for cond, arg in guards:
-                if cond != "holds":
+                wrong = guard_rules.problems(cond, arg)
+                out += [f"{prefix} entering {state}: {p}" for p in wrong]
+                if cond != "holds" or wrong:
                     continue
                 try:
-                    out += [f"{prefix} entering {state}: {p}" for p in conditions.problems(conditions.parse(arg), etd)]
+                    bare, _ = guard_rules.split_since(arg)
+                    out += [f"{prefix} entering {state}: {p}" for p in conditions.problems(conditions.parse(bare), etd)]
                 except conditions.ConditionError as exc:
                     out.append(f"{prefix} entering {state}: {exc}")
     return out

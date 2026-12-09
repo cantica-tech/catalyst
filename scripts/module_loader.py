@@ -54,7 +54,8 @@ class WorkflowDefinition:
     closed_states: list[str] = field(default_factory=list)
     transitions: list[WorkflowTransition] = field(default_factory=list)
     # state -> the conditions entering it requires, each (condition, argument):
-    # children_closed / nonempty <field>, section_written <heading>, holds <condition>
+    # children_closed / nonempty <field>, section_written <heading>, holds <condition>,
+    # subsections_have <section> / <label>; any may end with `since <YYYY-MM-DD>` (catalyst.guards)
     guards: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
     # when an open entity is due: "<date field>" or "<date field> + <n> days" (W2)
     due: str | None = None

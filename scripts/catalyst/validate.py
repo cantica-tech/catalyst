@@ -233,16 +233,22 @@ class Validator:
 
     def check_guards(self) -> None:
         """An artifact already in a guarded state that fails a guard: a
-        warning, since it may predate the guard (rr-META-021)."""
-        from catalyst.guards import failures
+        warning, since it may predate the guard (rr-META-021); a guard `since`
+        a date skips one that entered its state before it (REQ-000135)."""
+        from catalyst.guards import entered, failures
 
+        entered_at = None
         for defs in self.corpus.artifacts.values():
             art = defs[0]
             etd = self.dep.etds.get(art.prefix)
             if etd is None or not etd.workflow.guards:
                 continue
             state = (art.get("Status") or "").strip().strip("`")
-            for why in failures(self.dep, self.corpus, art, state) if state in etd.workflow.guards else []:
+            if state not in etd.workflow.guards:
+                continue
+            if entered_at is None and any(" since " in arg for _, arg in etd.workflow.guards[state]):
+                entered_at = entered(self.dep)
+            for why in failures(self.dep, self.corpus, art, state, entered_at or (lambda _a: None)):
                 self.add(WARNING, "guard", self.rel(art.file), f"is {state}, but {why}")
 
     def check_artifacts(self) -> None:
