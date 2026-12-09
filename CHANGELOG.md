@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## 0.133.0 — unreleased
+## 0.133.0 — 2026-12-09
 
 - Added: a type's guards gain `subsections_have: <section> / <label>` (REQ-000135, STEP-000178). Entering the
   guarded state needs every `###` subsection of `## <section>` to carry a `- **<label>**:` item that holds a link or
