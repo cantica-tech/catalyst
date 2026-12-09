@@ -96,3 +96,121 @@ def test_view_and_graph_say_what_an_entity_page_shows(guarded):
     item_type = graph(dep, corpus)["types"]["ITEM"]
     assert item_type["guards"]["Done"][-1] == {"condition": "section_written", "argument": "Notes"}
     assert isinstance(item_type["transitions"], list) and isinstance(item_type["sections"], list)
+
+
+# --- subsections_have and `since` (REQ-000135) ------------------------------
+
+CHECKS = """
+## Checks
+
+### Check 1 — one
+
+- **Description**: the first
+- **Tests**:
+  - [guards.test.py > first](tests/first.py)
+
+### Check 2 — two
+
+- **Description**: the second
+- **Tests**: *(once the steps are done)*
+
+## After
+
+- **Tests**: `not/in/the/section.py`
+"""
+
+
+@pytest.fixture
+def sectioned(tmp_path, monkeypatch, capsys):
+    """An ITEM type whose `Done` needs every `### ` of `## Checks` to link its Tests, since `since`."""
+
+    def make(since: str = ""):
+        project = make_project(tmp_path, git=True)
+        item = project / ".criterion" / "modules" / "example-process" / "schemas" / "item.yaml"
+        write(
+            item,
+            item.read_text(encoding="utf-8")
+            + f'  guards:\n    Done:\n      - subsections_have: "Checks / Tests{since}"\n',
+        )
+        item_file = project / ".criterion" / "items" / "ITEM-000001-first-item.md"
+        write(item_file, item_file.read_text(encoding="utf-8") + CHECKS)
+        monkeypatch.chdir(project)
+        capsys.readouterr()
+        return project, item_file
+
+    return make
+
+
+def test_subsections_have_names_each_subsection_without_a_link(sectioned, capsys):
+    project, item_file = sectioned()
+    assert _why(project) == ["`### Check 2 — two` (in `## Checks`) has no `Tests`"]
+    assert main(["status", "set", ITEM, "Done", "--as", "ada"]) == 1
+    assert "has no `Tests`" in capsys.readouterr().err
+    item_file.write_text(
+        item_file.read_text(encoding="utf-8").replace(
+            "- **Tests**: *(once the steps are done)*",
+            "- **Tests**: `tests/test_two.py::test_second` (passed 2026-12-09)",
+        ),
+        encoding="utf-8",
+    )
+    assert _why(project) == []
+    assert main(["status", "set", ITEM, "Done", "--as", "ada"]) == 0
+
+
+def test_subsections_have_passes_a_section_without_subsections_and_needs_the_item(sectioned):
+    from catalyst.guards import _subsections_missing
+
+    assert _subsections_missing("## Checks\n\nNo subsection here.\n", "Checks", "Tests") == []
+    assert _subsections_missing("# T\n\nNo such section.\n", "Checks", "Tests") == []
+    assert _subsections_missing("## Checks\n\n### A\n\n- **Description**: [x](y)\n", "Checks", "Tests") == ["### A"]
+    nested = "## Checks\n\n### A\n\n- **Tests**:\n\n  - [x](y)\n- **Next**: z\n"
+    assert _subsections_missing(nested, "Checks", "Tests") == []
+    not_under = "## Checks\n\n### A\n\n- **Tests**:\n- **Next**: [x](y)\n"
+    assert _subsections_missing(not_under, "Checks", "Tests") == ["### A"]
+
+
+def _done_by_hand(item_file):
+    item_file.write_text(
+        item_file.read_text(encoding="utf-8").replace("| **Status** | Open |", "| **Status** | Done |"),
+        encoding="utf-8",
+    )
+
+
+def _guard_warnings(capsys):
+    capsys.readouterr()
+    main(["validate"])
+    return [line for line in capsys.readouterr().out.splitlines() if "has no `Tests`" in line]
+
+
+def test_since_skips_in_check_what_entered_its_state_before_or_unjournaled(sectioned, capsys):
+    _, item_file = sectioned(" since 2026-01-01")
+    _done_by_hand(item_file)  # no journaled status change: predates the guard
+    assert _guard_warnings(capsys) == []
+    assert main(["status", "set", ITEM, "Open", "--as", "ada"]) == 0
+    # a move made now applies the guard whatever its date
+    assert main(["status", "set", ITEM, "Done", "--as", "ada"]) == 1
+    assert main(["status", "set", ITEM, "Done", "--as", "ada", "--force"]) == 0
+    assert len(_guard_warnings(capsys)) == 1  # entered Done today, after 2026-01-01
+
+
+def test_since_a_later_date_spares_what_entered_before_it(sectioned, capsys):
+    sectioned(" since 2999-01-01")
+    assert main(["status", "set", ITEM, "Done", "--as", "ada", "--force"]) == 0
+    assert _guard_warnings(capsys) == []
+
+
+def test_a_malformed_guard_is_reported(tmp_path, monkeypatch, capsys):
+    from catalyst.workflows import definition_problems
+
+    project = make_project(tmp_path, git=True)
+    item = project / ".criterion" / "modules" / "example-process" / "schemas" / "item.yaml"
+    write(
+        item,
+        item.read_text(encoding="utf-8")
+        + "  guards:\n    Done:\n      - subsections_have: Checks\n      - nonempty: Subs since 2026-13-40\n"
+        + "      - written: Notes\n",
+    )
+    found = definition_problems(load(project))
+    assert any("`subsections_have: Checks` is not `<section> / <label>`" in p for p in found)
+    assert any("`since 2026-13-40` is not a date" in p for p in found)
+    assert any("unknown guard `written`" in p for p in found)

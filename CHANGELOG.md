@@ -6,6 +6,17 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.133.0 — unreleased
+
+- Added: a type's guards gain `subsections_have: <section> / <label>` (REQ-000135, STEP-000178). Entering the
+  guarded state needs every `###` subsection of `## <section>` to carry a `- **<label>**:` item that holds a link or
+  a code span; `status set` names each subsection without one, and a section with no subsection passes.
+- Added: any guard may end with ` since <YYYY-MM-DD>`. `status set` applies it as before; `catalyst check` skips it
+  for an artifact whose journal shows it entered its state before that date, or never records it entering it, so a
+  guard a module adds does not flag work closed before it existed.
+- Changed: `catalyst check` reports every malformed guard as an error (an unknown condition, a `since` that is not a
+  date, a `subsections_have` without ` / `), where it used to report only a malformed `holds`.
+
 ## 0.132.2 — 2026-12-06
 
 - Fixed: `catalyst check`, `catalyst trace` and `catalyst unrecorded` report a hand commit carrying the commit hook's
