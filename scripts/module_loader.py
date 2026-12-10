@@ -69,6 +69,10 @@ class ETD:
     folder: str
     grounding: str  # "required" | "inherited" | "none"
     grounding_field: str | None = None
+    # The reference field whose (first) target this type's entities are shown under, when it is not the grounding
+    # field (REQ-000136): a test under the functional requirement it verifies. An inherited type is shown under its
+    # grounding field without it.
+    parent_field: str | None = None
     # "id-summary" (files named <id>-<short-summary>.md) or "free-form"
     # (files keyed by a free-form name, exempt from that naming check).
     naming: str = "id-summary"
@@ -462,6 +466,7 @@ def v3_entity(prefix: str, spec: dict[str, Any]) -> ETD:
             "location": spec.get("location") or "",
             "grounding": grounding,
             "grounding_field": grounding_field,
+            "parent_field": spec.get("parent_field"),
             "naming": "free-form" if spec.get("storage") == "rows" else "id-summary",
             "fields": fields,
             "workflow": {
@@ -501,6 +506,7 @@ def parse_etd_dict(d: dict[str, Any]) -> ETD:
     folder = d.get("folder", id_prefix.lower())
     grounding = d.get("grounding", "none")
     grounding_field = d.get("grounding_field")
+    parent_field = str(d["parent_field"]) if d.get("parent_field") else None
     naming = str(d.get("naming") or "id-summary")
     location = str(d.get("location") or "").strip("/")
 
@@ -550,6 +556,7 @@ def parse_etd_dict(d: dict[str, Any]) -> ETD:
         folder=folder,
         grounding=grounding,
         grounding_field=grounding_field,
+        parent_field=parent_field,
         naming=naming,
         location=location,
         fields=fields,

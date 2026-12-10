@@ -594,7 +594,7 @@ The kernel's own entity types, from `framework/kernel/entities/`; a module adds 
 An ETD is a YAML file in the module (`schemas/<entity>.yaml`, listed in
 `module.yaml`) or the kernel (`entities/`). Its fields — `id_prefix`,
 `name`, `plural_name`, `folder`, `location`, `naming`, `grounding`,
-`grounding_field`, `fields[]` (`name`, `kind`, `required`,
+`grounding_field`, `parent_field`, `fields[]` (`name`, `kind`, `required`,
 `allowed_values`, `target_type`, `backref`, `required_when_closed`) and
 `workflow` (`initial`, `states`, `closed_states`, `transitions`) — are
 specified in `MODULE-SPECIFICATION.md` §4, and machine-readably in

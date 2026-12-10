@@ -129,6 +129,17 @@ def test_pins_survive_gc(project):
     assert j.blob_exists(project, sha)
 
 
+def test_verify_ignores_operating_system_noise_journaled_by_mistake(project):
+    """RM-000044: a `.DS_Store` once journaled is rewritten by Finder at will;
+    `verify` never reports it unjournaled, as `check` never reports it unrecorded."""
+    dep = load(project)
+    noise = project / ".criterion" / ".DS_Store"
+    noise.write_bytes(b"\0v1")
+    j.append(dep, req([".criterion/.DS_Store"]))
+    noise.write_bytes(b"\0v2, rewritten by Finder")
+    assert [i.code for i in j.verify(dep) if i.code == "unjournaled"] == []
+
+
 def test_verify_flags_unjournaled_edits_and_chain_breaks(project):
     dep = load(project)
     path = ".criterion/items/ITEM-000001-first-item.md"
