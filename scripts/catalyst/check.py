@@ -28,7 +28,7 @@ SUPPORTED_FORMATS = {"1.0-rc", "1.0"}
 
 # Files operating systems drop into any directory: never product work, so never
 # an unrecorded change (anything else is opted out with .catalystignore).
-NOISE = frozenset({".DS_Store", "Thumbs.db", "desktop.ini"})
+NOISE = journal.NOISE
 
 
 @dataclass
