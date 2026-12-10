@@ -6,6 +6,14 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.134.0 — unreleased
+
+- Added: a type may declare `parent_field`, a `ref` or `ref-list` field whose first target its entities are shown
+  under when it is not the grounding field (REQ-000136, STEP-000180): software-engineering 5.0.0 shows a test under the
+  functional requirement it verifies. It is read from `module.yaml` and ETD files and served in the type view
+  (`catalyst graph`, the UI; `spec/graph.schema.json`); `catalyst check` reports one that names no field of the type, or a field that is not a
+  reference. An `inherited` type is still shown under its `grounding_field`.
+
 ## 0.133.0 — 2026-12-09
 
 - Added: a type's guards gain `subsections_have: <section> / <label>` (REQ-000135, STEP-000178). Entering the

@@ -544,6 +544,7 @@ def graph(dep: Deployment, corpus: Corpus) -> dict:
             "location": etd.location,
             "grounding": etd.grounding,
             "grounding_field": etd.grounding_field,
+            "parent_field": etd.parent_field,
             "fields": [
                 {"name": f.name, "kind": f.kind, "required": f.required, "target_type": f.target_type}
                 for f in etd.fields

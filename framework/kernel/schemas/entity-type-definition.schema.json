@@ -46,6 +46,10 @@
       "description": "Field holding the grounding link; required unless `grounding` is `none`.",
       "x-required": "Conditional"
     },
+    "parent_field": {
+      "type": "string",
+      "description": "A `ref` or `ref-list` field whose first target this type's entities are shown under, when it is not the grounding field (a test under the functional requirement it verifies). An `inherited` type is shown under its `grounding_field` without it. Default: none."
+    },
     "fields": {
       "type": "array",
       "items": {
