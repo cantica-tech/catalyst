@@ -9,14 +9,13 @@ messages.
 ## 0.134.0 — 2026-12-10
 
 - Added: a type may declare `parent_field`, a `ref` or `ref-list` field whose first target its entities are shown
-  under when it is not the grounding field (REQ-000136, STEP-000180): software-engineering 5.0.0 shows a test under the
-  functional requirement it verifies. It is read from `module.yaml` and ETD files and served in the type view
+  under when it is not the grounding field (REQ-000136, STEP-000180): a module can show a test under the requirement it
+  verifies. It is read from `module.yaml` and ETD files and served in the type view
   (`catalyst graph`, the UI; `spec/graph.schema.json`); `catalyst check` reports one that names no field of the type, or a field that is not a
   reference. An `inherited` type is still shown under its `grounding_field`.
 - Fixed: `journal verify` (and so `catalyst check`) no longer reports a `.DS_Store`, `Thumbs.db` or `desktop.ini` as
   unjournaled when a journal entry once recorded it by mistake (BUG-000079): the operating system rewrites it at will.
   It is the set `check` already ignored as unrecorded changes.
-- Pairs with software-engineering 5.0.0 (functional requirements as entities), which requires this kernel.
 
 ## 0.133.0 — 2026-12-09
 
