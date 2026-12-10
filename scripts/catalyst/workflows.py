@@ -133,11 +133,23 @@ def problems(dep: Deployment, corpus: Corpus) -> list[str]:
 
 
 def definition_problems(dep: Deployment) -> list[str]:
-    """What is wrong with a type's `due` or one of its guards (`check` reports each as an error)."""
+    """What is wrong with a type's `due`, its `parent_field` or one of its guards (`check` reports each as an
+    error)."""
     from catalyst import guards as guard_rules
 
     out = []
     for prefix, etd in sorted(dep.etds.items()):
+        if etd.parent_field:
+            fd = next(
+                (f for f in etd.fields if conditions.norm_field(f.name) == conditions.norm_field(etd.parent_field)),
+                None,
+            )
+            if fd is None:
+                out.append(f"{prefix}: `parent_field` names `{etd.parent_field}`, which is not one of its fields")
+            elif fd.kind not in ("ref", "ref-list"):
+                out.append(
+                    f"{prefix}: `parent_field` names `{etd.parent_field}`, a field of kind `{fd.kind}`, not a reference"
+                )
         if etd.workflow.due:
             try:
                 name, _ = due_spec(etd.workflow.due)

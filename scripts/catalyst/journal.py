@@ -56,6 +56,11 @@ LOCK_STALE = 300.0  # an append hashes and pins every file it names
 PIN_REF = "refs/catalyst/journal"
 WC = ".criterion/"
 ACTIONS = ("create", "update", "close", "retire", "status-change", "sync", "redact", "signal", "settle")
+# Files operating systems drop into any directory and rewrite at will: never
+# product work, so never unrecorded, and never unjournaled even when a journal
+# entry once recorded one by mistake (RM-000044-yCNjAMXO).
+NOISE = frozenset({".DS_Store", "Thumbs.db", "desktop.ini"})
+
 REQUIRED = ("timestamp", "actor", "command", "action", "artifact", "targets", "intent", "files")
 VIA = ("agent", "person", "server")  # how an entry's change was made (fw-STRUCTURE-000022, design 33 §3)
 VIA_VARIABLE = "CATALYST_VIA"  # says it outright: `catalyst mcp` and `agent run` set it for what they run
@@ -910,7 +915,7 @@ def verify(dep: Deployment) -> list[Issue]:
             continue
         repo, rel = where
         current = current_by[repo][rel]
-        if current != after:
+        if current != after and path.rsplit("/", 1)[-1] not in NOISE:
             state = "deleted" if current is None else "changed"
             issues.append(
                 Issue(level(cli), "unjournaled", n, f"{path} {state} since its last journal entry", not cli, path=path)

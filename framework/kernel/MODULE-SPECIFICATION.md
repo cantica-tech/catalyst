@@ -146,7 +146,10 @@ keyed by its prefix, instead of one ETD file per type, and catalyst
 generates what the module would otherwise ship (module v3, M3):
 
 - **The type**: `name`, `plural`, `folder`, `location`, `grounding` (with
-  `grounding_field`, or `{ inherited_from: <field> }`), `fields` as a map
+  `grounding_field`, or `{ inherited_from: <field> }`), `parent_field` (a
+  reference field whose first target its entities are shown under, when it is
+  not the grounding field: a test under the functional requirement it
+  verifies; kernel >= 0.134.0), `fields` as a map
   (`kind`, `required`, `to` for a reference's target — a list for several —,
   `values` for an enum, `backref`, `required_when_closed`, `hint`), `states`,
   `status_hint`,
@@ -208,6 +211,7 @@ format and live in `framework/kernel/entities/`.
 | `folder` | `string` | Yes | The type's folder name. |
 | `grounding` | `string` | Yes | `required` (links directly to the grounding type), `inherited` (through a parent entity), or `none`. |
 | `grounding_field` | `string` | Conditional | Field holding the grounding link; required unless `grounding` is `none`. |
+| `parent_field` | `string` | No | A `ref` or `ref-list` field whose first target this type's entities are shown under, when it is not the grounding field (a test under the functional requirement it verifies). An `inherited` type is shown under its `grounding_field` without it. Default: none. |
 | `fields` | `list[object]` | Yes | Ordered field definitions. |
 | `workflow` | `object` | Yes | Lifecycle states and transitions. |
 | `naming` | `string` | No | `id-summary` (default: `<ID>-<short-summary>.md`, INV-7) or `free-form` (files keyed by a free name, exempt from INV-7). |

@@ -261,6 +261,13 @@
             "null"
           ]
         },
+        "parent_field": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The reference field whose first target this type's entities are shown under, when it is not the grounding field (kernel >= 0.134.0)."
+        },
         "fields": {
           "type": "array",
           "items": {
