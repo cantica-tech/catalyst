@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## 0.135.0 — unreleased
+## 0.135.0 — 2026-12-11
 
 - Added: `catalyst identity stop [--dir <checkout>]` stops catalyst-users
   (REQ-000137, STEP-000183, fw-IDENTITY-000018): `docker compose stop` in
