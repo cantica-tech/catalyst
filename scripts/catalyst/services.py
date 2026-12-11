@@ -1,8 +1,10 @@
-"""catalyst-users started on this machine, and every start of it logged (fw-IDENTITY-000018, REQ-000130).
+"""catalyst-users started and stopped on this machine, and every run logged (fw-IDENTITY-000018, REQ-000130,
+REQ-000137).
 
 `catalyst identity start` runs catalyst-users' `docker compose up -d` in its checkout, waits for its realm to answer
 and appends the run to `$CATALYST_HOME/services/catalyst-users/logs/runs.log`: one JSON object per line, the last
-line the latest start. A start made outside catalyst (the same command typed by hand) is found from Docker's own
+line the latest run. `catalyst identity stop` runs `docker compose stop` there (the containers are kept, so the next
+start resumes them) and appends the stop the same way. A start made outside catalyst (the same command typed by hand) is found from Docker's own
 record of the container (its compose working directory and start time) the next time catalyst looks at the provider,
 and appended as observed: its command is then unknown and written as null, never guessed.
 """
@@ -24,12 +26,13 @@ from typing import Any
 SERVICE = "catalyst-users"
 DEFAULT_ISSUER = "http://localhost:8080/realms/catalyst"  # what catalyst-users' compose.yaml serves
 COMMAND = ("docker", "compose", "up", "-d")
+STOP_COMMAND = ("docker", "compose", "stop")  # not `down`: the containers stay, for the next `up -d` to resume
 DEFAULT_WAIT = 90.0
 MISSING = 127  # the shell's "command not found", recorded when docker is not installed
 
 
 class ServiceError(Exception):
-    """A start catalyst refuses before running anything (no checkout to run it in)."""
+    """A start or stop catalyst refuses before running anything (no checkout to run it in)."""
 
 
 def log_path() -> Path:
@@ -40,7 +43,7 @@ def log_path() -> Path:
 
 
 def runs() -> list[dict[str, Any]]:
-    """Every logged start, oldest first; a line that is not a JSON object is skipped."""
+    """Every logged run, start or stop, oldest first; a line that is not a JSON object is skipped."""
     path = log_path()
     if not path.is_file():
         return []
@@ -56,13 +59,13 @@ def runs() -> list[dict[str, Any]]:
 
 
 def last_run() -> dict[str, Any] | None:
-    """The latest logged start, or None when nothing is logged."""
+    """The latest logged run, a start or a stop, or None when nothing is logged."""
     logged = runs()
     return logged[-1] if logged else None
 
 
 def record(entry: dict[str, Any]) -> dict[str, Any]:
-    """Append one start to the runs log (created with its directories) and return it."""
+    """Append one run to the runs log (created with its directories) and return it."""
     path = log_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:
@@ -76,7 +79,7 @@ def is_checkout(directory: Path) -> bool:
 
 
 def checkout(directory: str | Path | None) -> Path:
-    """The checkout to start from: `directory`, else the last logged start's. Raises ServiceError when there is
+    """The checkout to start or stop from: `directory`, else the last logged run's. Raises ServiceError when there is
     neither, or when it is not a catalyst-users checkout."""
     if directory is None:
         last = last_run()
@@ -223,4 +226,30 @@ def start(
         entry["started_at"] = mine[0]["started_at"] if mine else None
         if wait > 0:
             entry["ready"] = ready(issuer, wait)
+    return record(entry)
+
+
+def stop(directory: str | Path | None, run: Callable[..., Any] = subprocess.run) -> dict[str, Any]:
+    """Stop catalyst-users in its checkout (`checkout`) with `docker compose stop` and log the run, whether it
+    succeeded or not (REQ-000137). Returns the logged entry; raises ServiceError before running the stop when there
+    is no checkout, neither given, logged, nor running (seen by Docker)."""
+    record_observed(run)  # a start made by hand is logged first: its checkout is then the one to stop
+    where = checkout(directory)
+    entry: dict[str, Any] = {
+        "at": _now(),
+        "how": "catalyst identity stop",
+        "user": _user(),
+        "cwd": str(where),
+        "config": str(where / "compose.yaml"),
+        "command": list(STOP_COMMAND),
+        "exit": None,
+    }
+    try:
+        done = run(list(STOP_COMMAND), cwd=str(where), capture_output=True, text=True)
+        entry["exit"] = done.returncode
+        if done.returncode != 0:
+            entry["error"] = (done.stderr or done.stdout or "").strip()[-2000:]
+    except FileNotFoundError:
+        entry["exit"] = MISSING
+        entry["error"] = "docker is not installed"
     return record(entry)

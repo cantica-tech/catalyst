@@ -6,6 +6,16 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.135.0 — unreleased
+
+- Added: `catalyst identity stop [--dir <checkout>]` stops catalyst-users
+  (REQ-000137, STEP-000183, fw-IDENTITY-000018): `docker compose stop` in
+  its checkout (`--dir`, else the last logged run's), keeping its containers
+  for the next `identity start`. Every stop is logged in
+  `$CATALYST_HOME/services/catalyst-users/logs/runs.log` like a start
+  (`how: catalyst identity stop`); `identity start --last` prints the latest
+  run, a start or a stop. The UI's Users panel uses it for its power switch.
+
 ## 0.134.0 — 2026-12-10
 
 - Added: a type may declare `parent_field`, a `ref` or `ref-list` field whose first target its entities are shown

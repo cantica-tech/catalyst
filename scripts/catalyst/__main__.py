@@ -105,6 +105,8 @@ def cmd_identity(args) -> int:
     sub = args.identity_command
     if sub == "start":
         return _identity_start(args)
+    if sub == "stop":
+        return _identity_stop(args)
     if sub == "status":  # every start of catalyst-users is logged, one made by hand too (fw-IDENTITY-000018)
         from catalyst import services
 
@@ -354,7 +356,7 @@ def _verified_status(doc: dict, state: str) -> dict[str, str]:
 
 def _identity_start(args) -> int:
     """`catalyst identity start` (fw-IDENTITY-000018): start catalyst-users from its checkout and log the run, or,
-    with --last, print the latest logged start."""
+    with --last, print the latest logged run, a start or a stop."""
     from catalyst import services
 
     if args.last:
@@ -397,6 +399,28 @@ def _identity_start(args) -> int:
         return 1
     state = "ready" if entry["ready"] else "started (not waited for)"
     print(f"catalyst-users {state}: `{command}` in {entry['cwd']}; logged in {services.log_path()}")
+    return 0
+
+
+def _identity_stop(args) -> int:
+    """`catalyst identity stop` (fw-IDENTITY-000018, REQ-000137): stop catalyst-users in its checkout (`--dir`, else
+    the last logged run's) with `docker compose stop`, and log the run. Exit 0 once stopped, 1 otherwise."""
+    from catalyst import services
+
+    try:
+        entry = services.stop(args.dir)
+    except services.ServiceError as exc:
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return 1
+    command = " ".join(entry["command"])
+    if entry["exit"] != 0:
+        print(
+            f"catalyst: `{command}` in {entry['cwd']} failed ({entry['exit']}): {entry.get('error', '')}",
+            file=sys.stderr,
+        )
+        print(f"logged in {services.log_path()}", file=sys.stderr)
+        return 1
+    print(f"catalyst-users stopped: `{command}` in {entry['cwd']}; logged in {services.log_path()}")
     return 0
 
 
@@ -4827,7 +4851,14 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument(
         "--wait", type=float, default=90.0, help="seconds to wait for the realm to answer (default 90; 0: do not wait)"
     )
-    q.add_argument("--last", action="store_true", help="print the latest logged start; start nothing")
+    q.add_argument("--last", action="store_true", help="print the latest logged run, a start or a stop; start nothing")
+    q.set_defaults(func=cmd_identity)
+    q = ids_.add_parser(
+        "stop",
+        help="stop catalyst-users (`docker compose stop` in its checkout, keeping its containers) and log the run in "
+        "$CATALYST_HOME/services/catalyst-users/logs/runs.log (fw-IDENTITY-000018)",
+    )
+    q.add_argument("--dir", help="the catalyst-users checkout (default: the last logged run's)")
     q.set_defaults(func=cmd_identity)
     q = ids_.add_parser("link", help="keep a retired user's userid as yours, once (migration 0.106.0)")
     q.add_argument("user", help="the retired user (name, username or userid), who must be you")
