@@ -254,3 +254,14 @@ def test_mcp_only_agents_get_the_server_under_their_own_key(home, tmp_path, monk
     assert "catalyst" in _json(override)["mcpServers"]
     assert set(agents.MCP_ONLY) <= set(agents.AGENTS)
     assert all(len(agents.changes(a)) == 1 for a in agents.MCP_ONLY)
+
+
+def test_status_says_which_agents_agent_run_can_drive(home, capsys):
+    """REQ-000138 (TEST-000587): `binary` from the run adapter, `runnable` when it is on PATH."""
+    found = {"claude": "/usr/local/bin/claude"}
+    rows = {r["agent"]: r for r in agents.status(which=found.get)}
+    assert (rows["claude-code"]["binary"], rows["claude-code"]["runnable"]) == ("claude", True)
+    assert (rows["gemini"]["binary"], rows["gemini"]["runnable"]) == ("gemini", False)
+    assert (rows["codex"]["binary"], rows["codex"]["runnable"]) == (None, False)
+    assert (rows["vscode"]["binary"], rows["vscode"]["runnable"]) == (None, False)
+    assert schema_check.problems(list(rows.values()), schema_check.load("agent-status")) == []

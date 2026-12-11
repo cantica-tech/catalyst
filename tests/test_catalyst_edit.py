@@ -290,3 +290,56 @@ def test_an_optional_field_not_given_is_empty_not_the_templates_hint(tmp_path):
     text = res.file.read_text(encoding="utf-8")
     assert "| **Priority** | *(none yet)* |" in text and "how urgent" not in text
     assert not [f for f in validate(load(project), load_corpus(load(project))) if f.code == "enum-value"]
+
+
+def test_new_leaves_out_an_index_another_writer_already_journaled(tmp_path, monkeypatch):
+    """BUG-000082: another writer regenerated and journaled the index first; the entity is still journaled."""
+    from catalyst import indexes, journal
+
+    project = _project(tmp_path)
+    dep, corpus = _state(project)
+    real = indexes.regenerate
+
+    def regenerate_then_journaled_by_another(dep, corpus):
+        changes = real(dep, corpus)
+        journal.append(
+            dep,
+            journal.AppendRequest(
+                command="catalyst new",
+                action="update",
+                artifact="indexes",
+                targets=[],
+                intent=["another session's write regenerated the index first"],
+                files=[str(c.path) for c in changes],
+                actor=USER,
+            ),
+        )
+        return changes
+
+    monkeypatch.setattr(indexes, "regenerate", regenerate_then_journaled_by_another)
+    res = edit.new(dep, corpus, "SUB", "Another sub", {"Item": ITEM}, _signer(corpus), [])
+    last = journal_entries(project / ".criterion")[-1]
+    assert last["artifact"] == res.id
+    paths = [f["path"] for f in last["files"]]
+    assert any(res.file.name in p for p in paths) and not any(p.endswith("subs.md") for p in paths)
+    dep, corpus = _state(project)
+    assert not [f for f in validate(dep, corpus) if f.level == ERROR]
+
+
+def test_a_refused_journal_entry_leaves_nothing_written(tmp_path, monkeypatch):
+    """BUG-000082: a writing verb whose entry is refused restores what it wrote, the new file and the back-reference."""
+    from catalyst import journal
+
+    project = _project(tmp_path)
+    dep, corpus = _state(project)
+    item = corpus.artifacts[ITEM][0].file
+    before = {p: p.read_bytes() for p in (project / ".criterion").rglob("*.md")}
+
+    def refused(dep, req):
+        raise journal.JournalError("refused")
+
+    monkeypatch.setattr(journal, "append", refused)
+    with pytest.raises(journal.JournalError):
+        edit.new(dep, corpus, "SUB", "Another sub", {"Item": ITEM}, _signer(corpus), [])
+    after = {p: p.read_bytes() for p in (project / ".criterion").rglob("*.md")}
+    assert after == before and item.read_bytes() == before[item]

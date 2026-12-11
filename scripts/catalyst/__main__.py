@@ -1667,7 +1667,8 @@ def cmd_agent(args) -> int:
                     parts = ", ".join(
                         f"{k} {'yes' if v else 'unknown' if v is None else 'no'}" for k, v in row["parts"].items()
                     )
-                    print(f"{row['agent']:<12} {'installed' if row['installed'] else '-':<10} {parts}")
+                    runs = "runs" if row["runnable"] else "-"  # `catalyst agent run` can drive it here (REQ-000138)
+                    print(f"{row['agent']:<12} {'installed' if row['installed'] else '-':<10} {runs:<5} {parts}")
             return 0
         print("\n".join(agents.run(args.agent, install=args.agent_command == "install")))
         return 0
@@ -4370,7 +4371,7 @@ def build_parser() -> argparse.ArgumentParser:
         q = ags.add_parser(verb, help=text)
         q.add_argument("agent", choices=agents_mod.AGENTS)
         q.set_defaults(func=cmd_agent)
-    q = ags.add_parser("status", help="which agents have catalyst")
+    q = ags.add_parser("status", help="which agents have catalyst, and which `agent run` can drive")
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=cmd_agent)
     q = ags.add_parser("run", help="dispatch a command to the project's agent; stream what it does and what it cost")

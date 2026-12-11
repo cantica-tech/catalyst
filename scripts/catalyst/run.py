@@ -390,6 +390,18 @@ def adapter_for(agent: str, which: Callable[[str], str | None] = shutil.which) -
     return adapter
 
 
+def runnable(agent: str, which: Callable[[str], str | None] = shutil.which) -> tuple[str | None, bool]:
+    """Whether `catalyst agent run` can drive `agent` here (REQ-000138): its run
+    adapter's binary (`None` when catalyst has no adapter for it) and whether
+    that binary is on PATH. `agent status` reports both; a UI offers only the
+    agents it says are runnable."""
+    make = ADAPTERS.get(agent)
+    if make is None:
+        return None, False
+    binary = make().binary
+    return binary, which(binary) is not None
+
+
 def stream(adapter: Adapter, lines: Iterable[str]) -> Iterator[Event]:
     """The events of a run's output lines, in order."""
     for line in lines:
