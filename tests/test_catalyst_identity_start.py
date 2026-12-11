@@ -1,4 +1,5 @@
-"""`catalyst identity start` and the catalyst-users runs log (fw-IDENTITY-000018, REQ-000130).
+"""`catalyst identity start`, `catalyst identity stop` and the catalyst-users runs log (fw-IDENTITY-000018, REQ-000130,
+REQ-000137).
 
 Docker is never run: `services.start` and `services.containers` take the runner, and the CLI's tests patch it.
 `CATALYST_HOME` is a fresh directory per test (conftest), so the log starts empty.
@@ -47,7 +48,10 @@ class Docker:
         if self.missing:
             raise FileNotFoundError("docker")
         if argv[:2] == ["docker", "compose"]:
-            self.running = self.running or self.up == 0
+            if argv[2:] == ["stop"]:  # the stop answers what `up` was told to; a successful one ends the container
+                self.running = self.running and self.up != 0
+            else:
+                self.running = self.running or self.up == 0
             return SimpleNamespace(returncode=self.up, stdout="", stderr="" if self.up == 0 else "daemon not running")
         if argv[:2] == ["docker", "ps"]:
             return SimpleNamespace(returncode=0, stdout="abc\n" if self.running and self.cwd else "", stderr="")
@@ -172,3 +176,96 @@ def test_the_cli_says_when_nothing_is_logged(tmp_path, monkeypatch, capsys):
     assert "no catalyst-users start is logged" in capsys.readouterr().err
     assert main(["identity", "start"]) == 1
     assert "--dir" in capsys.readouterr().err
+
+
+# `catalyst identity stop` (REQ-000137-yCNjAMXO; TEST-000285-yCNjAMXO, TEST-000287-yCNjAMXO)
+
+
+def test_a_stop_runs_compose_stop_in_the_checkout_and_is_logged(tmp_path):
+    where = _checkout(tmp_path / "catalyst-users")
+    docker = Docker(cwd=where)
+    entry = services.stop(where, run=docker)
+    assert (["docker", "compose", "stop"], str(where)) in docker.calls
+    assert services.runs() == [entry]
+    assert entry["how"] == "catalyst identity stop"
+    assert entry["command"] == ["docker", "compose", "stop"]
+    assert entry["cwd"] == str(where) and entry["config"] == str(where / "compose.yaml")
+    assert entry["exit"] == 0 and "error" not in entry
+    assert entry["at"].endswith("Z") and entry["user"]
+
+
+def test_a_stop_and_the_next_start_reuse_the_last_directory(tmp_path):
+    where = _checkout(tmp_path / "catalyst-users")
+    services.start(where, wait=0, run=Docker(cwd=where), ready=_always)
+    stopped = services.stop(None, run=Docker(cwd=where))
+    assert stopped["cwd"] == str(where)
+    again = services.start(None, wait=0, run=Docker(cwd=where), ready=_always)
+    assert again["cwd"] == str(where)
+    assert [e["how"] for e in services.runs()] == [
+        "catalyst identity start",
+        "catalyst identity stop",
+        "catalyst identity start",
+    ]
+
+
+def test_a_stop_without_a_checkout_is_refused_before_stopping(tmp_path):
+    docker = Docker()
+    with pytest.raises(services.ServiceError, match="--dir"):
+        services.stop(None, run=docker)
+    (tmp_path / "elsewhere").mkdir()
+    with pytest.raises(services.ServiceError, match="not a catalyst-users checkout"):
+        services.stop(tmp_path / "elsewhere", run=docker)
+    assert not any(argv[:2] == ["docker", "compose"] for argv, _ in docker.calls) and services.runs() == []
+
+
+def test_a_stop_finds_a_checkout_started_by_hand_with_nothing_logged(tmp_path):
+    where = _checkout(tmp_path / "catalyst-users")
+    docker = Docker(cwd=where, running=True)
+    entry = services.stop(None, run=docker)
+    assert entry["cwd"] == str(where) and entry["exit"] == 0
+    assert (["docker", "compose", "stop"], str(where)) in docker.calls
+
+
+def test_a_failed_stop_and_a_missing_docker_are_logged_with_their_exit(tmp_path):
+    where = _checkout(tmp_path / "catalyst-users")
+    failed = services.stop(where, run=Docker(cwd=where, up=1))
+    assert failed["exit"] == 1 and "daemon not running" in failed["error"]
+    missing = services.stop(where, run=Docker(missing=True))
+    assert missing["exit"] == services.MISSING and missing["error"] == "docker is not installed"
+    assert [e["exit"] for e in services.runs()] == [1, services.MISSING]
+
+
+def test_a_start_by_hand_before_catalyst_s_stop_is_logged_first(tmp_path):
+    where = _checkout(tmp_path / "catalyst-users")
+    services.stop(where, run=Docker(cwd=where, running=True))
+    assert [e["how"] for e in services.runs()] == ["observed", "catalyst identity stop"]
+
+
+def test_the_cli_stops_logs_and_names_the_stop_as_the_last_run(tmp_path, monkeypatch, capsys):
+    where = _checkout(tmp_path / "catalyst-users")
+    monkeypatch.setattr(subprocess, "run", Docker(cwd=where))
+    monkeypatch.setattr(services.shutil, "which", lambda _n: "/usr/bin/docker")
+    monkeypatch.setattr(services.stop, "__defaults__", (subprocess.run,))
+    monkeypatch.setattr(services.containers, "__defaults__", (subprocess.run,))
+    monkeypatch.setattr(services.record_observed, "__defaults__", (subprocess.run,))
+    monkeypatch.chdir(tmp_path)
+    assert main(["identity", "stop", "--dir", str(where)]) == 0
+    assert f"catalyst-users stopped: `docker compose stop` in {where}" in capsys.readouterr().out
+    assert main(["identity", "stop"]) == 0  # the last run's checkout
+    capsys.readouterr()
+    assert main(["identity", "start", "--last"]) == 0
+    out = capsys.readouterr().out
+    assert "catalyst identity stop" in out and f"in {where}: docker compose stop" in out
+
+
+def test_the_cli_says_a_failed_stop_and_one_with_nothing_logged(tmp_path, monkeypatch, capsys):
+    where = _checkout(tmp_path / "catalyst-users")
+    monkeypatch.setattr(subprocess, "run", Docker(cwd=where, up=1))
+    monkeypatch.setattr(services.shutil, "which", lambda _n: None)
+    monkeypatch.setattr(services.stop, "__defaults__", (subprocess.run,))
+    monkeypatch.chdir(tmp_path)
+    assert main(["identity", "stop"]) == 1
+    assert "--dir" in capsys.readouterr().err
+    assert main(["identity", "stop", "--dir", str(where)]) == 1
+    err = capsys.readouterr().err
+    assert "`docker compose stop`" in err and "failed (1): daemon not running" in err

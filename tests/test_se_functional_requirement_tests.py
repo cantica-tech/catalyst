@@ -351,7 +351,7 @@ def test_the_migration_extracts_functional_requirements_and_plans_their_tests(se
     assert len(done_frs) == 2
     for fr_id in done_frs:
         fr = next((se.root / "functional-requirements").glob(f"{fr_id.rsplit('-', 1)[0]}-*.md"))
-        assert _row(fr, "Status") == "Verified"
+        assert _row(fr, "Status") == "Specified"  # completed, but no passing test verifies it yet
         planned = re.findall(r"TEST-\d{6}-\w{8}", _row(fr, "Tests"))
         assert len(planned) == 1
         test = next((se.root / "tests").glob(f"{planned[0].rsplit('-', 1)[0]}-*.md"))
