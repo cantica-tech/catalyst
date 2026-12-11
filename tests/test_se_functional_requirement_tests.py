@@ -363,3 +363,57 @@ def test_the_migration_extracts_functional_requirements_and_plans_their_tests(se
     assert not [x for x in out.splitlines() if re.search(r"FR-|TEST-|functional-requirements|tests/", x)], out
     assert mod.main(argv) == 0
     assert "would migrate 0 requirement(s)" in capsys.readouterr().out
+
+
+def test_the_migration_links_a_test_older_than_5_and_finishes_a_requirement_it_left(se, capsys, monkeypatch):
+    """BUG-000081: a 4.x test (`Requirements`, no `Functional requirements`) is linked; a re-run reuses the FR."""
+    req_id, req = _requirement(se, capsys)
+    old_id, old = _test(se, capsys, title="Logs in with a password")
+    text = old.read_text(encoding="utf-8")
+    row = r"^\| \*\*Functional requirements\*\* \|.*\|$"
+    text, n = re.subn(row, f"| **Requirements** | `{req_id}` |", text, flags=re.M)
+    assert n == 1
+    old.write_text(text, encoding="utf-8")
+    code, out = _run(
+        se,
+        capsys,
+        "journal",
+        "append",
+        "--command",
+        "/create-test",
+        "--action",
+        "update",
+        "--artifact",
+        old_id,
+        "--file",
+        str(old),
+        "--intent",
+        "its 4.x shape",
+        "--as",
+        "ada",
+    )
+    assert code == 0, out
+    _old_section(
+        req,
+        "### Requirement 1 — The login form\n\n- **Description**: a user logs in with a password.\n\n"
+        "### Requirement 2 — Logging out\n\n- **Description**: a user logs out.\n",
+    )
+    _rows_before_signature(req, {"Tests": f"`{old_id}`"})
+    left_id, _ = _fr(se, capsys, req_id)  # what a run that stopped half-way left: the first FR, nothing else
+
+    mod = _migration()
+    monkeypatch.chdir(se.project_root)
+    argv = ["--criterion", str(se.root), "--pyz", str(SCRIPTS), "--as", "ada"]
+    assert mod.main(argv) == 0
+    assert f"(reuse {left_id})" in capsys.readouterr().out
+    assert mod.main([*argv, "--apply"]) == 0, capsys.readouterr()
+    capsys.readouterr()
+
+    frs = re.findall(r"FR-\d{6}-\w{8}", _row(req, "Functional requirements"))
+    assert len(frs) == 2 and frs[0] == left_id
+    assert len(list((se.root / "functional-requirements").glob("FR-*.md"))) == 2  # no duplicate
+    assert "| **Requirements** |" not in old.read_text(encoding="utf-8")
+    assert left_id in _row(old, "Functional requirements") and frs[1] in _row(old, "Functional requirements")
+    assert "a user logs in with a password" in next(
+        (se.root / "functional-requirements").glob(f"{left_id.rsplit('-', 1)[0]}-*.md")
+    ).read_text(encoding="utf-8")
