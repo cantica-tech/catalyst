@@ -189,21 +189,28 @@ def _finish(
 
     tier = tier or tiers.inferred(dep, item_id)
     changes = indexes.regenerate(dep, load_corpus(dep))
-    paths = list(dict.fromkeys([*files, *(c.path for c in changes)]))
-    journal.append(
-        dep,
-        journal.AppendRequest(
-            command=command,
-            action=action,
-            artifact=item_id,
-            targets=targets,
-            intent=intent,
-            files=[str(p) for p in paths],
-            actor=actor,
-            tier=tier,
-            extra=extra,
-        ),
-    )
+    written = [str(p) for p in dict.fromkeys(files)]
+    regenerated = [str(c.path) for c in changes]
+    try:
+        journal.append(
+            dep,
+            journal.AppendRequest(
+                command=command,
+                action=action,
+                artifact=item_id,
+                targets=targets,
+                intent=intent,
+                files=written,
+                actor=actor,
+                tier=tier,
+                extra=extra,
+                derived=regenerated,  # an index another writer already journaled is left out (BUG-000082)
+            ),
+        )
+    except journal.JournalError:
+        # Refused: undo what this verb wrote, so nothing stays written and unjournaled (fw-STRUCTURE-000009).
+        journal.restore_journaled(dep, [*written, *regenerated])
+        raise
 
 
 def recompute_derived(dep: Deployment, item_id: str, path: Path) -> None:

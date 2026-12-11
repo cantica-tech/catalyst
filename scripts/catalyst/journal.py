@@ -42,7 +42,7 @@ import secrets
 import string
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import project_file
@@ -572,6 +572,9 @@ class AppendRequest:
     files: list[str]
     actor: str
     allow_unchanged: bool = False
+    # files regenerated from others (indexes): one already in the state its last entry records (another writer
+    # regenerated and journaled it first) is left out, never refused (BUG-000082)
+    derived: list[str] = field(default_factory=list)
     # empty: stamped when written, under the journal lock, so append order is time order (BUG-000061); a
     # request stamped when built could be overtaken by one built later and read back after it
     timestamp: str = ""
@@ -583,6 +586,29 @@ class AppendRequest:
 def head_blob(repo: Path, rel: str) -> str | None:
     # ./ makes the path relative to `repo`, not the repository's top level
     return git(repo, "rev-parse", "-q", "--verify", f"HEAD:./{rel}", check=False) or None
+
+
+def restore_journaled(dep: Deployment, raws: list[str]) -> None:
+    """Put each file back in the state the journal last recorded (else its committed one), removing one it never
+    held: what a writing verb whose entry was refused undoes, so nothing it wrote stays unjournaled (BUG-000082)."""
+    previous = last_after(dep)
+    for raw in dict.fromkeys(raws):
+        path = canonical(dep, raw)
+        where = locate(dep, path)
+        if where is None:
+            continue
+        repo, rel = where
+        blob = previous[path] if path in previous else head_blob(repo, rel)
+        target = repo / rel
+        if blob:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(
+                subprocess.run(
+                    ["git", "-C", str(repo), "cat-file", "blob", blob], capture_output=True, check=True
+                ).stdout
+            )
+        elif target.is_file():
+            target.unlink()
 
 
 def append(dep: Deployment, req: AppendRequest) -> dict:
@@ -660,7 +686,7 @@ def _validate(req: AppendRequest) -> None:
         raise JournalError(f"action '{req.action}' is not one of {', '.join(ACTIONS)}")
     if not req.intent or not all(i.strip() for i in req.intent):
         raise JournalError("at least one non-empty --intent is required: the goal, not a label")
-    if not req.files:
+    if not req.files and not req.derived:
         raise JournalError("at least one --file is required")
     if not all(str(f).strip() for f in req.files):
         raise JournalError("an empty --file names no file")
@@ -671,7 +697,9 @@ def _validate(req: AppendRequest) -> None:
 def _append(dep: Deployment, req: AppendRequest) -> dict:
     previous = last_after(dep)
     files, to_pin, seen = [], {}, set()
-    for raw in req.files:
+    named = {canonical(dep, raw) for raw in req.files}
+    derived = {canonical(dep, raw) for raw in req.derived} - named
+    for raw in [*req.files, *req.derived]:
         path = canonical(dep, raw)
         if Path(os.path.abspath(raw)).is_dir():
             raise JournalError(f"{raw} is a directory: name each file")
@@ -692,6 +720,8 @@ def _append(dep: Deployment, req: AppendRequest) -> dict:
                 f"{raw} does not exist and was never journaled or committed (a criterion file is named "
                 f"absolute or as {WC}<path>, a project file relative to the project){hint}"
             )
+        if before == after and path in derived:
+            continue  # regenerated to the state already journaled: nothing of this change to record
         if before == after and not req.allow_unchanged:
             raise JournalError(
                 f"{path} is unchanged since its last journaled state (pass --allow-unchanged if that is intended)"
@@ -699,6 +729,8 @@ def _append(dep: Deployment, req: AppendRequest) -> dict:
         files.append({"path": path, "before": before, "after": after})
         if after:
             to_pin.setdefault(repo, set()).add(after)
+    if not files:
+        raise JournalError("nothing to journal: every file is in the state its last entry records")
     entry = {
         "timestamp": req.timestamp or now(),
         "actor": req.actor,

@@ -2,14 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cantica-tech/catalyst/spec/agent-status.schema.json",
   "title": "catalyst agent status",
-  "description": "What `catalyst agent status --json` prints: for each agent catalyst can wire, whether each part of its user-level wiring is in place.",
+  "description": "What `catalyst agent status --json` prints: for each agent catalyst can wire, whether each part of its user-level wiring is in place, and whether `catalyst agent run` can drive it on this machine.",
   "type": "array",
   "items": {
     "type": "object",
     "required": [
       "agent",
       "installed",
-      "parts"
+      "parts",
+      "binary",
+      "runnable"
     ],
     "additionalProperties": false,
     "properties": {
@@ -29,6 +31,17 @@
           ]
         },
         "description": "Each part (a settings key path, a file or the MCP registration) and whether it is in place; null when it does not apply."
+      },
+      "binary": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The CLI `catalyst agent run` starts for this agent; null when catalyst has no run adapter for it."
+      },
+      "runnable": {
+        "type": "boolean",
+        "description": "A run adapter exists and its binary is on PATH: `catalyst agent run --agent <agent>` can drive it here."
       }
     }
   }
