@@ -179,7 +179,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst where` | the project's criterion: the home store, or a legacy working copy | `--json` |
 | `catalyst agent install <agent>` | add catalyst to the agent's user-level configuration | — |
 | `catalyst agent uninstall <agent>` | remove catalyst's entries from it | — |
-| `catalyst agent status` | which agents have catalyst | `--json` |
+| `catalyst agent status` | which agents have catalyst, and which `agent run` can drive | `--json` |
 | `catalyst agent run <command> <arguments>` | dispatch a command to the project's agent; stream what it does and what it cost | `--agent`, `--json` |
 | `catalyst agent runs` | this user's logged runs for the project, with what each cost | `--json`, `--limit` |
 | `catalyst mcp` | serve catalyst to an agent over MCP (stdio): its commands, CLI, invariants | — |
@@ -646,7 +646,11 @@ it leaves empty, once nothing of the user's is left in it, along with any
 object catalyst's entry emptied; a file that is not plain JSON is left alone
 and the snippet to add is printed. `agents/claude-code/plugin` is the
 same wiring as a Claude Code plugin; it runs the launcher in
-`$CATALYST_HOME/bin` (default `~/.catalyst/bin`). `status` reports each agent.
+`$CATALYST_HOME/bin` (default `~/.catalyst/bin`). `status` reports each agent:
+its wiring part by part, and whether `catalyst agent run` can drive it here
+(`runnable`: catalyst has a run adapter for it and its CLI, `binary`, is on
+PATH; `binary` is null for an agent with no adapter). A UI offers only the
+runnable agents for the calls it makes (REQ-000138).
 
 ### `catalyst agent run <command> [<arguments>…] [--agent <id>] [--json]`
 

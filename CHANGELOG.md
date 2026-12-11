@@ -8,6 +8,10 @@ messages.
 
 ## 0.135.1 — unreleased
 
+- Added: `catalyst agent status` says which agents `catalyst agent run` can drive on this machine (REQ-000138,
+  STEP-000184): each row of `--json` gains `binary` (the CLI its run adapter starts; null with no adapter) and
+  `runnable` (that CLI is on PATH); the text output marks such an agent `runs`. A UI offers only those for the calls it
+  makes, so a migration never goes through an IDE's chat.
 - Fixed: a writing verb (`new`, `edit`, `link`, `status set`, `rename`, `restore`) whose journal entry is refused
   restores the files it wrote, so none stays written and unjournaled (BUG-000082, fw-STRUCTURE-000009). An index
   another writer already regenerated and journaled is left out of the entry, never a reason to refuse it: two

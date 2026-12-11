@@ -22,6 +22,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -545,7 +546,13 @@ def run(agent: str, install: bool) -> list[str]:
     return lines
 
 
-def status() -> list[dict]:
+def status(which: Callable[[str], str | None] = shutil.which) -> list[dict]:
+    """Each agent catalyst can wire: whether each part of its user-level wiring
+    is in place (`installed`, `parts`), and the CLI `catalyst agent run` would
+    start for it (`binary`, null with no run adapter) and whether that CLI is on
+    PATH (`runnable`, REQ-000138). `which` finds a binary; tests pass a fake."""
+    from catalyst import run as runs  # run imports journal; keep agents' import light
+
     rows = []
     for agent in AGENTS:
         parts = {".".join(c.path) or c.file.name: _present(c) for c in changes(agent)}
@@ -558,5 +565,14 @@ def status() -> list[dict]:
             parts[f"{block.file.name} {block.header}"] = _toml_present(block.file, block.header)
         if agent == "claude-code":
             parts["mcp (user scope)"] = _claude_mcp_present()
-        rows.append({"agent": agent, "installed": all(v for v in parts.values() if v is not None), "parts": parts})
+        binary, can_run = runs.runnable(agent, which)
+        rows.append(
+            {
+                "agent": agent,
+                "installed": all(v for v in parts.values() if v is not None),
+                "parts": parts,
+                "binary": binary,
+                "runnable": can_run,
+            }
+        )
     return rows
