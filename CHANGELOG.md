@@ -6,6 +6,13 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.135.1 — unreleased
+
+- Fixed: a writing verb (`new`, `edit`, `link`, `status set`, `rename`, `restore`) whose journal entry is refused
+  restores the files it wrote, so none stays written and unjournaled (BUG-000082, fw-STRUCTURE-000009). An index
+  another writer already regenerated and journaled is left out of the entry, never a reason to refuse it: two
+  sessions creating entities in one criterion at once no longer leave a new entity unjournaled.
+
 ## 0.135.0 — 2026-12-11
 
 - Added: `catalyst identity stop [--dir <checkout>]` stops catalyst-users
