@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## 0.135.1 — unreleased
+## 0.135.1 — 2026-12-11
 
 - Added: `catalyst agent status` says which agents `catalyst agent run` can drive on this machine (REQ-000138,
   STEP-000184): each row of `--json` gains `binary` (the CLI its run adapter starts; null with no adapter) and
