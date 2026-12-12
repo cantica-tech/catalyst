@@ -245,6 +245,7 @@ def attribute_paths(dep: Deployment) -> list[str]:
     # there must surface as conflicts, not as silently duplicated rows.
     # the signers ledger is append-only too: two first signatures on two machines both stay (fw-IDENTITY-000003)
     paths = ["development/journal.jsonl", "development/journal/**/*.jsonl", "IAM/signers.jsonl"]
+    # a zipped shard (fw-STRUCTURE-000040) is written once, by one actor on one machine: never merged, never diffed
     for etd in dep.etds.values():
         folder = dep.folder(etd)
         if folder is not None and etd.naming != "free-form":
@@ -401,8 +402,10 @@ class Facts:
 
 
 def _journal_source(name: str) -> bool:
-    """The legacy journal file or one of its shards (journal.py)."""
-    return name == "development/journal.jsonl" or (name.startswith("development/journal/") and name.endswith(".jsonl"))
+    """The legacy journal file or one of its shards, live or zipped (journal.py, fw-STRUCTURE-000040)."""
+    return name == "development/journal.jsonl" or (
+        name.startswith("development/journal/") and name.endswith((".jsonl", ".jsonl.zip"))
+    )
 
 
 def facts_at(wc: Path, rev: str) -> Facts:
@@ -431,7 +434,16 @@ def facts_at(wc: Path, rev: str) -> Facts:
             continue
         size = int(header[2])
         body_start = header_end + 1
-        contents[name] = batch[body_start : body_start + size].decode("utf-8", errors="replace")
+        body = batch[body_start : body_start + size]
+        if name.endswith(".jsonl.zip"):  # a zipped shard: its lines are the shard's (fw-STRUCTURE-000040)
+            from catalyst import rotation
+
+            try:
+                contents[name] = rotation.unzip_text(body)
+            except Exception:
+                contents[name] = ""
+        else:
+            contents[name] = body.decode("utf-8", errors="replace")
         pos = body_start + size + 1
     for name, text in contents.items():
         if _journal_source(name):

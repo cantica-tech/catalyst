@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cantica-tech/catalyst/spec/settings-set.schema.json",
+  "title": "catalyst settings set",
+  "description": "What `catalyst settings set --json` and `catalyst settings reset --json` print: the setting and the value it now reads as (for reset, its default).",
+  "type": "object",
+  "required": [
+    "key",
+    "value",
+    "path"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "key": {
+      "type": "string",
+      "description": "The dotted key (`rotation.logs.period`)."
+    },
+    "value": {
+      "type": [
+        "string",
+        "integer"
+      ],
+      "description": "The value as stored or, after reset, the default."
+    },
+    "path": {
+      "type": "string",
+      "description": "The settings file written."
+    }
+  }
+}

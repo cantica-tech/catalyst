@@ -132,7 +132,44 @@ def safe_path(path: object) -> str:
 
 
 def is_journal(path: str) -> bool:
-    return path == "development/journal.jsonl" or (path.startswith("development/journal/") and path.endswith(".jsonl"))
+    """The legacy journal file or a shard, live or zipped (`<shard>.jsonl.zip`, fw-STRUCTURE-000040)."""
+    return path == "development/journal.jsonl" or (
+        path.startswith("development/journal/") and path.endswith((".jsonl", ".jsonl.zip"))
+    )
+
+
+def shard_bytes(path: str, data: bytes | None) -> bytes | None:
+    """A journal file's lines as bytes: a zipped shard's unzipped (a malformed archive is a 422), any other as is."""
+    if data is None or not path.endswith(".zip"):
+        return data
+    from catalyst import rotation
+
+    try:
+        return rotation.unzip_text(data).encode("utf-8")
+    except Exception:
+        raise ServeError(422, f"{path} is not a zipped journal shard") from None
+
+
+def journal_changes(
+    rows: list[tuple[str, str | None, str | None]], blob
+) -> list[tuple[str, bytes | None, bytes | None]]:
+    """Each journal change of a push as (path, the shard's lines before, after), for `entries_in`.
+
+    A rotation (fw-STRUCTURE-000040) removes `<shard>.jsonl` and adds `<shard>.jsonl.zip` in one push: the removal
+    is no change of its own, and the archive is read as the shard it replaces, so it may only add lines to it. An
+    archive removed, or a shard removed without its archive, is refused by `entries_in` like any shortened shard."""
+    by_path = {p: (before, after) for p, before, after in rows}
+    out = []
+    for p, before, after in rows:
+        if not is_journal(p):
+            continue
+        if p.endswith(".jsonl") and after is None and (by_path.get(p + ".zip") or (None, None))[1] is not None:
+            continue  # rotated: the archive's row carries the shard's lines
+        old = shard_bytes(p, blob(before))
+        if p.endswith(".zip") and before is None and p.removesuffix(".zip") in by_path:
+            old = blob(by_path[p.removesuffix(".zip")][0])
+        out.append((p, old, shard_bytes(p, blob(after))))
+    return out
 
 
 def slug(value: object) -> str:
@@ -819,10 +856,10 @@ class Server(Reads):
         else:
             user = _user(pre(USERS) or pre(RETIRED_USERS), userid, pre(SIGNERS))
         entries = []
-        for p, before, after in rows:
-            if is_journal(p):
-                entries += entries_in(content(before), content(after))
-            elif after is not None:
+        for _p, old_lines, new_lines in journal_changes(rows, content):
+            entries += entries_in(old_lines, new_lines)
+        for p, _before, after in rows:
+            if not is_journal(p) and after is not None:
                 content(after)
         names = {slug(user.get("name")), slug(user.get("git_username"))} - {""}
         journaled = set()
@@ -1737,13 +1774,20 @@ class ServeShare:
         shas = {c["after"] for c in changes if c["after"]}
         old = read_blobs(self.root, [c["before"] for c in changes if c["before"] and is_journal(c["path"])])
         new = read_blobs(self.root, [c["after"] for c in changes if c["after"] and is_journal(c["path"])])
-        for c in changes:
-            if is_journal(c["path"]) and c["after"]:
-                try:
-                    found = entries_in(old.get(c["before"] or ""), new.get(c["after"]))
-                except ServeError as e:
-                    raise ShareError(f"{c['path']}: {e}") from None
-                shas |= {sha for e in found for _, sha in entry_shas(e)}
+        blobs_known = {**old, **new}
+        rows = [(c["path"], c["before"], c["after"]) for c in changes if is_journal(c["path"])]
+        try:
+            journal_rows = journal_changes(rows, lambda sha: blobs_known.get(sha) if sha else None)
+        except ServeError as e:
+            raise ShareError(str(e)) from None
+        for path, old_lines, new_lines in journal_rows:
+            if new_lines is None:
+                continue
+            try:
+                found = entries_in(old_lines, new_lines)
+            except ServeError as e:
+                raise ShareError(f"{path}: {e}") from None
+            shas |= {sha for e in found for _, sha in entry_shas(e)}
         client = self.client()
         missing = client.call("POST", "/have", {"shas": sorted(shas)})["missing"]
         blobs = read_blobs(self.root, missing)
@@ -1812,9 +1856,12 @@ class ServeShare:
         named = set()
         for p, sha in incoming.items():
             if is_journal(p) and sha:
-                mine = (self.root / p).read_bytes() if (self.root / p).is_file() else b""
+                here = self.root / p
+                if not here.is_file() and p.endswith(".zip"):
+                    here = self.root / p.removesuffix(".zip")  # the shard the incoming archive rotated
+                mine = shard_bytes(here.name, here.read_bytes()) if here.is_file() else b""
                 try:
-                    named |= {s for e in entries_in(mine, contents[sha]) for _, s in entry_shas(e)}
+                    named |= {s for e in entries_in(mine, shard_bytes(p, contents[sha])) for _, s in entry_shas(e)}
                 except ServeError:
                     raise ShareError(f"{p}: the server's shard does not extend this one") from None
         fetch(named)

@@ -563,14 +563,15 @@ def incoming(dep: Deployment) -> dict | None:
     behind = _git(wc, "rev-list", "--count", f"HEAD..origin/{branch}").strip()
     if not behind or behind == "0":
         return None
-    added = _git(wc, "diff", f"HEAD...origin/{branch}", "--", "development/journal", "development/journal.jsonl")
+    # the journal lines origin has and the merge base lacks, zipped shards included (fw-STRUCTURE-000040)
+    base = _git(wc, "merge-base", "HEAD", f"origin/{branch}").strip()
+    theirs = criterion.facts_at(wc, f"origin/{branch}").journal
+    added = sorted(theirs - (criterion.facts_at(wc, base).journal if base else set()))
     rules: dict[str, str] = {}
     settled_commits: set[str] = set()
-    for line in added.splitlines():
-        if not line.startswith("+") or line.startswith("+++"):
-            continue
+    for line in added:
         try:
-            entry = _json.loads(line[1:])
+            entry = _json.loads(line)
         except ValueError:
             continue
         if not isinstance(entry, dict):

@@ -1502,6 +1502,43 @@ def cmd_impact(args) -> int:
     return 0
 
 
+def cmd_settings(args) -> int:
+    """`settings show|set|reset`: this machine's catalyst settings, `$CATALYST_HOME/settings.toml` (fw-STRUCTURE-000040).
+
+    Needs no deployment. The VS Code extension and the Electron app read and write the settings through it, so the
+    command line, agents and both apps apply the same values."""
+    from catalyst import settings
+
+    try:
+        if args.settings_command == "set":
+            value = settings.set_value(args.key, args.value)
+        elif args.settings_command == "reset":
+            value = settings.reset(args.key)
+        else:
+            value = None
+    except settings.SettingsError as exc:
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    except OSError as exc:
+        print(f"catalyst: cannot write {settings.path()}: {exc}", file=sys.stderr)
+        return 1
+    if args.settings_command in ("set", "reset"):
+        if args.json:
+            print(json.dumps({"key": args.key, "value": value, "path": str(settings.path())}))
+        else:
+            print(f"{args.key} = {value}  ({settings.path()})")
+        return 0
+    shown = settings.show()
+    if args.json:
+        print(json.dumps(shown, indent=2))
+        return 0
+    print(f"# {shown['path']}")
+    for key in settings.KEYS:
+        value, default = settings.get(key), settings.default(key)
+        print(f"{key} = {value}" + ("" if value == default else f"  (default {default})"))
+    return 0
+
+
 def cmd_where(args) -> int:
     """Where the project's criterion is (roadmap R3.1): the project file, its
     name, and the criterion it resolves to — the home store, or legacy."""
@@ -1806,7 +1843,20 @@ def cmd_task(args) -> int:
         command += [args.name, f"AGENT_CMD={agent_cmd}", f"CMD_PREFIX={prefix}", *(["--", *rest] if rest else [])]
     else:
         command += ["--list"]
-    return subprocess.run(command, cwd=project, check=False).returncode
+    return subprocess.run(command, cwd=project, check=False, env=_task_env(project_file.read_dir(project))).returncode
+
+
+def _task_env(data: dict) -> dict[str, str]:
+    """The environment `catalyst task` runs its task in: this one, with `CATALYST_LOG_PART` naming the project's
+    module (`catalyst-<module>`) unless the caller set it, so the catalyst commands the task runs log to that module's
+    part (fw-STRUCTURE-000040)."""
+    from catalyst import command_log
+
+    env = dict(os.environ)
+    module = command_log.part_name(str(data.get("module") or ""))
+    if module and not command_log.part_name(env.get(command_log.ENV)):
+        env[command_log.ENV] = module
+    return env
 
 
 def cmd_runtime(args) -> int:
@@ -4378,6 +4428,25 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_where)
 
+    from catalyst import settings as settings_mod
+
+    p = sub.add_parser(
+        "settings", help="this machine's settings ($CATALYST_HOME/settings.toml): log and journal rotation"
+    )
+    sset = p.add_subparsers(dest="settings_command", required=True)
+    q = sset.add_parser("show", help="every setting, its value and default")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(func=cmd_settings)
+    q = sset.add_parser("set", help="store one setting")
+    q.add_argument("key", choices=settings_mod.KEYS, metavar="key", help=", ".join(settings_mod.KEYS))
+    q.add_argument("value", help=f"a period ({'|'.join(settings_mod.PERIODS)}) or a whole number >= 0")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(func=cmd_settings)
+    q = sset.add_parser("reset", help="put one setting back to its default")
+    q.add_argument("key", choices=settings_mod.KEYS, metavar="key", help=", ".join(settings_mod.KEYS))
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(func=cmd_settings)
+
     from catalyst import agents as agents_mod  # the agents catalyst can wire
 
     p = sub.add_parser("agent", help="wire catalyst into an agent at user level (MCP server, hooks), never a project")
@@ -4894,7 +4963,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 # commands that never end with the status line: long-running, about the status itself, or for machines
-_NO_STATUS_LINE = {"check", "hook", "mcp", "serve", "init", "agent", "spec", "help"}
+_NO_STATUS_LINE = {"check", "hook", "mcp", "serve", "init", "agent", "spec", "help", "settings"}
 
 
 def _status_line(args) -> None:
@@ -4999,12 +5068,45 @@ def _working_copy_refused(args) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """The `catalyst` command line: run one subcommand and return its exit code.
+
+    Every run, whatever its outcome, is appended to its part's command log (fw-STRUCTURE-000040,
+    `command_log`): its exit code, and the error when it failed.
+    """
+    from datetime import UTC, datetime
+
+    from catalyst import command_log
+
+    raw = list(sys.argv[1:] if argv is None else argv)
+    started = datetime.now(UTC)
+    failure: list[str] = []  # the error a failed run reported, for its log line
+    code = 1
+    try:
+        code = _run(raw, failure)
+        return code
+    except SystemExit as exc:  # argparse's usage errors and --help, a subcommand's own exit
+        code = command_log.exit_code(exc.code)
+        if code and not isinstance(exc.code, int) and exc.code is not None:
+            failure.append(str(exc.code))
+        raise
+    except BaseException as exc:  # an unexpected error, or Ctrl-C: logged, then raised as before
+        code = 130 if isinstance(exc, KeyboardInterrupt) else 1
+        failure.append(f"{type(exc).__name__}: {exc}")
+        raise
+    finally:
+        command_log.record(raw, started, code, failure[-1] if failure else None)
+
+
+def _run(argv: list[str], failure: list[str]) -> int:
+    """`main`'s work: parse `argv`, run its subcommand, report catalyst's own errors; each reported error is
+    appended to `failure` for the command log."""
     for stream in (sys.stdout, sys.stderr):  # UTF-8 out, whatever the code page (cp1252), so
         if hasattr(stream, "reconfigure"):  # git and hooks read it back; degrade, never crash
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
-    argv, forewarn = _preview_and_forewarned(list(sys.argv[1:] if argv is None else argv))
+    argv, forewarn = _preview_and_forewarned(argv)
     args = build_parser().parse_args(argv)
     if _working_copy_refused(args):
+        failure.append("a project-only command was given --working-copy")
         return EXIT_USAGE
     try:
         if forewarn is not None and not _forewarn(args, forewarn):
@@ -5013,12 +5115,15 @@ def main(argv: list[str] | None = None) -> int:
         _status_line(args)
         return code
     except (IdError, JournalError, CriterionError, AnalysisError, ShareError) as exc:
+        failure.append(str(exc))
         print(f"catalyst: {exc}", file=sys.stderr)
         return 1
     except DeploymentNotFound as exc:  # WorkingCopyMissing too: no deployment to work on
+        failure.append(str(exc))
         print(f"catalyst: {exc}", file=sys.stderr)
         return EXIT_NO_DEPLOYMENT
     except OSError as exc:  # e.g. git missing, unreadable file
+        failure.append(str(exc))
         print(f"catalyst: {exc}", file=sys.stderr)
         return 1
 
