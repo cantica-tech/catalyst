@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from catalyst import command_log, journal as j, rotation, settings
+from catalyst import command_log, criterion, journal as j, rotation, settings
 from catalyst.__main__ import main
 from catalyst.deployment import load
 from catalyst_fixtures import make_project, write
@@ -224,3 +224,53 @@ def test_a_shard_reopened_beside_its_archive_hides_no_line(project):
     assert _shards(dep, "ada") == ["2026-12.jsonl", "2026-12.jsonl.zip"]
     assert [e for _, e, _ in j.read(dep)] == [first, second]
     assert check_journal_exists(dep.root) == []
+
+
+def test_a_shared_criterion_is_archived_only_once_its_shared_branch_reads_archives(tmp_path, monkeypatch):
+    """The base branch's catalyst checks every pull request: a closed shard stays plain until that branch, as last
+    fetched, is on 0.136.0, and the next append then zips it. Unknown (never fetched) counts as not yet."""
+    project = make_project(tmp_path, git=True)
+    monkeypatch.chdir(project)
+    settings.set_value("rotation.journal.period", "daily")
+    dep = load(project)
+    dep.pointer["kernel_version"] = "0.136.0"
+    if not (dep.root / ".git").exists():
+        j.git(dep.root, "init", "-q")
+    j.git(dep.root, "remote", "add", "origin", "https://example.invalid/criterion.git")
+
+    def append(n: int) -> None:
+        write(project / "src" / "a.py", f"{n}\n")
+        action = "create" if n == 10 else "update"
+        j.append(dep, req(["src/a.py"], action=action, actor="ada", timestamp=f"2026-12-{n}T09:00:00Z"))
+
+    def shared_branch_at(version: str) -> None:
+        blob = j.git(dep.root, "hash-object", "-w", "--stdin", input=version + "\n")
+        tree = j.git(dep.root, "mktree", input=f"100644 blob {blob}\tversion.txt\n")
+        who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        commit = j.git(dep.root, *who, "commit-tree", tree, "-m", version)
+        j.git(dep.root, "update-ref", f"refs/remotes/origin/{criterion.shared_branch(dep)}", commit)
+
+    append(10)
+    append(11)
+    assert _shards(dep, "ada") == ["2026-12-10.jsonl", "2026-12-11.jsonl"]  # never fetched
+    shared_branch_at("0.135.2")
+    append(12)
+    assert _shards(dep, "ada") == ["2026-12-10.jsonl", "2026-12-11.jsonl", "2026-12-12.jsonl"]
+    shared_branch_at("0.136.0")
+    append(13)
+    assert _shards(dep, "ada") == [
+        "2026-12-10.jsonl.zip",
+        "2026-12-11.jsonl.zip",
+        "2026-12-12.jsonl.zip",
+        "2026-12-13.jsonl",
+    ]
+    assert len([e for _, e, _ in j.read(dep) if e and e["actor"] == "ada"]) == 4
+
+
+def test_a_criterion_on_a_server_is_not_archived(tmp_path):
+    """A `catalyst serve` server's version is not known here: its criterion's closed shards stay plain."""
+    dep = load(make_project(tmp_path, git=True))
+    dep.pointer["kernel_version"] = "0.136.0"
+    assert j.archives_allowed(dep)
+    dep.pointer["share"] = "serve"
+    assert not j.archives_allowed(dep)

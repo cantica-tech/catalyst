@@ -421,32 +421,48 @@ ARCHIVES_SINCE = (0, 136, 0)
 archived, so no catalyst it runs can miss an archived line."""
 
 
+def _reads_archives(version: str) -> bool:
+    """Whether a catalyst of this version reads zipped shards; an unreadable version does not."""
+    found = re.match(r"^v?(\d+)\.(\d+)\.(\d+)", version.strip())
+    return bool(found) and tuple(int(x) for x in found.groups()) >= ARCHIVES_SINCE
+
+
 def archives_allowed(dep: Deployment) -> bool:
-    """Whether this deployment's kernel (`catalyst.toml`'s `kernel_version`, else the criterion's `version.txt`)
-    reads zipped shards: only then are closed shards archived."""
+    """Whether every catalyst that reads this criterion reads zipped shards: only then are closed shards archived.
+
+    The deployment's own kernel must (`catalyst.toml`'s `kernel_version`, else the criterion's `version.txt`), and,
+    for a criterion shared through git, so must the shared branch's, as last fetched: its pull requests are checked
+    by the base branch's own catalyst, to which an archived shard would otherwise look deleted. A shared branch not
+    fetched yet is not known to, nor is a `catalyst serve` server, whose version this machine does not know."""
+    from catalyst import criterion
+    from catalyst.store import share_driver
+
     version = str(dep.pointer.get("kernel_version") or "")
     if not version:
         try:
-            version = (dep.root / "version.txt").read_text(encoding="utf-8").strip()
+            version = (dep.root / "version.txt").read_text(encoding="utf-8")
         except OSError:
             return False
-    found = re.match(r"^v?(\d+)\.(\d+)\.(\d+)", version)
-    return bool(found) and tuple(int(x) for x in found.groups()) >= ARCHIVES_SINCE
+    if not _reads_archives(version):
+        return False
+    driver = share_driver(dep)
+    if driver == "local":
+        return True
+    if driver != "git":
+        return False
+    return _reads_archives(git(dep.root, "show", f"origin/{criterion.shared_branch(dep)}:version.txt", check=False))
 
 
 def archive_closed(dep: Deployment, current: str) -> list[str]:
     """Zip this actor's shards on this machine other than `current`, the one just appended to (call with the
-    journal lock held): their period ended or they reached their size. Returns the archives written; none for a
-    deployment whose kernel predates archives (`archives_allowed`)."""
-    if not archives_allowed(dep):
-        return []
+    journal lock held): their period ended or they reached their size. Returns the archives written; none while a
+    catalyst that reads this criterion may predate archives (`archives_allowed`): they are zipped once none does."""
     folder = current.rsplit("/", 1)[0]
     store = store_for(dep)
-    done = []
-    for rel in store.list(folder, ".jsonl"):
-        if rel != current and rel.rsplit("/", 1)[0] == folder:
-            done.append(store.archive(rel))
-    return done
+    closed = [rel for rel in store.list(folder, ".jsonl") if rel != current and rel.rsplit("/", 1)[0] == folder]
+    if not closed or not archives_allowed(dep):
+        return []
+    return [store.archive(rel) for rel in closed]
 
 
 def journal_lock(dep: Deployment):

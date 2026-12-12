@@ -1524,6 +1524,13 @@ earlier shards on the machine are zipped to `<shard>.jsonl.zip`, byte for
 byte. Every journal reader (`journal verify`, `restore`, `unrecorded`,
 `view`, `check`, a criterion's integrity, a server's push) reads an
 archive as the shard it holds, and a journal archive is never deleted.
+A catalyst before 0.136.0 cannot read one, so shards are zipped only when
+the deployment's kernel is 0.136.0 or later and, for a criterion shared
+through git, so is its shared branch's `version.txt` as last fetched (the
+base branch's catalyst checks every pull request). Until then closed
+shards stay plain; the first append after that zips them. A criterion
+shared through `catalyst serve` is never zipped: this machine does not
+know the server's version.
 
 `catalyst settings show [--json]` prints each setting, its value and its
 default; `catalyst settings set <key> <value> [--json]` stores one;

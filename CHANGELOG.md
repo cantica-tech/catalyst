@@ -13,8 +13,17 @@ messages.
   its start, duration, account, directory, arguments (every secret's value masked), exit code and, when it failed, the
   error. The part is `catalyst-core` for the kernel, `catalyst-<module>` for the commands a module's task runs
   (`catalyst task` hands it to the task) and, for a client of the CLI, the name it sets in `CATALYST_LOG_PART`
-  (`catalyst-ui`, `catalyst-user-management`). A log past 5 MiB is rotated once to `commands.log.1`; a log that
-  cannot be written never fails the command.
+  (`catalyst-ui`, `catalyst-user-management`). A log that cannot be written never fails the command.
+- Added: command logs and journal shards rotate by time or size, daily or at 10 MiB by default, and what is rotated is
+  zipped byte for byte (REQ-000140, fw-STRUCTURE-000040). A log keeps its newest 30 archives; a journal archive
+  (`<shard>.jsonl.zip`) is never deleted, and every journal reader reads it as the shard it holds.
+- Added: `catalyst settings show|set|reset` reads and edits this machine's `$CATALYST_HOME/settings.toml`, where the
+  rotation periods and limits are.
+- Changed: journal shards are named by day (`2026-12-12.jsonl`) instead of by month, unless
+  `rotation.journal.period` says otherwise.
+- Upgrading: a catalyst before 0.136.0 cannot read a zipped shard. Closed shards are zipped only once the deployment
+  and, for a criterion shared through git, its shared branch as last fetched are both on 0.136.0 or later; a criterion
+  shared through `catalyst serve` is not zipped (BUG-000085). Everyone who reads the criterion needs 0.136.0 by then.
 
 ## 0.135.2 — 2026-12-12
 
