@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 DEFAULT_URL = "https://raw.githubusercontent.com/cantica-tech/cantica-tech/main/catalyst"
 """catalyst's public distribution: the folder holding `kernel/` and `modules/`."""
@@ -71,18 +71,26 @@ def _open_url(url: str, timeout: float):
     return urllib.request.urlopen(url, timeout=timeout)  # noqa: S310 — https or file, checked below
 
 
+def is_local_folder(root: str) -> bool:
+    """Whether the distribution `root` is a folder, not a URL: an absolute path (a Windows one too, whose drive letter
+    `urlparse` would take for a scheme — BUG-000084), a `~/` path, or text with no scheme."""
+    if PureWindowsPath(root).drive or Path(root).expanduser().is_absolute():
+        return True
+    return urllib.parse.urlparse(root).scheme == ""
+
+
 def _source(rel: str) -> tuple[str, Path | None]:
     """The release's location, as text, and its local path when the distribution is a folder."""
     root = base()
+    if is_local_folder(root):
+        local = Path(root).expanduser() / rel
+        return str(local), local
     parsed = urllib.parse.urlparse(root)
     if parsed.scheme == "file":
         local = Path(urllib.request.url2pathname(parsed.path)) / rel
         return str(local), local
     if parsed.scheme in ("http", "https"):
         return f"{root}/{rel}", None
-    if parsed.scheme == "":
-        local = Path(root).expanduser() / rel
-        return str(local), local
     raise DistributionError(f"{URL_VARIABLE} must be an https URL, a file:// URL or a folder, not {root}")
 
 

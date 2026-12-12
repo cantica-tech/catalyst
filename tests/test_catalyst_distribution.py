@@ -124,3 +124,13 @@ def test_the_sync_framework_procedure_names_confirmed_and_both_outcomes():
     assert "`--confirmed`" in procedure and "without asking" in procedure
     assert "stop after the plan, apply nothing" in procedure
     assert "`<kernel>` may be the version `X.Y.Z`" in procedure
+
+
+def test_a_folder_is_a_folder_on_every_os_a_url_a_url(tmp_path):
+    """BUG-000084: a Windows drive letter is no URL scheme."""
+    assert distribution.is_local_folder(r"C:\\Users\\me\\cantica-tech\\catalyst")
+    assert distribution.is_local_folder("D:/dist/catalyst")
+    assert distribution.is_local_folder(str(tmp_path)) and distribution.is_local_folder("~/dist")
+    assert distribution.is_local_folder("relative/dist")
+    assert not distribution.is_local_folder("https://raw.githubusercontent.com/cantica-tech/cantica-tech/main/catalyst")
+    assert not distribution.is_local_folder("file:///tmp/dist")
