@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## 0.135.2 — unreleased
+## 0.135.2 — 2026-12-12
 
 - Added: `catalyst sync plan|apply --kernel X.Y.Z` and `--module <id>@X.Y.Z` fetch those releases from the
   distribution (REQ-000139, STEP-000185): catalyst's public distribution repository, or `$CATALYST_DISTRIBUTION_URL`
