@@ -1,10 +1,20 @@
 """The journal (Rules-of-Rules.md §12, INV-17): append, verify, restore, pin.
 
 It is sharded: each actor on each machine appends to its own file,
-`development/journal/<actor>@<machine>/<YYYY-MM>.jsonl` (the machine is a
+`development/journal/<actor>@<machine>/<period>.jsonl` (the machine is a
 random id kept in `$CATALYST_HOME/machine`), so two people — or one person
 on two machines — never append to the same file and a shared criterion
-merges without conflicts. A deployment made before kernel 0.50 also keeps
+merges without conflicts.
+
+Shards rotate by time or size (fw-STRUCTURE-000040), as this machine's
+`[rotation.journal]` settings say (`settings`): the period names the shard
+(`2026-12-12` daily, `2026-W50` weekly, `2026-12` monthly, `journal` for
+none), and a shard past `max_mib` is continued in the next part of the
+same period (`2026-12-12.002.jsonl`). Once an append opens a new shard,
+this actor's earlier shards on this machine are zipped beside themselves
+(`<shard>.jsonl.zip`, the shard byte for byte) and read like any other: a
+rotation never loses, changes or reorders an entry, and an archive is
+never deleted (INV-17). A deployment made before kernel 0.50 also keeps
 `development/journal.jsonl`, read as one more source and never written.
 The journal reads as every source merged by timestamp, each source keeping
 its own order. Appends run under the criterion's journal lock (`lock.py`),
@@ -34,6 +44,7 @@ point-in-time restore of those states).
 from __future__ import annotations
 
 import collections
+import contextlib
 import datetime
 import json
 import os
@@ -52,6 +63,7 @@ from catalyst.store import store_for
 
 LEGACY = "development/journal.jsonl"  # before kernel 0.50: read, never written
 SHARDS = "development/journal"
+ARCHIVE = ".zip"  # a closed shard, zipped: `<shard>.jsonl.zip` (fw-STRUCTURE-000040)
 LOCK_STALE = 300.0  # an append hashes and pins every file it names
 PIN_REF = "refs/catalyst/journal"
 WC = ".criterion/"
@@ -196,21 +208,51 @@ def locate(dep: Deployment, path: str) -> tuple[Path, str] | None:
 # --- reading -------------------------------------------------------------
 def sources(dep: Deployment) -> list[str]:
     """Every file the journal is read from, criterion-relative: the legacy
-    single file first, then each shard, in a stable order."""
+    single file first, then each shard, live or zipped, in a stable order.
+
+    A shard and its archive side by side are read once when one holds the
+    other's lines and more (a rotation stopped between zipping and removing:
+    the longer is read), and both when they differ (a writer that does not
+    know archives opened the shard again after it was zipped): no line is
+    ever hidden."""
     store = store_for(dep)
-    return [*store.list(LEGACY), *store.list(SHARDS, ".jsonl")]
+    shards = store.list(SHARDS, ".jsonl")
+    live = set(shards)
+    found = list(shards)
+    for rel in store.list(SHARDS, ".jsonl" + ARCHIVE):
+        shard = rel.removesuffix(ARCHIVE)
+        if shard not in live:
+            found.append(rel)
+            continue
+        zipped, open_ = source_text(dep, rel), store.read(shard) or ""
+        if open_.startswith(zipped):
+            continue  # the shard holds every archived line
+        if zipped.startswith(open_):
+            found.remove(shard)  # the archive holds every line the shard does
+        found.append(rel)
+    return [*store.list(LEGACY), *sorted(found)]
+
+
+def source_text(dep: Deployment, rel: str) -> str:
+    """One source's text: a shard's own, or the shard a zipped archive holds."""
+    store = store_for(dep)
+    if rel.endswith(ARCHIVE):
+        from catalyst import rotation
+
+        data = store.read_bytes(rel)
+        return rotation.unzip_text(data) if data else ""
+    return store.read(rel) or ""
 
 
 def texts(dep: Deployment) -> list[str]:
     """The raw text of every journal source (ID allocation scans it)."""
-    store = store_for(dep)
-    return [store.read(rel) or "" for rel in sources(dep)]
+    return [source_text(dep, rel) for rel in sources(dep)]
 
 
 def _source(dep: Deployment, rel: str) -> list[tuple[str, dict | None, str]]:
     name = rel.removeprefix("development/")
     out = []
-    for n, line in enumerate((store_for(dep).read(rel) or "").splitlines(), 1):
+    for n, line in enumerate(source_text(dep, rel).splitlines(), 1):
         if not line.strip():
             continue
         try:
@@ -335,12 +377,76 @@ def actor_slug(actor: str) -> str:
     return slug[:64] or "unknown"
 
 
-def shard(entry: dict) -> str:
-    """The shard an entry is appended to (relative to the criterion)."""
-    month = str(entry.get("timestamp", ""))[:7]
-    if not re.fullmatch(r"\d{4}-\d{2}", month):
-        month = now()[:7]
-    return f"{SHARDS}/{actor_slug(str(entry.get('actor', '')))}@{machine()}/{month}.jsonl"
+def _period(entry: dict) -> str:
+    """The period an entry's shard is named after, by `[rotation.journal] period`: its timestamp's day, ISO week or
+    month, or `journal` when shards rotate by size alone."""
+    from catalyst import rotation, settings
+
+    period = settings.load()["rotation"]["journal"]["period"]
+    if period == "none":
+        return "journal"
+    try:
+        when = parse_time(str(entry.get("timestamp", "")))
+    except (ValueError, TypeError):
+        when = parse_time(now())
+    return rotation.period_key(when, period)
+
+
+def shard(entry: dict, dep: Deployment | None = None) -> str:
+    """The shard an entry is appended to (relative to the criterion): its actor's on this machine, for its period;
+    with `dep`, the next part of that period when the current one reached `[rotation.journal] max_mib`."""
+    folder = f"{SHARDS}/{actor_slug(str(entry.get('actor', '')))}@{machine()}"
+    base = _period(entry)
+    first = f"{folder}/{base}.jsonl"
+    if dep is None:
+        return first
+    from catalyst import rotation, settings
+
+    limit = settings.load()["rotation"]["journal"]["max_mib"] * rotation.MIB
+    store = store_for(dep)
+    parts = re.compile(re.escape(base) + r"(?:\.(\d{3,}))?\.jsonl(?:\.zip)?$")
+    taken = [int(m.group(1) or 1) for rel in store.list(folder) if (m := parts.fullmatch(rel.rsplit("/", 1)[-1]))]
+    n = max(taken, default=1)
+    rel = first if n == 1 else f"{folder}/{base}.{n:03d}.jsonl"
+    current = store.read_bytes(rel)
+    if current is None and store.read_bytes(rel + ARCHIVE) is None:
+        return rel  # a new shard
+    if current is not None and (not limit or len(current) < limit):
+        return rel
+    return f"{folder}/{base}.{n + 1:03d}.jsonl"
+
+
+ARCHIVES_SINCE = (0, 136, 0)
+"""The first kernel whose every journal reader reads a zipped shard: a deployment on an older kernel is never
+archived, so no catalyst it runs can miss an archived line."""
+
+
+def archives_allowed(dep: Deployment) -> bool:
+    """Whether this deployment's kernel (`catalyst.toml`'s `kernel_version`, else the criterion's `version.txt`)
+    reads zipped shards: only then are closed shards archived."""
+    version = str(dep.pointer.get("kernel_version") or "")
+    if not version:
+        try:
+            version = (dep.root / "version.txt").read_text(encoding="utf-8").strip()
+        except OSError:
+            return False
+    found = re.match(r"^v?(\d+)\.(\d+)\.(\d+)", version)
+    return bool(found) and tuple(int(x) for x in found.groups()) >= ARCHIVES_SINCE
+
+
+def archive_closed(dep: Deployment, current: str) -> list[str]:
+    """Zip this actor's shards on this machine other than `current`, the one just appended to (call with the
+    journal lock held): their period ended or they reached their size. Returns the archives written; none for a
+    deployment whose kernel predates archives (`archives_allowed`)."""
+    if not archives_allowed(dep):
+        return []
+    folder = current.rsplit("/", 1)[0]
+    store = store_for(dep)
+    done = []
+    for rel in store.list(folder, ".jsonl"):
+        if rel != current and rel.rsplit("/", 1)[0] == folder:
+            done.append(store.archive(rel))
+    return done
 
 
 def journal_lock(dep: Deployment):
@@ -362,8 +468,10 @@ def write(dep: Deployment, entry: dict) -> str:
     """Append one entry to its shard (call with the journal lock held);
     returns the shard, criterion-relative."""
     entry.setdefault("via", via())
-    rel = shard(entry)
+    rel = shard(entry, dep)
     store_for(dep).append(rel, json.dumps(entry, ensure_ascii=False))
+    with contextlib.suppress(OSError):  # an archive that cannot be written leaves the shard, to be zipped next time
+        archive_closed(dep, rel)
     return rel
 
 

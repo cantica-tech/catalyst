@@ -6,6 +6,16 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.136.0 — unreleased
+
+- Added: every run of the `catalyst` command line is logged (REQ-000140, STEP-000187, fw-STRUCTURE-000040): one JSON
+  line, appended when it ends, to `$CATALYST_HOME/logs/<part>/commands.log` (`~/.catalyst/logs/…` by default), with
+  its start, duration, account, directory, arguments (every secret's value masked), exit code and, when it failed, the
+  error. The part is `catalyst-core` for the kernel, `catalyst-<module>` for the commands a module's task runs
+  (`catalyst task` hands it to the task) and, for a client of the CLI, the name it sets in `CATALYST_LOG_PART`
+  (`catalyst-ui`, `catalyst-user-management`). A log past 5 MiB is rotated once to `commands.log.1`; a log that
+  cannot be written never fails the command.
+
 ## 0.135.2 — 2026-12-12
 
 - Added: `catalyst sync plan|apply --kernel X.Y.Z` and `--module <id>@X.Y.Z` fetch those releases from the

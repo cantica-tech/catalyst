@@ -177,6 +177,9 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst module verify <id>` | recompute each module's hash and compare it with the record (exit 1 on a difference) | `--json` |
 | `catalyst module audit <path>` | a module checkout's role-ownership audit: its own roles only, no kernel or other module role named (exit 1 on an error; no deployment needed) | `--json`, `--kernel`, `--warnings` |
 | `catalyst where` | the project's criterion: the home store, or a legacy working copy | `--json` |
+| `catalyst settings show` | every setting, its value and default | `--json` |
+| `catalyst settings set <key> <value>` | store one setting | `--json` |
+| `catalyst settings reset <key>` | put one setting back to its default | `--json` |
 | `catalyst agent install <agent>` | add catalyst to the agent's user-level configuration | — |
 | `catalyst agent uninstall <agent>` | remove catalyst's entries from it | — |
 | `catalyst agent status` | which agents have catalyst, and which `agent run` can drive | `--json` |
@@ -1495,6 +1498,44 @@ failed; a start made by hand since catalyst last looked is logged as
 observed first, so one started by hand is found with nothing logged.
 Needs no deployment. Exit `0` once stopped, `1` otherwise.
 
+#### Command logs, rotation and `settings`
+
+Every run of `catalyst` (fw-STRUCTURE-000040, REQ-000140), successful or
+not, appends one JSON object per line to
+`$CATALYST_HOME/logs/<part>/commands.log` when it ends: `started`,
+`duration_ms`, `part`, `user`, `pid`, `version`, `cwd`, `command` (the
+subcommand), `argv` (the value of every option named like a password,
+token, secret or credential written as `***`), `exit`, and `error` when
+it failed. The part is `catalyst-core`; a client of the command line names
+its own in `CATALYST_LOG_PART` (`catalyst-ui`, or `ui`, which reads the
+same); `catalyst task` runs its task with `catalyst-<module>`, the
+project's module, unless the caller set one. A log that cannot be written
+never changes the command's outcome.
+
+Logs and journal shards rotate by time or size, as this machine's
+`$CATALYST_HOME/settings.toml` says. A log is zipped to
+`commands-<first start>.log.zip` beside it when a new period has started
+since its first line or it reached `max_mib`, and only the newest `keep`
+archives stay. A journal shard is named after its period
+(`<actor>@<machine>/2026-12-12.jsonl` daily, `2026-W50` weekly,
+`2026-12` monthly, `journal` for none); past `max_mib` it continues in
+`<period>.002.jsonl`; and once an append opens a new shard, that actor's
+earlier shards on the machine are zipped to `<shard>.jsonl.zip`, byte for
+byte. Every journal reader (`journal verify`, `restore`, `unrecorded`,
+`view`, `check`, a criterion's integrity, a server's push) reads an
+archive as the shard it holds, and a journal archive is never deleted.
+
+`catalyst settings show [--json]` prints each setting, its value and its
+default; `catalyst settings set <key> <value> [--json]` stores one;
+`catalyst settings reset <key> [--json]` removes it so it reads as its
+default. Keys: `rotation.logs.period`, `rotation.journal.period` (`daily`,
+`weekly`, `monthly`, `none`; default `daily`), `rotation.logs.max_mib`,
+`rotation.journal.max_mib` (a whole number ≥ 0, `0` no size limit; default
+`10`), `rotation.logs.keep` (≥ 0, `0` keeps all; default `30`). A missing
+file, key or unacceptable value reads as the default. The VS Code
+extension and the Electron app edit the settings through this command.
+Needs no deployment. Exit `0`, or `2` for an unknown key or value.
+
 ### Approval gates: `approve`, `approvals`
 
 Opt-in (decision G): a deployment declares its gates in `IAM/gates.json`
@@ -2570,6 +2611,9 @@ What each command prints with `--json`, and the JSON Schema in `spec/` that desc
 | `catalyst module verify` | `spec/module-list.schema.json` |
 | `catalyst module audit` | `spec/module-audit.schema.json` |
 | `catalyst where` | `spec/where.schema.json` |
+| `catalyst settings show` | `spec/settings-show.schema.json` |
+| `catalyst settings set` | `spec/settings-set.schema.json` |
+| `catalyst settings reset` | `spec/settings-set.schema.json` |
 | `catalyst agent status` | `spec/agent-status.schema.json` |
 | `catalyst agent run` | `spec/run-event.schema.json` |
 | `catalyst agent runs` | `spec/runs.schema.json` |
@@ -2915,6 +2959,12 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--warnings` | also print the warnings |
 |  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst where` | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst settings show` | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst settings set` | `<key>` | rotation.logs.period, rotation.logs.max_mib, rotation.logs.keep, rotation.journal.period, rotation.journal.max_mib (one of `rotation.logs.period`, `rotation.logs.max_mib`, `rotation.logs.keep`, `rotation.journal.period`, `rotation.journal.max_mib`) |
+|  | `<value>` | a period (daily\|weekly\|monthly\|none) or a whole number >= 0 |
+|  | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst settings reset` | `<key>` | rotation.logs.period, rotation.logs.max_mib, rotation.logs.keep, rotation.journal.period, rotation.journal.max_mib (one of `rotation.logs.period`, `rotation.logs.max_mib`, `rotation.logs.keep`, `rotation.journal.period`, `rotation.journal.max_mib`) |
+|  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst agent install` | `<agent>` | the agent to wire, at user level (one of `claude-code`, `copilot`, `vscode`, `cursor`, `codex`, `gemini`, `vibe`, `qwen`, `junie`, `grok`, `devin`, `kimi`, `kiro`, `antigravity`, `amp`, `cline`, `augment`, `zed`) |
 | `catalyst agent uninstall` | `<agent>` | the agent to unwire (one of `claude-code`, `copilot`, `vscode`, `cursor`, `codex`, `gemini`, `vibe`, `qwen`, `junie`, `grok`, `devin`, `kimi`, `kiro`, `antigravity`, `amp`, `cline`, `augment`, `zed`) |
 | `catalyst agent status` | `--json` | machine-readable output (JSON on stdout) |
