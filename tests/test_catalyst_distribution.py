@@ -116,6 +116,24 @@ def test_sync_plan_takes_a_version_and_finds_its_base_beside_it(tmp_path, dist, 
     assert "has no kernel/v9.9.8" in capsys.readouterr().err
 
 
+def test_sync_apply_takes_a_version_and_leaves_the_deployment_on_it(tmp_path, dist, capsys):
+    """What a headless Upgrade runs (`/sync-framework <version> --confirmed` on a clean plan): `sync apply --kernel
+    X.Y.Z` from the distribution, its base fetched beside it, the kernel's change recomposed, nothing left to do."""
+    project, deployed = _deployment(tmp_path)
+    _publish_kernel(tmp_path, dist, deployed)
+    new = _release(tmp_path, "9.9.9")
+    rod = new / "rules-of-development.template.md"
+    rod.write_text(rod.read_text(encoding="utf-8") + "\n<!-- a change in 9.9.9 -->\n", encoding="utf-8")
+    _zip(new, dist / "kernel" / "v9.9.9" / "kernel-v9.9.9.zip")
+    assert main(["--project", str(project), "sync", "apply", "--kernel", "9.9.9"]) == 0
+    root = project / ".criterion"
+    assert (root / "version.txt").read_text(encoding="utf-8").strip() == "9.9.9"
+    assert "a change in 9.9.9" in (root / "CODE-OF-CONDUCT.md").read_text(encoding="utf-8")
+    capsys.readouterr()
+    assert main(["--project", str(project), "sync", "plan", "--kernel", "9.9.9", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["actions"] == []
+
+
 def test_the_sync_framework_procedure_names_confirmed_and_both_outcomes():
     text = (KERNEL / "rules-of-development.template.md").read_text(encoding="utf-8")
     assert "/sync-framework [latest|<version>] [--confirmed]" in text
