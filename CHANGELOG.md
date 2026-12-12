@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## 0.136.0 — unreleased
+## 0.136.0 — 2026-12-12
 
 - Added: every run of the `catalyst` command line is logged (REQ-000140, STEP-000187, fw-STRUCTURE-000040): one JSON
   line, appended when it ends, to `$CATALYST_HOME/logs/<part>/commands.log` (`~/.catalyst/logs/…` by default), with
