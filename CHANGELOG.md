@@ -6,6 +6,17 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.135.2 — 2026-12-12
+
+- Added: `catalyst sync plan|apply --kernel X.Y.Z` and `--module <id>@X.Y.Z` fetch those releases from the
+  distribution (REQ-000139, STEP-000185): catalyst's public distribution repository, or `$CATALYST_DISTRIBUTION_URL`
+  (an https or `file://` URL, or a local folder). They land in `$CATALYST_HOME/cache/distribution/` with the deployed
+  kernel's zip beside them as the sync's base, are reused, and are refused unless each is a release zip of the version
+  asked for. A headless `/sync-framework <version>` no longer needs a checkout or a download it cannot make.
+- Changed: `/sync-framework … --confirmed` (CODE-OF-CONDUCT §4): the person confirmed in a host (the catalyst UI's
+  Upgrade), so a plan with no conflict and no step for the person is applied without asking; otherwise the agent stops
+  after the plan, applies nothing and reports why. Without it, the plan still waits for the user's confirmation.
+
 ## 0.135.1 — 2026-12-11
 
 - Added: `catalyst agent status` says which agents `catalyst agent run` can drive on this machine (REQ-000138,
