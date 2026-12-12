@@ -2,8 +2,8 @@
 shared. Two seams, each behind a handful of verbs, so a driver can change
 without the rest of catalyst knowing:
 
-- `Store`, the working form: `read`, `list`, `append` (append-only files,
-  such as the journal's shards) and `lock`. Driver `home`: the criterion's
+- `Store`, the working form: `read`, `read_bytes`, `list`, `append` (append-only files,
+  such as the journal's shards), `archive` (zip a closed one) and `lock`. Driver `home`: the criterion's
   own directory (`$CATALYST_HOME/projects/<name>/criterion`, or a legacy
   working copy).
 - `Share`, publishing the working form to others: `info`, `status`, `head`,
@@ -41,8 +41,10 @@ class Store(Protocol):
     driver: str
 
     def read(self, rel: str) -> str | None: ...
+    def read_bytes(self, rel: str) -> bytes | None: ...
     def list(self, prefix: str, suffix: str = "") -> list[str]: ...
     def append(self, rel: str, line: str) -> None: ...
+    def archive(self, rel: str) -> str: ...
     def lock(self, name: str, **options) -> contextlib.AbstractContextManager: ...
 
 
@@ -57,6 +59,11 @@ class HomeStore:
         """A file's text, or None when it does not exist."""
         path = self.root / rel
         return path.read_text(encoding="utf-8") if path.is_file() else None
+
+    def read_bytes(self, rel: str) -> bytes | None:
+        """A file's bytes (a zipped journal shard), or None when it does not exist."""
+        path = self.root / rel
+        return path.read_bytes() if path.is_file() else None
 
     def list(self, prefix: str, suffix: str = "") -> list[str]:
         """Files at or under `prefix` ending in `suffix`, criterion-relative,
@@ -75,6 +82,16 @@ class HomeStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8", newline="\n") as fh:
             fh.write(line.rstrip("\n") + "\n")
+
+    def archive(self, rel: str) -> str:
+        """Zip an append-only file that is closed (a journal shard of an ended period, fw-STRUCTURE-000040):
+        `<rel>.zip` holds it byte for byte, then `rel` is removed. Returns the archive, criterion-relative."""
+        from catalyst import rotation
+
+        source = self.root / rel
+        rotation.zip_file(source, source.with_name(source.name + ".zip"))
+        source.unlink()
+        return rel + ".zip"
 
     def lock(self, name: str, **options) -> contextlib.AbstractContextManager:
         """Hold the criterion's `<name>` lock (catalyst.lock) for a block."""

@@ -512,10 +512,14 @@ def check_users_have_userid(root: Path) -> list[str]:
 def check_journal_exists(root: Path) -> list[str]:
     """INV-17: the journal exists — its shards under development/journal/
     and, in deployments made before kernel 0.50, development/journal.jsonl;
-    every non-blank line is a well-formed, schema-complete entry."""
+    every non-blank line is a well-formed, schema-complete entry. A zipped
+    shard (`<shard>.jsonl.zip`, fw-STRUCTURE-000040) is checked as the shard
+    it holds."""
     legacy = root / "development" / "journal.jsonl"
     shards = root / "development" / "journal"
-    sources = ([legacy] if legacy.is_file() else []) + (sorted(shards.rglob("*.jsonl")) if shards.is_dir() else [])
+    live = sorted(shards.rglob("*.jsonl")) if shards.is_dir() else []
+    zipped = sorted(shards.rglob("*.jsonl.zip")) if shards.is_dir() else []  # each checked, its open twin too
+    sources = ([legacy] if legacy.is_file() else []) + sorted(live + zipped)
     if not sources:
         return ["INV-17: the journal is missing — neither development/journal/ nor development/journal.jsonl exists"]
     errors: list[str] = []
@@ -526,7 +530,16 @@ def check_journal_exists(root: Path) -> list[str]:
 
 def _check_journal_source(journal: Path, name: str) -> list[str]:
     errors: list[str] = []
-    text = journal.read_text(encoding="utf-8", errors="ignore")
+    if journal.name.endswith(".jsonl.zip"):
+        import zipfile
+
+        try:
+            with zipfile.ZipFile(journal) as zf:
+                text = "".join(zf.read(n).decode("utf-8", errors="ignore") for n in sorted(zf.namelist()))
+        except (OSError, zipfile.BadZipFile) as exc:
+            return [f"INV-17: {name} is not a readable zipped journal shard ({exc})"]
+    else:
+        text = journal.read_text(encoding="utf-8", errors="ignore")
     for lineno, raw in enumerate(text.splitlines(), start=1):
         line = raw.strip()
         if not line:

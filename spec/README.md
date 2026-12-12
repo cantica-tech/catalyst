@@ -50,6 +50,8 @@ against its schema, with the checker in `tests/schema_check.py`.
 | `signals.schema.json` | `catalyst signal list --json` | — |
 | `review.schema.json` | `catalyst review --json` | — |
 | `id-next.schema.json` | `catalyst id next --json`, `catalyst id next-rule --json` (`--peek`: `reserved` is false) | — |
+| `settings-show.schema.json` | `catalyst settings show --json` | — |
+| `settings-set.schema.json` | `catalyst settings set --json`, `catalyst settings reset --json` | — |
 | `members.schema.json` | `catalyst members <action> --json` | `GET /v1/members`, `POST /v1/members` |
 | `members-check.schema.json` | `catalyst serve members <check> --json` | — (the server's host) |
 | `serve-landing.schema.json` | `catalyst serve landing <action> --json` | — (the server's host) |

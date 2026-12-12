@@ -1,0 +1,171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cantica-tech/catalyst/spec/settings-show.schema.json",
+  "title": "catalyst settings show",
+  "description": "What `catalyst settings show --json` prints: this machine's settings file, every setting's value (the file's where it is acceptable, else the default) and every default (fw-STRUCTURE-000040).",
+  "type": "object",
+  "required": [
+    "path",
+    "settings",
+    "defaults"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "path": {
+      "type": "string",
+      "description": "The settings file, `$CATALYST_HOME/settings.toml` (it may not exist yet)."
+    },
+    "settings": {
+      "type": "object",
+      "required": [
+        "rotation"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "rotation": {
+          "type": "object",
+          "required": [
+            "logs",
+            "journal"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "logs": {
+              "type": "object",
+              "required": [
+                "period",
+                "max_mib",
+                "keep"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "period": {
+                  "type": "string",
+                  "enum": [
+                    "daily",
+                    "weekly",
+                    "monthly",
+                    "none"
+                  ],
+                  "description": "Rotate when a new period starts (none: on size alone)."
+                },
+                "max_mib": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Rotate at this size, in MiB; 0: no size limit."
+                },
+                "keep": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Zipped archives kept per log, the oldest removed first; 0: keep all."
+                }
+              }
+            },
+            "journal": {
+              "type": "object",
+              "required": [
+                "period",
+                "max_mib"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "period": {
+                  "type": "string",
+                  "enum": [
+                    "daily",
+                    "weekly",
+                    "monthly",
+                    "none"
+                  ],
+                  "description": "Rotate when a new period starts (none: on size alone)."
+                },
+                "max_mib": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Rotate at this size, in MiB; 0: no size limit."
+                }
+              },
+              "description": "Journal shards: their archives are never deleted."
+            }
+          }
+        }
+      }
+    },
+    "defaults": {
+      "type": "object",
+      "required": [
+        "rotation"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "rotation": {
+          "type": "object",
+          "required": [
+            "logs",
+            "journal"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "logs": {
+              "type": "object",
+              "required": [
+                "period",
+                "max_mib",
+                "keep"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "period": {
+                  "type": "string",
+                  "enum": [
+                    "daily",
+                    "weekly",
+                    "monthly",
+                    "none"
+                  ],
+                  "description": "Rotate when a new period starts (none: on size alone)."
+                },
+                "max_mib": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Rotate at this size, in MiB; 0: no size limit."
+                },
+                "keep": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Zipped archives kept per log, the oldest removed first; 0: keep all."
+                }
+              }
+            },
+            "journal": {
+              "type": "object",
+              "required": [
+                "period",
+                "max_mib"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "period": {
+                  "type": "string",
+                  "enum": [
+                    "daily",
+                    "weekly",
+                    "monthly",
+                    "none"
+                  ],
+                  "description": "Rotate when a new period starts (none: on size alone)."
+                },
+                "max_mib": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Rotate at this size, in MiB; 0: no size limit."
+                }
+              },
+              "description": "Journal shards: their archives are never deleted."
+            }
+          }
+        }
+      }
+    }
+  }
+}

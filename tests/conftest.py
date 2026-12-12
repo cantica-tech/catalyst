@@ -11,8 +11,12 @@ import pytest
 def _isolated_catalyst_home(tmp_path_factory, monkeypatch):
     """No test reads or writes the real $HOME/.catalyst, nor this machine's catalyst-users settings (its system
     account, design 29 §3.4a)."""
-    monkeypatch.setenv("CATALYST_HOME", str(tmp_path_factory.mktemp("catalyst-home")))
+    home = tmp_path_factory.mktemp("catalyst-home")
+    monkeypatch.setenv("CATALYST_HOME", str(home))
     monkeypatch.setenv("CATALYST_USERS_HOME", str(tmp_path_factory.mktemp("catalyst-users-home")))
+    # The suite's journals keep one shard per actor and month, never rotated by size (the layout before
+    # fw-STRUCTURE-000040); tests/test_journal_rotation.py sets the rotation it tests.
+    (home / "settings.toml").write_text('[rotation.journal]\nperiod = "monthly"\nmax_mib = 0\n', encoding="utf-8")
 
 
 # --- people through catalyst-users (design 29) -------------------------------------------
