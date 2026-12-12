@@ -1103,13 +1103,19 @@ journaled as one `catalyst migrate` entry; a second run finds nothing more to ad
 `framework/kernel` or a kernel release (directory or zip); from a checkout it defaults to the checkout's own. Without
 one, the kernel's templates and migrations are not compared.
 
-### `catalyst sync plan|apply --kernel <dir|zip> [--module <dir|zip|git-url>]`
+### `catalyst sync plan|apply --kernel <dir|zip|X.Y.Z> [--module <dir|zip|git-url|id@X.Y.Z>]`
 
 The mechanical half of `/sync-framework`. `--kernel` is a catalyst
-checkout's `framework/kernel` or a `kernel-vX.Y.Z.zip`; `--module` the
-module's checkout (reduced to what its release ships), its zip, or a git
-repository with an optional `@<ref>` (see `module install`). The base the
-deployment was composed from is found next to a release zip
+checkout's `framework/kernel`, a `kernel-vX.Y.Z.zip`, or a version `X.Y.Z`;
+`--module` the module's checkout (reduced to what its release ships), its
+zip, a git repository with an optional `@<ref>` (see `module install`), or
+`<id>@X.Y.Z`. A version is fetched from the distribution — catalyst's public
+distribution repository, or `$CATALYST_DISTRIBUTION_URL` (an https or
+`file://` URL, or a local folder holding `kernel/` and `modules/`) — into
+`$CATALYST_HOME/cache/distribution/`, with the deployed kernel's zip beside
+it, and reused from there; a file that is not a release zip of the version
+asked for is refused and removed (REQ-000139). The base the deployment was
+composed from is found next to a release zip
 (`…/v<deployed>/kernel-v<deployed>.zip`), or from the checkout's git tag of
 the deployed version; `--base-kernel` names it otherwise.
 
@@ -2843,16 +2849,16 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--as` `AS_USER` | you, as logged in: names only the verified identity, never another person (fw-IDENTITY-000002) |
 |  | `--intent` `INTENT` | why (repeatable; journaled) |
 |  | `--json` | machine-readable output (JSON on stdout) |
-| `catalyst sync plan` | `--kernel` `KERNEL` | the target kernel: framework/kernel of a catalyst checkout, or a kernel-vX.Y.Z.zip |
-|  | `--module` `MODULE` | the target module: its directory, release zip, or git URL[@ref] |
+| `catalyst sync plan` | `--kernel` `KERNEL` | the target kernel: framework/kernel of a catalyst checkout, a kernel-vX.Y.Z.zip, or a version X.Y.Z fetched from the distribution ($CATALYST_DISTRIBUTION_URL) |
+|  | `--module` `MODULE` | the target module: its directory, release zip, git URL[@ref], or <id>@X.Y.Z fetched from the distribution |
 |  | `--base-kernel` `BASE_KERNEL` | the kernel the deployment was composed from (default: found next to the zip, or the git tag) |
 |  | `--cli` `CLI` | the catalyst.pyz to vendor (default: the release's, or built) |
 |  | `--commands-dir` `COMMANDS_DIR` | where an older catalyst wrote the project's command files, to retire them (default: .claude/commands) |
 |  | `--as` `AS_USER` | you, as logged in: names only the verified identity, never another person (fw-IDENTITY-000002) |
 |  | `--intent` `INTENT` | why (repeatable; journaled) |
 |  | `--json` | machine-readable output (JSON on stdout) |
-| `catalyst sync apply` | `--kernel` `KERNEL` | the target kernel: framework/kernel of a catalyst checkout, or a kernel-vX.Y.Z.zip |
-|  | `--module` `MODULE` | the target module: its directory, release zip, or git URL[@ref] |
+| `catalyst sync apply` | `--kernel` `KERNEL` | the target kernel: framework/kernel of a catalyst checkout, a kernel-vX.Y.Z.zip, or a version X.Y.Z fetched from the distribution ($CATALYST_DISTRIBUTION_URL) |
+|  | `--module` `MODULE` | the target module: its directory, release zip, git URL[@ref], or <id>@X.Y.Z fetched from the distribution |
 |  | `--base-kernel` `BASE_KERNEL` | the kernel the deployment was composed from (default: found next to the zip, or the git tag) |
 |  | `--cli` `CLI` | the catalyst.pyz to vendor (default: the release's, or built) |
 |  | `--commands-dir` `COMMANDS_DIR` | where an older catalyst wrote the project's command files, to retire them (default: .claude/commands) |

@@ -116,10 +116,9 @@ A product commit made for the change cites the artifact or rule it serves
   user's decision on each finding (`ANALYSIS-PLAYBOOK.md`, an `ANALYSIS-`
   record, `catalyst analysis`). `--bootstrap` for a project with no rules
   yet; `--incremental` (the default) finds what existing rules miss.
-- `/sync-framework [latest|<version>]` — synchronize the deployed framework
-  with the requested kernel version. If the argument is `latest`, use the
-  newest kernel version available from the framework source. If no argument
-  is provided, synchronize against the currently installed local version.
+- `/sync-framework [latest|<version>] [--confirmed]` — synchronize the
+  deployed framework with the requested kernel version (`latest`: the
+  newest in the framework source; none: the installed local version).
 - `/check-rules [<file>]` (`/audit`) — verify that rules, domains, and
   artifact links remain consistent and do not conflict: `catalyst check` for
   the mechanical checks, then the judgment ones. With a file, report that
@@ -297,13 +296,17 @@ refused pass goes back to its agent. If the playbook is missing, report that
 it is unavailable (`/sync-framework` restores it) and do not invent missing
 content.
 
-When the user enters `/sync-framework [latest|<version>] [--force <scope>]`,
+When the user enters `/sync-framework [latest|<version>] [--force <scope>] [--confirmed]`,
 obtain the target kernel release (`latest`: the newest on the release
 branch; none given: the installed version; a version that is not a tag is
 refused, `SYNCHRONIZE.md` "Version rule") and the active module's matching
 release, then run `catalyst sync plan --kernel <kernel> [--module <module>]`
-and show the plan; on the user's one confirmation, `catalyst sync apply`
-with the same sources. It re-vendors the CLI, copies the invariants,
+(`<kernel>` may be the version `X.Y.Z`, `<module>` `<id>@X.Y.Z`: catalyst
+fetches them) and show the plan; on the user's one confirmation,
+`catalyst sync apply` with the same sources. `--confirmed`: a host's
+Upgrade gave it, so apply a plan with no conflict and no step for the
+person without asking; otherwise stop after the plan, apply nothing, and
+report why. It re-vendors the CLI, copies the invariants,
 refreshes the module tree, recomposes the governing documents (items in
 `.frozen` are skipped; `--force <scope>` means `catalyst recompose --force`
 for them, by hand), retires the command files and hooks older versions

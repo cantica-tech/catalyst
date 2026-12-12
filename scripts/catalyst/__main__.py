@@ -1167,13 +1167,27 @@ def _sync(args, dep, module_spec: str | None, plan_only: bool) -> int:
     a git URL[@ref], fetched for the time of the sync."""
     import tempfile
 
-    from catalyst import modules, sync
+    from catalyst import distribution, modules, sync
 
     with tempfile.TemporaryDirectory(prefix="catalyst-fetch-") as tmp:
         try:
+            kernel = args.kernel
+            # a version, not a path: fetched from the distribution, the deployed version's zip beside it as the sync's
+            # base (REQ-000139); without that zip the sync has no base, as with a lone release zip
+            if distribution.is_version(str(kernel)) and not kernel.exists():
+                kernel = distribution.kernel_zip(str(kernel))
+                deployed = (dep.root / "version.txt").read_text(encoding="utf-8").strip()
+                if args.base_kernel is None and distribution.is_version(deployed) and deployed != str(args.kernel):
+                    try:
+                        distribution.kernel_zip(deployed)
+                    except distribution.DistributionError as exc:
+                        print(f"catalyst: no base for the sync: {exc}", file=sys.stderr)
+            release = distribution.module_spec(module_spec) if module_spec else None
+            if release is not None:
+                module_spec = str(distribution.module_zip(*release))
             module = modules.fetch(module_spec, Path(tmp))[0] if module_spec else None
-            src = sync.Sources(dep, args.kernel, module, args.base_kernel, args.cli)
-        except (sync.SyncError, modules.ModuleError) as exc:
+            src = sync.Sources(dep, kernel, module, args.base_kernel, args.cli)
+        except (sync.SyncError, modules.ModuleError, distribution.DistributionError) as exc:
             print(f"catalyst: {exc}", file=sys.stderr)
             return 1
         return _sync_run(args, dep, src, plan_only)
@@ -4201,9 +4215,13 @@ def build_parser() -> argparse.ArgumentParser:
             "--kernel",
             type=Path,
             required=True,
-            help="the target kernel: framework/kernel of a catalyst checkout, or a kernel-vX.Y.Z.zip",
+            help="the target kernel: framework/kernel of a catalyst checkout, a kernel-vX.Y.Z.zip, or a version X.Y.Z "
+            "fetched from the distribution ($CATALYST_DISTRIBUTION_URL)",
         )
-        q.add_argument("--module", help="the target module: its directory, release zip, or git URL[@ref]")
+        q.add_argument(
+            "--module",
+            help="the target module: its directory, release zip, git URL[@ref], or <id>@X.Y.Z fetched from the distribution",
+        )
         q.add_argument(
             "--base-kernel",
             type=Path,
