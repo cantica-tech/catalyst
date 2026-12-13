@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## Unreleased
+## 0.137.2 — 2026-12-14
 
 - Fixed: a workspace member's criterion CI resolves the workspace's shared rules (BUG-000087, STEP-000191,
   fw-STRUCTURE-000033). A member criterion records its workspace in `workspace.json` (name, shared URL and branch,
