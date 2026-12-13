@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## Unreleased
+## 0.137.0 — 2026-12-13
 
 - Changed: each part's command log moves to `$CATALYST_HOME/projects/<part>/logs/commands.log`
   (`~/.catalyst/projects/catalyst-core/logs/…` by default), its zipped archives beside it (REQ-000141, STEP-000189,
