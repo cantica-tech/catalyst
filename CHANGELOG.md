@@ -6,6 +6,13 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.137.0 — 2026-12-13
+
+- Changed: each part's command log moves to `$CATALYST_HOME/projects/<part>/logs/commands.log`
+  (`~/.catalyst/projects/catalyst-core/logs/…` by default), its zipped archives beside it (REQ-000141, STEP-000189,
+  fw-STRUCTURE-000040). A part's logs still in `$CATALYST_HOME/logs/<part>/` are moved there by its next run, never
+  overwriting a file already in the new folder, and the old folder is removed once empty.
+
 ## 0.136.0 — 2026-12-12
 
 - Added: every run of the `catalyst` command line is logged (REQ-000140, STEP-000187, fw-STRUCTURE-000040): one JSON
