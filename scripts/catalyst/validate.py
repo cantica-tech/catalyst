@@ -120,7 +120,8 @@ class Validator:
         else:
             kind = next((p for p, ids in c.row_items.items() if value in ids), None)
         if kind is None:
-            return False, None
+            # in a workspace this machine cannot read: neither resolved nor dangling
+            return (True, "unverified") if c.unverified(value) else (False, None)
         return True, kind
 
     def check_ref_field(self, art: Artifact, fd: FieldDefinition, raw: str) -> list[str]:
@@ -137,6 +138,15 @@ class Validator:
             if not ok:
                 self.add(
                     ERROR, "dangling-ref", self.rel(art.file), f"`{fd.name}` cites `{v}`, which resolves to nothing"
+                )
+            elif kind == "unverified":
+                ws = self.corpus.unreached_workspace or {}
+                self.add(
+                    WARNING,
+                    "unverified",
+                    self.rel(art.file),
+                    f"`{fd.name}` cites `{v}`, of workspace {ws.get('name')}, whose criterion is not on this "
+                    "machine: not verified (fw-STRUCTURE-000033; in CI, set the CATALYST_WORKSPACE_TOKEN secret)",
                 )
             elif fd.target_type and kind not in fd.target_type.split("|"):
                 self.add(

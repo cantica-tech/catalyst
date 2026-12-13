@@ -220,3 +220,109 @@ def status(workspace_file: Path) -> dict:
             }
         )
     return {"workspace": name, "criterion": str(root) if root.is_dir() else None, "folders": rows}
+
+
+# --- a member's record of its workspace, and CI fetching it (BUG-000087) ----
+
+TOKEN_ENV = "CATALYST_WORKSPACE_TOKEN"  # noqa: S105 — the variable's name, not a token
+_SCP_URL = re.compile(r"^[A-Za-z0-9._-]+@([A-Za-z0-9.-]+):(.+)$")
+_SSH_URL = re.compile(r"^ssh://[A-Za-z0-9._-]+@([A-Za-z0-9.-]+)(?::\d+)?/(.+)$")
+
+
+def record_for(dep) -> dict | None:
+    """What a member criterion records of its workspace: the name its
+    catalyst.toml gives, the workspace criterion's shared URL and branch,
+    and the rule prefixes and domain codes it defines (what a bare checkout
+    reports unverified when it cannot fetch them). None when the deployment
+    is no member, or its workspace criterion is not shared yet."""
+    from catalyst.corpus import _domains, _rules
+
+    name = project_file.workspace_of(dep.pointer or {})
+    root = project_file.workspace_criterion(name) if name else None
+    if root is None or not root.is_dir() or root == dep.root:
+        return None
+    url = proc.git(root, "remote", "get-url", "origin").stdout.strip()
+    if not url:
+        return None
+    branch = proc.git(root, "symbolic-ref", "--short", "HEAD").stdout.strip() or None
+    return {
+        "name": name,
+        "url": url,
+        "branch": branch,
+        "rule_prefixes": sorted({rid.split("-", 1)[0] for rid in _rules(root)[0]}),
+        "domains": sorted(_domains(root)),
+    }
+
+
+def write_record(dep) -> bool:
+    """Write or refresh the member's workspace record; True if it changed.
+    A record already there stays when the workspace criterion is not on this
+    machine: only a machine that can read it rewrites it."""
+    new = record_for(dep)
+    if new is None:
+        return False
+    target = dep.root / project_file.WORKSPACE_RECORD
+    text = json.dumps(new, indent=2) + "\n"
+    if target.is_file() and target.read_text(encoding="utf-8") == text:
+        return False
+    target.write_text(text, encoding="utf-8")
+    return True
+
+
+def https_url(url: str) -> str | None:
+    """The HTTPS form of a repository URL (`git@host:path`,
+    `ssh://git@host/path`, or already `https://`), or None."""
+    if url.startswith("https://"):
+        return url
+    m = _SCP_URL.match(url) or _SSH_URL.match(url)
+    return f"https://{m.group(1)}/{m.group(2).lstrip('/')}" if m else None
+
+
+def fetch(criterion: Path, token: str | None = None) -> tuple[bool, str]:
+    """Clone the workspace criterion that `criterion`'s record names into
+    `$CATALYST_HOME/workspaces/<name>/criterion`, so that `check` there
+    inherits its rules. (fetched, what happened). Not fetching is never an
+    error: `check` then reports the workspace's references unverified.
+
+    The record is read from `criterion` — in CI the base branch's checkout,
+    never the change under review, so a pull request cannot send the token
+    elsewhere. The token goes to github.com only, in an HTTP header passed
+    through git's environment: never in a command line, a URL or .git/config."""
+    import base64
+    import os
+
+    from catalyst.criterion import CriterionError, check_branch, check_url
+
+    record = project_file.workspace_record(criterion)
+    if record is None:
+        return False, "no workspace record: this criterion inherits from no workspace"
+    name = record["name"]
+    dest = project_file.workspace_criterion(name)
+    if dest.is_dir():
+        return True, f"workspace {name}: its criterion is already at {dest}"
+    try:
+        url = check_url(https_url(str(record.get("url") or "")))
+        branch = check_branch(record["branch"]) if record.get("branch") else None
+    except CriterionError as exc:
+        return False, f"workspace {name}: not fetched ({exc}); its references are reported unverified"
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    if token and url.startswith("https://github.com/"):
+        basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        env.update(
+            GIT_CONFIG_COUNT="1",
+            GIT_CONFIG_KEY_0="http.https://github.com/.extraheader",
+            GIT_CONFIG_VALUE_0=f"Authorization: basic {basic}",
+        )
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    res = subprocess.run(
+        ["git", "clone", "--quiet", "--depth", "1", *(["--branch", branch] if branch else []), "--", url, str(dest)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+        check=False,
+    )
+    if res.returncode != 0:
+        why = "no read token (" + TOKEN_ENV + ")" if not token else (res.stderr.strip().splitlines() or ["?"])[-1]
+        return False, f"workspace {name}: not fetched from {url}: {why}; its references are reported unverified"
+    return True, f"workspace {name}: fetched {url} into {dest}"

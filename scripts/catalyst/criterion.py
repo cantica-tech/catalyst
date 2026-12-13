@@ -92,6 +92,12 @@ jobs:
           if git ls-remote --exit-code origin refs/catalyst/journal >/dev/null; then
             git fetch origin refs/catalyst/journal:refs/catalyst/journal
           fi
+      - name: the workspace criterion this one inherits from, if its base records one
+        # read with the CATALYST_WORKSPACE_TOKEN secret, from the base's workspace.json only; without it, check
+        # reports the workspace's references unverified
+        env:
+          CATALYST_WORKSPACE_TOKEN: ${{ secrets.CATALYST_WORKSPACE_TOKEN }}
+        run: python3 "$GITHUB_WORKSPACE/gate/bin/catalyst.pyz" workspace fetch --criterion "$GITHUB_WORKSPACE/gate"
       - name: catalyst check
         working-directory: change
         run: python3 "$GITHUB_WORKSPACE/gate/bin/catalyst.pyz" --working-copy . check
@@ -230,6 +236,15 @@ def in_home(dep: Deployment) -> bool:
     own repository, shared through a remote, with no submodule."""
     name = project_file.project_name(dep.pointer)
     return bool(name) and not dep.standalone and dep.root == project_file.home_criterion(name)
+
+
+def is_workspace(dep: Deployment) -> bool:
+    """The deployment is a workspace's meta criterion,
+    `$CATALYST_HOME/workspaces/<name>/criterion` (R3.1b): no product, no
+    catalyst.toml of its own; shared so that its members' CI can read it
+    (BUG-000087)."""
+    root = dep.root.resolve()
+    return root.name == "criterion" and root.parent.parent == (project_file.home() / "workspaces").resolve()
 
 
 def dirty(wc: Path) -> list[str]:
@@ -730,8 +745,16 @@ def push(
                 allow_unchanged=True,
             ),
         )
+    from catalyst.workspace import write_record
+
     gate = [
-        p for p, changed in ((CI_WORKFLOW, write_ci(dep, CI_TEMPLATE)), (GATE_HASH, write_gate_hash(dep))) if changed
+        p
+        for p, changed in (
+            (CI_WORKFLOW, write_ci(dep, CI_TEMPLATE)),
+            (GATE_HASH, write_gate_hash(dep)),
+            (project_file.WORKSPACE_RECORD, write_record(dep)),
+        )
+        if changed
     ]
     if gate:
         from catalyst import journal as _journal
@@ -745,7 +768,8 @@ def push(
                 targets=[],
                 intent=[
                     "The criterion repository's CI gate follows the vendored CLI: the workflow catalyst "
-                    "wrote, and the checker's recorded hash, now match this working copy."
+                    "wrote, the checker's recorded hash and the workspace it inherits from "
+                    "(workspace.json, BUG-000087) now match this working copy."
                 ],
                 files=[str(wc / p) for p in gate],
                 actor=user,
@@ -929,6 +953,11 @@ def create(
     check_branch(branch)
     if url is not None:
         check_url(url)
+    if is_workspace(dep):
+        if url is None:
+            raise CriterionError("a workspace criterion is shared to a repository: pass its URL")
+        # no CI gate: a workspace criterion vendors no checker (bin/catalyst.pyz) to run one with
+        return _prepare(dep, url, branch, None) + _publish_workspace(dep, url, branch)
     if in_home(dep):
         if url is None and run(wc, "rev-parse", "--git-dir", check=False).returncode == 0 and remote_url(wc):
             raise CriterionError(f"the criterion already has a repository ({remote_url(wc)})")
@@ -997,6 +1026,12 @@ def _prepare(dep: Deployment, url: str | None, branch: str, ci_template: str | N
     if ci_template and write_gate_hash(dep):
         written.append(GATE_HASH)
         notes.append(f"wrote {GATE_HASH} (CI runs the base branch's checker only if it matches)")
+    if ci_template:
+        from catalyst.workspace import write_record
+
+        if write_record(dep):
+            written.append(project_file.WORKSPACE_RECORD)
+            notes.append(f"wrote {project_file.WORKSPACE_RECORD} (CI fetches the workspace criterion it names)")
     if written:
         from catalyst import journal
 
@@ -1193,6 +1228,50 @@ def _push_branch(wc: Path, url: str, branch: str) -> None:
         if run(wc, "merge-base", "--is-ancestor", f"origin/{branch}", "HEAD", check=False).returncode != 0:
             raise CriterionError(f"{url} already has a '{branch}' branch this criterion does not contain")
     run(wc, "push", "-q", "-u", "--", "origin", f"HEAD:refs/heads/{branch}")
+
+
+def _publish_workspace(dep: Deployment, url: str, branch: str) -> list[str]:
+    """Share a workspace criterion: on the shared branch, pushed to `url`,
+    its journal pins shared and the sharing journaled in it. There is no
+    catalyst.toml to record the remote in: the repository's origin is the
+    record, and each member's workspace.json carries it to the member's CI."""
+    from catalyst import journal
+
+    wc = dep.root
+    notes = []
+    current = run(wc, "symbolic-ref", "--short", "HEAD", check=False).stdout.strip()
+    if current != branch:
+        if run(wc, "rev-parse", "-q", "--verify", f"refs/heads/{branch}", check=False).returncode == 0:
+            raise CriterionError(f"the workspace criterion is on '{current}' and already has a '{branch}' branch")
+        run(wc, "branch", "-m", "--", current, branch)
+        notes.append(f"renamed its branch {current} to {branch}, the shared branch")
+    _push_branch(wc, url, branch)
+    notes.append(f"pushed the workspace criterion to {url} ({branch})")
+    try:
+        share_pins(wc)
+    except CriterionError as exc:
+        notes.append(f"journal pins not shared yet: {exc}")
+    actor = _actor(dep)
+    journal.append(
+        dep,
+        journal.AppendRequest(
+            command="catalyst criterion create",
+            action="update",
+            artifact="workspace criterion shared",
+            targets=[],
+            intent=[
+                f"The workspace criterion is shared through {url} ({branch}), so its members' criterion CI can "
+                "fetch it (BUG-000087); each member records it in its workspace.json on its next push."
+            ],
+            files=[str(wc / "version.txt")],
+            actor=actor,
+            allow_unchanged=True,
+        ),
+    )
+    run(wc, "add", "-A")
+    run(wc, *_ident(wc, actor), "commit", "-q", "-m", "Journal the sharing of the workspace criterion")
+    run(wc, "push", "-q", "--", "origin", f"HEAD:refs/heads/{branch}")
+    return notes
 
 
 def _publish_home(dep: Deployment, url: str, branch: str) -> list[str]:
