@@ -1512,7 +1512,8 @@ same); `catalyst task` runs its task with `catalyst-<module>`, the
 project's module, unless the caller set one. A log that cannot be written
 never changes the command's outcome. A part's logs still in
 `$CATALYST_HOME/logs/<part>/` (catalyst 0.136.x) are moved to its new
-folder by its next run, never overwriting a file already there.
+folder by its next run, never overwriting an archive already there; a
+legacy `commands.log` beside a new one is appended to it (BUG-000086).
 
 Logs and journal shards rotate by time or size, as this machine's
 `$CATALYST_HOME/settings.toml` says. A log is zipped to
