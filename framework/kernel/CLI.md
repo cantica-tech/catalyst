@@ -1500,9 +1500,9 @@ Needs no deployment. Exit `0` once stopped, `1` otherwise.
 
 #### Command logs, rotation and `settings`
 
-Every run of `catalyst` (fw-STRUCTURE-000040, REQ-000140), successful or
-not, appends one JSON object per line to
-`$CATALYST_HOME/logs/<part>/commands.log` when it ends: `started`,
+Every run of `catalyst` (fw-STRUCTURE-000040, REQ-000140, REQ-000141),
+successful or not, appends one JSON object per line to
+`$CATALYST_HOME/projects/<part>/logs/commands.log` when it ends: `started`,
 `duration_ms`, `part`, `user`, `pid`, `version`, `cwd`, `command` (the
 subcommand), `argv` (the value of every option named like a password,
 token, secret or credential written as `***`), `exit`, and `error` when
@@ -1510,7 +1510,9 @@ it failed. The part is `catalyst-core`; a client of the command line names
 its own in `CATALYST_LOG_PART` (`catalyst-ui`, or `ui`, which reads the
 same); `catalyst task` runs its task with `catalyst-<module>`, the
 project's module, unless the caller set one. A log that cannot be written
-never changes the command's outcome.
+never changes the command's outcome. A part's logs still in
+`$CATALYST_HOME/logs/<part>/` (catalyst 0.136.x) are moved to its new
+folder by its next run, never overwriting a file already there.
 
 Logs and journal shards rotate by time or size, as this machine's
 `$CATALYST_HOME/settings.toml` says. A log is zipped to
