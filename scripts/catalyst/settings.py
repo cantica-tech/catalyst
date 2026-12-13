@@ -7,7 +7,7 @@ as its default.
 
 The settings so far are rotation's:
 
-    [rotation.logs]      # each part's command log, $CATALYST_HOME/logs/<part>/commands.log
+    [rotation.logs]      # each part's command log, $CATALYST_HOME/projects/<part>/logs/commands.log
     period = "daily"     # daily | weekly | monthly | none: rotate when a new period starts
     max_mib = 10         # rotate at this size, in MiB; 0: no size limit
     keep = 30            # zipped archives kept per log, the oldest removed first; 0: keep all

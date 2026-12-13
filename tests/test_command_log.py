@@ -1,7 +1,8 @@
-"""The command log: one JSON line per catalyst run, in a log per part (fw-STRUCTURE-000040, REQ-000140).
+"""The command log: one JSON line per catalyst run, in a log per part (fw-STRUCTURE-000040, REQ-000140, REQ-000141).
 
 `CATALYST_HOME` is a fresh directory per test (conftest), so every log starts empty.
-TEST-000590 (FR-000603), TEST-000591 (FR-000604); TEST-000592 (FR-000605) is in test_journal_rotation.py.
+TEST-000590 (FR-000603), TEST-000591 (FR-000604), TEST-000596 (FR-000608); TEST-000592 (FR-000605) is in
+test_journal_rotation.py.
 """
 
 from __future__ import annotations
@@ -76,7 +77,7 @@ def test_an_unwritable_log_never_changes_the_outcome(monkeypatch, tmp_path):
     """When the logs folder cannot be made, the command returns what it would have."""
     blocker = tmp_path / "file"
     blocker.write_text("", encoding="utf-8")
-    monkeypatch.setattr(command_log, "log_dir", lambda: blocker / "logs")
+    monkeypatch.setattr(command_log, "log_dir", lambda part: blocker / part / "logs")
     code = cli.main(["--project", str(tmp_path), "backlog"])
     assert code != 0
     assert command_log.record(["check"], datetime.now(UTC), 0) is None
@@ -93,8 +94,9 @@ def test_the_part_comes_from_catalyst_log_part(monkeypatch, tmp_path):
     cli.main(["--project", str(tmp_path), "backlog"])
     monkeypatch.setenv(command_log.ENV, "../Evil Name")
     cli.main(["--project", str(tmp_path), "backlog"])
-    logs = project_file.home() / "logs"
-    assert sorted(p.name for p in logs.iterdir()) == ["catalyst-core", "catalyst-ui", "catalyst-user-management"]
+    projects = project_file.home() / "projects"
+    logged = sorted(p.parent.name for p in projects.glob("*/logs"))
+    assert logged == ["catalyst-core", "catalyst-ui", "catalyst-user-management"]
     assert _lines("catalyst-ui")[0]["part"] == "catalyst-ui"
 
 
@@ -108,3 +110,42 @@ def test_catalyst_task_hands_its_module_part_to_the_task(monkeypatch):
 
 
 # TEST-000592 (rotation by time or size, zipped): tests/test_journal_rotation.py.
+
+
+# --- TEST-000596: the log under projects/<part>/logs; a legacy logs/<part> folder moved there ---------------
+
+
+def test_a_part_logs_under_its_projects_folder_and_nothing_under_logs(tmp_path):
+    """A run of the kernel writes `projects/catalyst-core/logs/commands.log`, and no `logs/` folder appears."""
+    cli.main(["--project", str(tmp_path), "backlog"])
+    home = project_file.home()
+    assert command_log.log_path("catalyst-core") == home / "projects" / "catalyst-core" / "logs" / "commands.log"
+    assert command_log.log_path("catalyst-core").is_file()
+    assert not (home / "logs").exists()
+
+
+def test_a_legacy_log_folder_is_moved_to_the_new_one_and_removed():
+    """The legacy log and its archive are moved, the legacy line kept ahead of the new one; the old folders go."""
+    old = command_log.legacy_dir("catalyst-core")
+    old.mkdir(parents=True)
+    earlier = command_log.entry(["list"], datetime.now(UTC), datetime.now(UTC), 0, part="catalyst-core")
+    (old / command_log.FILENAME).write_text(json.dumps(earlier) + "\n", encoding="utf-8")
+    (old / "commands-20261212T000000Z.log.zip").write_bytes(b"zip")
+    command_log.record(["check"], datetime.now(UTC), 0)
+    assert [line["command"] for line in _lines()] == ["list", "check"]
+    assert (command_log.log_dir("catalyst-core") / "commands-20261212T000000Z.log.zip").read_bytes() == b"zip"
+    assert not old.exists()
+    assert not old.parent.exists()
+
+
+def test_a_legacy_file_never_overwrites_one_in_the_new_folder():
+    """A legacy file whose name is taken in the new folder stays where it was; the new one is untouched."""
+    old = command_log.legacy_dir("catalyst-core")
+    old.mkdir(parents=True)
+    (old / "commands-20261212T000000Z.log.zip").write_bytes(b"old")
+    new = command_log.log_dir("catalyst-core")
+    new.mkdir(parents=True)
+    (new / "commands-20261212T000000Z.log.zip").write_bytes(b"new")
+    assert command_log.adopt_legacy("catalyst-core") == []
+    assert (new / "commands-20261212T000000Z.log.zip").read_bytes() == b"new"
+    assert (old / "commands-20261212T000000Z.log.zip").read_bytes() == b"old"

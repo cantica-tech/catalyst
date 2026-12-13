@@ -1,7 +1,8 @@
-"""Every catalyst command logged, in a log of its own for each part of catalyst (fw-STRUCTURE-000040, REQ-000140).
+"""Every catalyst command logged, in a log of its own for each part of catalyst (fw-STRUCTURE-000040, REQ-000140,
+REQ-000141).
 
 Each run of the `catalyst` command line, successful or not, appends one JSON object on one line to
-`$CATALYST_HOME/logs/<part>/commands.log`: when it started, how long it took, by which account, from which
+`$CATALYST_HOME/projects/<part>/logs/commands.log`: when it started, how long it took, by which account, from which
 directory, its arguments with every secret's value masked, its exit code and, when it failed, the error.
 
 The part is the one that ran the command, learned from the caller, never from a list of modules (L9):
@@ -12,6 +13,9 @@ A log is rotated by time or size, as `$CATALYST_HOME/settings.toml`'s `[rotation
 period has started since its first line, or it has reached `max_mib`, it is zipped to `commands-<first start>.log.zip`
 beside it and a new log begins; only the newest `keep` archives are kept. Writing the log never fails a command: any
 error doing so is swallowed. The logs are the machine's, in catalyst's home, never in a criterion or a project.
+
+A part's logs written by catalyst 0.136.x sit in `$CATALYST_HOME/logs/<part>/`: the part's next run moves them to its new
+folder (`adopt_legacy`), never overwriting a file already there, and removes the old folder once it is empty.
 """
 
 from __future__ import annotations
@@ -32,7 +36,7 @@ DEFAULT_PART = "catalyst-core"
 """The kernel's part: a run whose caller names none."""
 
 FILENAME = "commands.log"
-"""Each part's log file, inside `$CATALYST_HOME/logs/<part>/`."""
+"""Each part's log file, inside `$CATALYST_HOME/projects/<part>/logs/`."""
 
 ARCHIVE_GLOB = "commands-*.log.zip"
 """A part's rotated, zipped logs, beside its `commands.log`; their names sort oldest first."""
@@ -60,16 +64,47 @@ def current_part(environ: dict[str, str] | None = None) -> str:
     return part_name(env.get(ENV)) or DEFAULT_PART
 
 
-def log_dir() -> Path:
-    """`$CATALYST_HOME/logs`: where every part's log folder lives."""
+def log_dir(part: str) -> Path:
+    """`$CATALYST_HOME/projects/<part>/logs`: the folder of one part's log and its zipped archives."""
     import project_file
 
-    return project_file.home() / "logs"
+    return project_file.home() / "projects" / part / "logs"
 
 
 def log_path(part: str) -> Path:
-    """One part's log: `$CATALYST_HOME/logs/<part>/commands.log`."""
-    return log_dir() / part / FILENAME
+    """One part's log: `$CATALYST_HOME/projects/<part>/logs/commands.log`."""
+    return log_dir(part) / FILENAME
+
+
+def legacy_dir(part: str) -> Path:
+    """Where catalyst 0.136.x kept a part's logs: `$CATALYST_HOME/logs/<part>`."""
+    import project_file
+
+    return project_file.home() / "logs" / part
+
+
+def adopt_legacy(part: str) -> list[Path]:
+    """Move `part`'s logs from its legacy folder into `log_dir(part)` and return the files moved.
+
+    A file whose name is already taken in the new folder stays where it is, so nothing is overwritten; the legacy
+    folder, then `$CATALYST_HOME/logs`, is removed once empty. Raises on an error the caller swallows.
+    """
+    old = legacy_dir(part)
+    if not old.is_dir():
+        return []
+    new = log_dir(part)
+    new.mkdir(parents=True, exist_ok=True)
+    moved: list[Path] = []
+    for item in sorted(old.iterdir()):
+        target = new / item.name
+        if target.exists():
+            continue
+        item.replace(target)
+        moved.append(target)
+    for folder in (old, old.parent):
+        with contextlib.suppress(OSError):  # not empty, or removed by another run meanwhile
+            folder.rmdir()
+    return moved
 
 
 def _is_secret(option: str) -> bool:
@@ -212,6 +247,8 @@ def record(
     try:
         line = entry(argv, started, datetime.now(UTC), code, error, part)
         path = log_path(line["part"])
+        with contextlib.suppress(Exception):  # a legacy folder that cannot be moved leaves it where it was
+            adopt_legacy(line["part"])
         path.parent.mkdir(parents=True, exist_ok=True)
         with contextlib.suppress(Exception):  # a rotation that fails leaves the log growing, never the line unwritten
             rotate(path)
