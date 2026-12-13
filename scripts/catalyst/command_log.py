@@ -15,7 +15,8 @@ beside it and a new log begins; only the newest `keep` archives are kept. Writin
 error doing so is swallowed. The logs are the machine's, in catalyst's home, never in a criterion or a project.
 
 A part's logs written by catalyst 0.136.x sit in `$CATALYST_HOME/logs/<part>/`: the part's next run moves them to its new
-folder (`adopt_legacy`), never overwriting a file already there, and removes the old folder once it is empty.
+folder (`adopt_legacy`), never overwriting an archive already there, appending a legacy `commands.log` to the new one
+when both exist, and removes the old folder once it is empty.
 """
 
 from __future__ import annotations
@@ -84,10 +85,12 @@ def legacy_dir(part: str) -> Path:
 
 
 def adopt_legacy(part: str) -> list[Path]:
-    """Move `part`'s logs from its legacy folder into `log_dir(part)` and return the files moved.
+    """Move `part`'s logs from its legacy folder into `log_dir(part)` and return the files moved or appended to.
 
-    A file whose name is already taken in the new folder stays where it is, so nothing is overwritten; the legacy
-    folder, then `$CATALYST_HOME/logs`, is removed once empty. Raises on an error the caller swallows.
+    An archive whose name is already taken in the new folder stays where it is, so none is overwritten. A legacy
+    `commands.log` beside a new one, written by a catalyst 0.136.x still running on the machine, is appended to the new
+    log as one block, each line still carrying its `started` (BUG-000086). The legacy folder, then
+    `$CATALYST_HOME/logs`, is removed once empty. Raises on an error the caller swallows.
     """
     old = legacy_dir(part)
     if not old.is_dir():
@@ -97,6 +100,10 @@ def adopt_legacy(part: str) -> list[Path]:
     moved: list[Path] = []
     for item in sorted(old.iterdir()):
         target = new / item.name
+        if item.name == FILENAME and target.exists():
+            if _append_legacy_log(item, target):
+                moved.append(target)
+            continue
         if target.exists():
             continue
         item.replace(target)
@@ -105,6 +112,27 @@ def adopt_legacy(part: str) -> list[Path]:
         with contextlib.suppress(OSError):  # not empty, or removed by another run meanwhile
             folder.rmdir()
     return moved
+
+
+def _append_legacy_log(legacy: Path, log: Path) -> bool:
+    """Append `legacy`'s lines to `log` and remove it; False when another run claimed it first.
+
+    The legacy log is claimed by an atomic rename, as rotation does, so of two runs adopting it at once only one
+    appends its lines; the new log is only ever appended to, never rewritten, so no line written meanwhile is lost.
+    """
+    claimed = legacy.with_name(f"{legacy.name}.adopting.{os.getpid()}")
+    try:
+        legacy.replace(claimed)
+    except FileNotFoundError:
+        return False
+    text = claimed.read_text(encoding="utf-8")
+    if text and not text.endswith("\n"):
+        text += "\n"
+    if text:
+        with log.open("a", encoding="utf-8") as fh:
+            fh.write(text)
+    claimed.unlink()
+    return True
 
 
 def _is_secret(option: str) -> bool:

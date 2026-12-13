@@ -149,3 +149,16 @@ def test_a_legacy_file_never_overwrites_one_in_the_new_folder():
     assert command_log.adopt_legacy("catalyst-core") == []
     assert (new / "commands-20261212T000000Z.log.zip").read_bytes() == b"new"
     assert (old / "commands-20261212T000000Z.log.zip").read_bytes() == b"old"
+
+
+def test_a_legacy_log_beside_a_new_one_is_appended_to_it_and_the_old_folder_goes():
+    """BUG-000086: a 0.136.x catalyst wrote the legacy log again after the move; its lines join the new log."""
+    command_log.record(["list"], datetime.now(UTC), 0)
+    old = command_log.legacy_dir("catalyst-core")
+    old.mkdir(parents=True)
+    later = command_log.entry(["hook"], datetime.now(UTC), datetime.now(UTC), 0, part="catalyst-core")
+    (old / command_log.FILENAME).write_text(json.dumps(later), encoding="utf-8")  # no trailing newline
+    command_log.record(["check"], datetime.now(UTC), 0)
+    assert [line["command"] for line in _lines()] == ["list", "hook", "check"]
+    assert not old.exists()
+    assert not old.parent.exists()
