@@ -234,3 +234,26 @@ def test_fetch_without_a_token_never_fails(tmp_path, monkeypatch, capsys):
     assert main(["workspace", "fetch", "--criterion", str(dep.root)]) == 0
     assert "no read token" in capsys.readouterr().err
     assert main(["workspace", "fetch", "--criterion", str(tmp_path)]) == 0  # no record: nothing to fetch
+
+
+def test_criterion_create_shares_a_workspace_criterion(tmp_path):
+    """BUG-000087: create refused a workspace criterion (no product, no .criterion link)."""
+    import subprocess
+
+    from catalyst import criterion as cr
+    from catalyst.deployment import load_working_copy
+
+    file, _, _ = _workspace(tmp_path)
+    root, _ = ws.init(file, KERNEL, "Ada Lovelace", "ada")
+    remote = tmp_path / "platform-criterion.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    dep = load_working_copy(root)
+    assert cr.is_workspace(dep) and not cr.is_workspace(load(file.parent / "a" / "app"))
+    notes = cr.create(dep, str(remote), cr.DEFAULT_BRANCH, cr.CI_TEMPLATE, signer={"git_username": "ada"})
+    assert any("pushed the workspace criterion" in n for n in notes)
+    assert cr.run(root, "symbolic-ref", "--short", "HEAD").stdout.strip() == cr.DEFAULT_BRANCH
+    assert cr.dirty(root) == [] and not (root / cr.CI_WORKFLOW).exists()
+    head = cr.run(root, "rev-parse", "HEAD").stdout.strip()
+    assert cr.run(remote, "rev-parse", f"refs/heads/{cr.DEFAULT_BRANCH}").stdout.strip() == head
+    with pytest.raises(cr.CriterionError, match="pass its URL"):
+        cr.create(dep, None, cr.DEFAULT_BRANCH, None, signer={"git_username": "ada"})

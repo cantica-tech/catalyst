@@ -238,6 +238,15 @@ def in_home(dep: Deployment) -> bool:
     return bool(name) and not dep.standalone and dep.root == project_file.home_criterion(name)
 
 
+def is_workspace(dep: Deployment) -> bool:
+    """The deployment is a workspace's meta criterion,
+    `$CATALYST_HOME/workspaces/<name>/criterion` (R3.1b): no product, no
+    catalyst.toml of its own; shared so that its members' CI can read it
+    (BUG-000087)."""
+    root = dep.root.resolve()
+    return root.name == "criterion" and root.parent.parent == (project_file.home() / "workspaces").resolve()
+
+
 def dirty(wc: Path) -> list[str]:
     # not out(): stripping would eat the first line's leading status column
     return [line[3:] for line in run(wc, "status", "--porcelain").stdout.splitlines() if line.strip()]
@@ -944,6 +953,11 @@ def create(
     check_branch(branch)
     if url is not None:
         check_url(url)
+    if is_workspace(dep):
+        if url is None:
+            raise CriterionError("a workspace criterion is shared to a repository: pass its URL")
+        # no CI gate: a workspace criterion vendors no checker (bin/catalyst.pyz) to run one with
+        return _prepare(dep, url, branch, None) + _publish_workspace(dep, url, branch)
     if in_home(dep):
         if url is None and run(wc, "rev-parse", "--git-dir", check=False).returncode == 0 and remote_url(wc):
             raise CriterionError(f"the criterion already has a repository ({remote_url(wc)})")
@@ -1214,6 +1228,50 @@ def _push_branch(wc: Path, url: str, branch: str) -> None:
         if run(wc, "merge-base", "--is-ancestor", f"origin/{branch}", "HEAD", check=False).returncode != 0:
             raise CriterionError(f"{url} already has a '{branch}' branch this criterion does not contain")
     run(wc, "push", "-q", "-u", "--", "origin", f"HEAD:refs/heads/{branch}")
+
+
+def _publish_workspace(dep: Deployment, url: str, branch: str) -> list[str]:
+    """Share a workspace criterion: on the shared branch, pushed to `url`,
+    its journal pins shared and the sharing journaled in it. There is no
+    catalyst.toml to record the remote in: the repository's origin is the
+    record, and each member's workspace.json carries it to the member's CI."""
+    from catalyst import journal
+
+    wc = dep.root
+    notes = []
+    current = run(wc, "symbolic-ref", "--short", "HEAD", check=False).stdout.strip()
+    if current != branch:
+        if run(wc, "rev-parse", "-q", "--verify", f"refs/heads/{branch}", check=False).returncode == 0:
+            raise CriterionError(f"the workspace criterion is on '{current}' and already has a '{branch}' branch")
+        run(wc, "branch", "-m", "--", current, branch)
+        notes.append(f"renamed its branch {current} to {branch}, the shared branch")
+    _push_branch(wc, url, branch)
+    notes.append(f"pushed the workspace criterion to {url} ({branch})")
+    try:
+        share_pins(wc)
+    except CriterionError as exc:
+        notes.append(f"journal pins not shared yet: {exc}")
+    actor = _actor(dep)
+    journal.append(
+        dep,
+        journal.AppendRequest(
+            command="catalyst criterion create",
+            action="update",
+            artifact="workspace criterion shared",
+            targets=[],
+            intent=[
+                f"The workspace criterion is shared through {url} ({branch}), so its members' criterion CI can "
+                "fetch it (BUG-000087); each member records it in its workspace.json on its next push."
+            ],
+            files=[str(wc / "version.txt")],
+            actor=actor,
+            allow_unchanged=True,
+        ),
+    )
+    run(wc, "add", "-A")
+    run(wc, *_ident(wc, actor), "commit", "-q", "-m", "Journal the sharing of the workspace criterion")
+    run(wc, "push", "-q", "--", "origin", f"HEAD:refs/heads/{branch}")
+    return notes
 
 
 def _publish_home(dep: Deployment, url: str, branch: str) -> list[str]:

@@ -14,7 +14,8 @@ messages.
   it. The CI workflow runs the new `catalyst workspace fetch` before `check`, with the repository's
   `CATALYST_WORKSPACE_TOKEN` secret; without it, references to the workspace's rules and domains are `unverified`
   warnings instead of `dangling-ref`/`ungrounded` errors. Share the workspace criterion first
-  (`catalyst --working-copy ~/.catalyst/workspaces/<name>/criterion criterion create <url>`).
+  (`catalyst --working-copy ~/.catalyst/workspaces/<name>/criterion criterion create <url>`), which now shares a
+  workspace criterion: on the shared branch, pushed, its sharing journaled in it, without a CI gate.
 
 ## 0.137.1 — 2026-12-13
 

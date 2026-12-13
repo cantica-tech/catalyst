@@ -2758,7 +2758,8 @@ def cmd_criterion(args) -> int:
         signer = resolve_signer(dep, load_corpus(dep), getattr(args, "as_user", None), "share")
         for note in cr.create(dep, args.url, args.branch, cr.CI_TEMPLATE, signer=signer):
             print(f"- {note}")
-        print("Commit the product repository's staged changes when ready.")
+        if not cr.is_workspace(dep):
+            print("Commit the product repository's staged changes when ready.")
         return 0
     if sub in ("push", "sync"):
         # a local-only deployment is published first, to the URL given or asked for
