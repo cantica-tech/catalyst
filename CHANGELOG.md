@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## Unreleased
+## 0.137.1 — 2026-12-13
 
 - Fixed: a part's legacy `$CATALYST_HOME/logs/<part>/commands.log`, written again by a catalyst 0.136.x still running
   on the machine after the move, is appended to the new log instead of being left behind for good, and the old folder
