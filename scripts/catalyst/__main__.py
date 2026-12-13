@@ -2032,11 +2032,16 @@ def cmd_migrate(args) -> int:
 
 
 def cmd_workspace(args) -> int:
-    """`workspace init|status` (R3.1b): a VS Code workspace's meta criterion."""
+    """`workspace init|status|fetch` (R3.1b): a VS Code workspace's meta criterion."""
     from catalyst import workspace as ws
     from catalyst.init import git_user_name
     from module_loader import REPO_ROOT
 
+    if args.workspace_command == "fetch":
+        # never fails: what it cannot fetch, `check` reports unverified (BUG-000087)
+        fetched, note = ws.fetch(Path(os.path.abspath(args.criterion)), os.environ.get(ws.TOKEN_ENV) or None)
+        print(note if fetched else f"catalyst: {note}", file=sys.stdout if fetched else sys.stderr)
+        return 0
     path = Path(os.path.abspath(args.file))
     try:
         if args.workspace_command == "init":
@@ -4556,6 +4561,13 @@ def build_parser() -> argparse.ArgumentParser:
     q = wss.add_parser("status", help="the workspace's criterion and which folders are members")
     q.add_argument("file", help="the <name>.code-workspace file")
     q.add_argument("--json", action="store_true")
+    q.set_defaults(func=cmd_workspace)
+    q = wss.add_parser(
+        "fetch",
+        help="clone the workspace criterion a member criterion's workspace.json names (CI; read token in "
+        "$CATALYST_WORKSPACE_TOKEN); never fails",
+    )
+    q.add_argument("--criterion", default=".", help="the member criterion's working copy (default: .)")
     q.set_defaults(func=cmd_workspace)
 
     p = sub.add_parser("index", help="regenerate entity indexes from the artifact files")

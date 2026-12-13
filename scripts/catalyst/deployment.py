@@ -141,4 +141,10 @@ def load_working_copy(path: Path) -> Deployment:
         raise DeploymentNotFound(f"{root} is not a catalyst working copy")
     modules = _installed(root, None)
     module = modules[0] if modules else None
-    return Deployment(root, root, {}, module, _types(modules), standalone=True, modules=modules)
+    import project_file
+
+    # a member's record of its workspace stands in for the catalyst.toml line
+    # a bare checkout does not have (BUG-000087)
+    record = project_file.workspace_record(root)
+    pointer = {"workspace": record["name"]} if record else {}
+    return Deployment(root, root, pointer, module, _types(modules), standalone=True, modules=modules)

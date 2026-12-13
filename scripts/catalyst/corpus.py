@@ -129,6 +129,20 @@ class Corpus:
     row_items: dict[str, set[str]] = field(default_factory=dict)  # prefix -> ids
     # the module's `aliases:` by meta key: an old meta-rule ID -> what it is now
     aliases: dict[tuple[str, int], tuple[str, int]] = field(default_factory=dict)
+    # a member whose workspace criterion is not on this machine (a CI runner
+    # without its read token): the workspace's record, so what it would
+    # resolve is reported unverified instead of dangling (BUG-000087)
+    unreached_workspace: dict | None = None
+
+    def unverified(self, value: str) -> bool:
+        """`value` would resolve in the unreached workspace: a rule under one
+        of its prefixes, or one of its domain codes, as its record lists them."""
+        ws = self.unreached_workspace
+        if not ws:
+            return False
+        if value in (ws.get("domains") or []):
+            return True
+        return RULE_ID_RE.match(value) is not None and value.split("-", 1)[0] in (ws.get("rule_prefixes") or [])
 
     def rule_id(self, value: str) -> str | None:
         """The rule a citation names: the ID itself, or `<id>-<slug>` (the
@@ -340,6 +354,11 @@ def _inherit_workspace(dep: Deployment, corpus: Corpus) -> None:
     through `roles`."""
     root = _workspace_root(dep)
     if root is None:
+        import project_file
+
+        name = project_file.workspace_of(dep.pointer or {})
+        if name:
+            corpus.unreached_workspace = project_file.workspace_record(dep.root) or {"name": name}
         return
     rules, indexed = _rules(root)
     for rid, defs in rules.items():

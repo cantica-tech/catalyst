@@ -194,6 +194,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst migrate` | what this deployment is behind on (legacy layout, templates, .criterion paths, judgment steps); --apply takes the mechanical part | `--apply`, `--as`, `--decline`, `--intent`, `--json`, `--kernel`, `--no-runtime`, `--since`, `--template` |
 | `catalyst workspace init <file>` | create the meta criterion and make the folders with a catalyst.toml members | `--catalyst-client`, `--git-username`, `--identity-client`, `--identity-issuer`, `--kernel`, `--user` |
 | `catalyst workspace status <file>` | the workspace's criterion and which folders are members | `--json` |
+| `catalyst workspace fetch` | clone the workspace criterion a member criterion's workspace.json names (CI; read token in $CATALYST_WORKSPACE_TOKEN); never fails | `--criterion` |
 | `catalyst index regen` | rewrite every <folder>/<folder>.md index | `--check`, `--diff` |
 | `catalyst analysis start <scope>` | open an analysis: scope, mode, code state, inventory | `--as`, `--json`, `--mode`, `--name`, `--passes` |
 | `catalyst analysis record <id> <file>` | store one independent pass's findings (JSON) | `--as`, `--json`, `--pass`, `--replace` |
@@ -1063,6 +1064,23 @@ A member also sees the workspace's rules, domains and signers, read-only:
 its artifacts may target a workspace rule, and it inherits the workspace's
 pointer to catalyst-users when it has none of its own. Its own entries win
 on a clash. `catalyst where` names the workspace.
+
+A member whose workspace criterion is shared (`catalyst --working-copy
+$CATALYST_HOME/workspaces/<name>/criterion criterion create <url>`) records
+it in its own criterion's `workspace.json` — the name, the shared URL and
+branch, the workspace's rule prefixes and domain codes — written by its
+next `criterion create` or `push`, as the CI gate is (BUG-000087). A bare
+checkout (`--working-copy`, as in CI) reads the name from it, so it
+inherits the workspace criterion when that is on the machine.
+
+`catalyst workspace fetch [--criterion <dir>]` clones the workspace
+criterion a member criterion's `workspace.json` names into
+`$CATALYST_HOME/workspaces/<name>/criterion`, over HTTPS, with the read
+token in `$CATALYST_WORKSPACE_TOKEN` (sent to `github.com` only, as an HTTP
+header through git's environment). It never fails: when the workspace
+criterion cannot be read, `check` reports the member's references to the
+workspace's rules and domains as `unverified` warnings, not dangling
+(fw-STRUCTURE-000033).
 
 ### `catalyst move --to-home | --name <new>`
 
@@ -2556,6 +2574,13 @@ python3 "$GITHUB_WORKSPACE/gate/bin/catalyst.pyz" --working-copy . check
 python3 "$GITHUB_WORKSPACE/gate/bin/catalyst.pyz" --working-copy . criterion integrity   # pull requests only
 ```
 
+Before `check`, a criterion that records a workspace (`workspace.json`,
+read from `gate/`, never from the change) fetches that workspace's
+criterion: `catalyst workspace fetch --criterion gate`, with the
+repository's `CATALYST_WORKSPACE_TOKEN` Actions secret — a read-only token
+for the workspace criterion's repository. Without the secret, the
+workspace's references are reported unverified instead of failing.
+
 A pull request that changes the workflow itself is therefore checked by
 the previous workflow; the new one applies once it is merged.
 
@@ -3013,6 +3038,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--kernel` `KERNEL` | framework/kernel (default: this checkout's) |
 | `catalyst workspace status` | `<file>` | the <name>.code-workspace file |
 |  | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst workspace fetch` | `--criterion` `CRITERION` | the member criterion's working copy (default: .) (default `.`) |
 | `catalyst index regen` | `--check` | change nothing; exit 1 if any index is stale |
 |  | `--diff` | with --check, show what would change |
 | `catalyst analysis start` | `<scope>` … | paths to analyse (default: the whole project) |

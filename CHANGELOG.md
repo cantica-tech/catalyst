@@ -6,6 +6,16 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## Unreleased
+
+- Fixed: a workspace member's criterion CI resolves the workspace's shared rules (BUG-000087, STEP-000191,
+  fw-STRUCTURE-000033). A member criterion records its workspace in `workspace.json` (name, shared URL and branch,
+  rule prefixes, domain codes), written by `criterion create`/`push`; a bare `--working-copy` checkout inherits from
+  it. The CI workflow runs the new `catalyst workspace fetch` before `check`, with the repository's
+  `CATALYST_WORKSPACE_TOKEN` secret; without it, references to the workspace's rules and domains are `unverified`
+  warnings instead of `dangling-ref`/`ungrounded` errors. Share the workspace criterion first
+  (`catalyst --working-copy ~/.catalyst/workspaces/<name>/criterion criterion create <url>`).
+
 ## 0.137.1 — 2026-12-13
 
 - Fixed: a part's legacy `$CATALYST_HOME/logs/<part>/commands.log`, written again by a catalyst 0.136.x still running

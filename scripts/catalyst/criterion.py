@@ -92,6 +92,12 @@ jobs:
           if git ls-remote --exit-code origin refs/catalyst/journal >/dev/null; then
             git fetch origin refs/catalyst/journal:refs/catalyst/journal
           fi
+      - name: the workspace criterion this one inherits from, if its base records one
+        # read with the CATALYST_WORKSPACE_TOKEN secret, from the base's workspace.json only; without it, check
+        # reports the workspace's references unverified
+        env:
+          CATALYST_WORKSPACE_TOKEN: ${{ secrets.CATALYST_WORKSPACE_TOKEN }}
+        run: python3 "$GITHUB_WORKSPACE/gate/bin/catalyst.pyz" workspace fetch --criterion "$GITHUB_WORKSPACE/gate"
       - name: catalyst check
         working-directory: change
         run: python3 "$GITHUB_WORKSPACE/gate/bin/catalyst.pyz" --working-copy . check
@@ -730,8 +736,16 @@ def push(
                 allow_unchanged=True,
             ),
         )
+    from catalyst.workspace import write_record
+
     gate = [
-        p for p, changed in ((CI_WORKFLOW, write_ci(dep, CI_TEMPLATE)), (GATE_HASH, write_gate_hash(dep))) if changed
+        p
+        for p, changed in (
+            (CI_WORKFLOW, write_ci(dep, CI_TEMPLATE)),
+            (GATE_HASH, write_gate_hash(dep)),
+            (project_file.WORKSPACE_RECORD, write_record(dep)),
+        )
+        if changed
     ]
     if gate:
         from catalyst import journal as _journal
@@ -745,7 +759,8 @@ def push(
                 targets=[],
                 intent=[
                     "The criterion repository's CI gate follows the vendored CLI: the workflow catalyst "
-                    "wrote, and the checker's recorded hash, now match this working copy."
+                    "wrote, the checker's recorded hash and the workspace it inherits from "
+                    "(workspace.json, BUG-000087) now match this working copy."
                 ],
                 files=[str(wc / p) for p in gate],
                 actor=user,
@@ -997,6 +1012,12 @@ def _prepare(dep: Deployment, url: str | None, branch: str, ci_template: str | N
     if ci_template and write_gate_hash(dep):
         written.append(GATE_HASH)
         notes.append(f"wrote {GATE_HASH} (CI runs the base branch's checker only if it matches)")
+    if ci_template:
+        from catalyst.workspace import write_record
+
+        if write_record(dep):
+            written.append(project_file.WORKSPACE_RECORD)
+            notes.append(f"wrote {project_file.WORKSPACE_RECORD} (CI fetches the workspace criterion it names)")
     if written:
         from catalyst import journal
 
