@@ -300,9 +300,8 @@ def fetch(criterion: Path, token: str | None = None) -> tuple[bool, str]:
     dest = project_file.workspace_criterion(name)
     if dest.is_dir():
         return True, f"workspace {name}: its criterion is already at {dest}"
-    url = https_url(str(record.get("url") or ""))
     try:
-        check_url(url)
+        url = check_url(https_url(str(record.get("url") or "")))
         branch = check_branch(record["branch"]) if record.get("branch") else None
     except CriterionError as exc:
         return False, f"workspace {name}: not fetched ({exc}); its references are reported unverified"
