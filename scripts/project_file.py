@@ -13,6 +13,7 @@ read, so a legacy JSON pointer still works on an older Python.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -295,6 +296,27 @@ def workspace_criterion(name: str) -> Path:
 def workspace_of(data: dict[str, Any]) -> str | None:
     name = data.get("workspace")
     return str(name) if name else None
+
+
+WORKSPACE_RECORD = "workspace.json"
+"""A member criterion's record of its workspace (BUG-000087): name, shared
+URL and branch, rule prefixes and domain codes. It lets a bare checkout of
+the criterion, in CI, find and fetch the workspace it inherits from."""
+
+_WORKSPACE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
+
+
+def workspace_record(criterion: Path) -> dict[str, Any] | None:
+    """The workspace record a criterion holds, or None when it holds none or
+    an unusable one. The name becomes a folder under catalyst's home, so it
+    is a plain name: no separator, no leading dot or dash."""
+    try:
+        data = json.loads((criterion / WORKSPACE_RECORD).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not _WORKSPACE_NAME.match(str(data.get("name") or "")):
+        return None
+    return data
 
 
 def resolve(project_root: Path) -> Path | None:

@@ -132,3 +132,128 @@ def test_status_prints_the_folders_and_their_projects(tmp_path, capsys):
     assert out["workspace"] == "platform" and out["criterion"] is None
     assert [(r["project"], r["member"]) for r in out["folders"]] == [("app", False), ("billing", False), (None, False)]
     assert schema_check.problems(out, schema_check.load("workspace-status")) == []
+
+
+# --- BUG-000087: a member criterion's CI reaches its workspace -----------------
+
+
+def _shared_member(tmp_path):
+    """A member whose item cites a workspace rule, the workspace criterion
+    shared (an origin remote), and the member's workspace.json written."""
+    import subprocess
+
+    file, a, _ = _workspace(tmp_path)
+    root, _ = ws.init(file, KERNEL, "Ada Lovelace", "ada")
+    (root / "rules" / "ws-shared-rules.md").write_text(
+        f"# Shared rules\n\n## Contents\n\n### `{SHARED}` Shared logging\n\n**Status:** ✅\n", encoding="utf-8"
+    )
+    subprocess.run(
+        ["git", "-C", str(root), "remote", "add", "origin", "git@github.com:acme/platform-criterion.git"], check=True
+    )
+    item = pf.home_criterion("app") / "items" / "ITEM-000001-first-item.md"
+    item.write_text(
+        item.read_text(encoding="utf-8").replace(f"`br-AUTH-000001-{USERID}`", f"`{SHARED}`"), encoding="utf-8"
+    )
+    dep = load(a)
+    assert ws.write_record(dep) and not ws.write_record(dep)  # written once, then unchanged
+    return root, dep
+
+
+def test_a_member_records_its_shared_workspace(tmp_path):
+    root, dep = _shared_member(tmp_path)
+    record = pf.workspace_record(dep.root)
+    assert record["name"] == "platform" and record["url"] == "git@github.com:acme/platform-criterion.git"
+    assert record["rule_prefixes"] == ["ws"] and record["branch"]
+
+
+def test_a_bare_checkout_inherits_the_workspace_it_records_or_reports_its_references_unverified(tmp_path):
+    from catalyst.deployment import load_working_copy
+
+    root, dep = _shared_member(tmp_path)
+    bare = load_working_copy(dep.root)
+    assert bare.pointer == {"workspace": "platform"}
+    assert [f for f in validate(bare, load_corpus(bare)) if f.level == ERROR] == []
+    # the runner without its read token: not dangling, not ungrounded — unverified
+    root.rename(root.parent / "elsewhere")
+    corpus = load_corpus(bare)
+    findings = validate(bare, corpus)
+    assert [f for f in findings if f.level == ERROR] == []
+    assert any(f.code == "unverified" and SHARED in f.message for f in findings)
+    assert not corpus.unverified(f"br-AUTH-000009-{USERID}")  # only what the workspace defines
+
+
+def test_a_record_with_an_unusable_name_is_ignored(tmp_path):
+    (tmp_path / pf.WORKSPACE_RECORD).write_text(json.dumps({"name": "../escape"}), encoding="utf-8")
+    assert pf.workspace_record(tmp_path) is None
+
+
+@pytest.mark.parametrize(
+    ("url", "https"),
+    [
+        ("git@github.com:acme/p.git", "https://github.com/acme/p.git"),
+        ("ssh://git@github.com/acme/p.git", "https://github.com/acme/p.git"),
+        ("https://gitlab.com/acme/p.git", "https://gitlab.com/acme/p.git"),
+        ("/srv/git/p.git", None),
+    ],
+)
+def test_a_workspace_url_is_fetched_over_https(url, https):
+    assert ws.https_url(url) == https
+
+
+def test_fetch_sends_the_token_to_github_in_a_header_only(tmp_path, monkeypatch):
+    import subprocess
+
+    _, dep = _shared_member(tmp_path)
+    dest = pf.workspace_criterion("platform")
+    dest.rename(dest.parent / "elsewhere")
+    seen = {}
+
+    def clone(args, **kw):
+        seen.update(args=args, env=kw["env"])
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(ws.subprocess, "run", clone)
+    fetched, note = ws.fetch(dep.root, "s3cret")
+    assert fetched and "https://github.com/acme/platform-criterion.git" in seen["args"]
+    assert not any("s3cret" in a for a in seen["args"])
+    assert seen["env"]["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraheader"
+    assert seen["env"]["GIT_TERMINAL_PROMPT"] == "0"
+
+
+def test_fetch_without_a_token_never_fails(tmp_path, monkeypatch, capsys):
+    import subprocess
+
+    _, dep = _shared_member(tmp_path)
+    assert ws.fetch(dep.root)[0]  # already on this machine
+    dest = pf.workspace_criterion("platform")
+    dest.rename(dest.parent / "elsewhere")
+    monkeypatch.setattr(
+        ws.subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(args, 128, "", "fatal: denied\n")
+    )
+    monkeypatch.delenv(ws.TOKEN_ENV, raising=False)
+    assert main(["workspace", "fetch", "--criterion", str(dep.root)]) == 0
+    assert "no read token" in capsys.readouterr().err
+    assert main(["workspace", "fetch", "--criterion", str(tmp_path)]) == 0  # no record: nothing to fetch
+
+
+def test_criterion_create_shares_a_workspace_criterion(tmp_path):
+    """BUG-000087: create refused a workspace criterion (no product, no .criterion link)."""
+    import subprocess
+
+    from catalyst import criterion as cr
+    from catalyst.deployment import load_working_copy
+
+    file, _, _ = _workspace(tmp_path)
+    root, _ = ws.init(file, KERNEL, "Ada Lovelace", "ada")
+    remote = tmp_path / "platform-criterion.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    dep = load_working_copy(root)
+    assert cr.is_workspace(dep) and not cr.is_workspace(load(file.parent / "a" / "app"))
+    notes = cr.create(dep, str(remote), cr.DEFAULT_BRANCH, cr.CI_TEMPLATE, signer={"git_username": "ada"})
+    assert any("pushed the workspace criterion" in n for n in notes)
+    assert cr.run(root, "symbolic-ref", "--short", "HEAD").stdout.strip() == cr.DEFAULT_BRANCH
+    assert cr.dirty(root) == [] and not (root / cr.CI_WORKFLOW).exists()
+    head = cr.run(root, "rev-parse", "HEAD").stdout.strip()
+    assert cr.run(remote, "rev-parse", f"refs/heads/{cr.DEFAULT_BRANCH}").stdout.strip() == head
+    with pytest.raises(cr.CriterionError, match="pass its URL"):
+        cr.create(dep, None, cr.DEFAULT_BRANCH, None, signer={"git_username": "ada"})
