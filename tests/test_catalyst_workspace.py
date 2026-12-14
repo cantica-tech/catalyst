@@ -257,3 +257,34 @@ def test_criterion_create_shares_a_workspace_criterion(tmp_path):
     assert cr.run(remote, "rev-parse", f"refs/heads/{cr.DEFAULT_BRANCH}").stdout.strip() == head
     with pytest.raises(cr.CriterionError, match="pass its URL"):
         cr.create(dep, None, cr.DEFAULT_BRANCH, None, signer={"git_username": "ada"})
+
+
+def test_a_fresh_workspace_criterion_passes_check(tmp_path):
+    """BUG-000092: check asked a workspace criterion for a deployment's definitions/ and workflows/."""
+    from catalyst import check
+    from catalyst.deployment import load_working_copy
+
+    file, _, _ = _workspace(tmp_path)
+    root, _ = ws.init(file, KERNEL, "Ada Lovelace", "ada")
+    assert not (root / "definitions").exists() and not (root / "workflows").exists()
+    report = check.run(load_working_copy(root))
+    assert report.errors == [] and report.scope == "workspace criterion"
+
+
+def test_a_workspace_criterion_still_fails_on_what_it_holds(tmp_path):
+    from catalyst import check
+    from catalyst.deployment import load_working_copy
+
+    file, _, _ = _workspace(tmp_path)
+    root, _ = ws.init(file, KERNEL, "Ada Lovelace", "ada")
+    (root / "rules" / "ws-shared-rules.md").write_text(
+        f"# Shared rules\n\n## Contents\n\n### `{SHARED}` Shared logging\n\n**Status:** ✅\n", encoding="utf-8"
+    )
+    errors = check.run(load_working_copy(root)).errors
+    assert errors and not any("INV-23" in e or "INV-24" in e for e in errors)
+
+
+def test_a_project_criterion_is_no_workspace_criterion(tmp_path):
+    _, a, _ = _workspace(tmp_path)
+    assert not pf.is_workspace_criterion(pf.home_criterion("app"))
+    assert not pf.is_workspace_criterion(a)

@@ -298,6 +298,14 @@ def workspace_of(data: dict[str, Any]) -> str | None:
     return str(name) if name else None
 
 
+def is_workspace_criterion(root: Path) -> bool:
+    """`root` is a workspace's meta criterion, `$CATALYST_HOME/workspaces/<name>/criterion`
+    (R3.1b): it holds what the members share — rules, domains, IAM, a journal — and no
+    deployment's entity definitions or workflows (BUG-000092)."""
+    resolved = Path(root).resolve()
+    return resolved.name == "criterion" and resolved.parent.parent == (home() / "workspaces").resolve()
+
+
 WORKSPACE_RECORD = "workspace.json"
 """A member criterion's record of its workspace (BUG-000087): name, shared
 URL and branch, rule prefixes and domain codes. It lets a bare checkout of

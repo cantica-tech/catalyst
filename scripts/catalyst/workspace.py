@@ -101,6 +101,29 @@ def _skeleton(root: Path, kernel: Path, identity: dict, first: dict) -> list[Pat
 
     write("rules/rules.md", "# Rules index\n\nRules every member of this workspace shares.\n")
     write("rules/domains/domains.md", "# Domains index\n\n| Code | Document | Defined |\n|---|---|---|\n")
+    # the rule and domain templates a workspace's rules are written with, catalogued (INV-8, INV-20; BUG-000092)
+    from catalyst.compose import strip_notice
+
+    stamp = datetime.date.today().isoformat()
+    for rel, kind, source in (("rules", "RULE", "rule.template.md"), ("rules/domains", "DOMAIN", "domain.template.md")):
+        src = kernel / "templates" / source
+        if not src.is_file():
+            continue
+        lower = kind.lower()
+        write(
+            f"{rel}/templates/TEMPLATE-{kind}-v1.md",
+            strip_notice(src.read_text(encoding="utf-8")).replace("{{RULES_DIR}}", "rules"),
+        )
+        write(
+            f"{rel}/templates/templates-{lower}.md",
+            f"# `{kind}` templates — catalog\n\n| Version | File | Timestamp | Notes |\n|---|---|---|---|\n"
+            f"| v1 | `TEMPLATE-{kind}-v1.md` | {stamp} | Initial version. |\n",
+        )
+        write(
+            f"{rel}/templates/README.md",
+            f"# `{kind}` templates\n\nVersioned templates for this folder's entities, catalogued in "
+            f"`templates-{lower}.md` (INV-20). A new version is a new file and a new catalog row.\n",
+        )
     write("IAM/identity.json", json.dumps(identity, indent=2) + "\n")
     write("IAM/signers.jsonl", json.dumps(first, ensure_ascii=False) + "\n")
     for kind in ("users", "roles", "groups"):

@@ -6,6 +6,13 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## Unreleased
+
+- Fixed: a workspace criterion passes `catalyst check` (BUG-000092, STEP-000192, fw-STRUCTURE-000012). `check`
+  recognises one (`$CATALYST_HOME/workspaces/<name>/criterion`, scope `workspace criterion`) and no longer asks it
+  for a deployment's `definitions/` (INV-23) or `workflows/` (INV-24); `catalyst workspace init` seeds the rule and
+  domain templates its rules are written with (INV-8, INV-20).
+
 ## 0.137.2 — 2026-12-14
 
 - Fixed: a workspace member's criterion CI resolves the workspace's shared rules (BUG-000087, STEP-000191,
