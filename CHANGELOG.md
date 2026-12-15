@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## Unreleased
+## 0.137.5 — 2026-12-15
 
 - Fixed: `catalyst migrate --apply` signs its journal entries with the verified identity's username, as every writing
   command does (BUG-000095, STEP-000194, fw-IDENTITY-000002). `--as "<display name>"` was journaled as typed,
