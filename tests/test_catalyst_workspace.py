@@ -288,3 +288,29 @@ def test_a_project_criterion_is_no_workspace_criterion(tmp_path):
     _, a, _ = _workspace(tmp_path)
     assert not pf.is_workspace_criterion(pf.home_criterion("app"))
     assert not pf.is_workspace_criterion(a)
+
+
+def test_sync_refuses_a_workspace_criterion(tmp_path, capsys):
+    """BUG-000094: sync planned a full deployment upgrade for a workspace criterion."""
+    from catalyst import sync
+    from catalyst.deployment import load_working_copy
+
+    file, _, _ = _workspace(tmp_path)
+    root, _ = ws.init(file, KERNEL, "Ada Lovelace", "ada")
+    before = sorted(p.relative_to(root) for p in root.rglob("*") if ".git" not in p.parts)
+    assert main(["--working-copy", str(root), "sync", "plan", "--kernel", str(KERNEL)]) == 2
+    assert "a workspace criterion is not synced" in capsys.readouterr().err
+    assert sorted(p.relative_to(root) for p in root.rglob("*") if ".git" not in p.parts) == before
+    with pytest.raises(sync.SyncError, match="not synced"):
+        sync.Sources(load_working_copy(root), KERNEL, None, None, None)
+
+
+def test_workspace_init_records_its_kernel_version(tmp_path):
+    file, _, _ = _workspace(tmp_path)
+    root, _ = ws.init(file, KERNEL, "Ada Lovelace", "ada")
+    expected = (KERNEL.parent.parent / "version.txt").read_text(encoding="utf-8").strip()
+    assert (root / "version.txt").read_text(encoding="utf-8").strip() == expected
+    # a kernel with neither a manifest nor catalyst's checkout around it: the running release, never 0.0.0
+    from catalyst import __version__
+
+    assert ws._kernel_version(tmp_path / "nowhere") == __version__.split("+", 1)[0] != "0.0.0"

@@ -34,6 +34,7 @@ import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+import project_file
 from catalyst import compose, journal
 from catalyst.deployment import Deployment
 
@@ -75,10 +76,18 @@ class Plan:
 
 
 # --- sources --------------------------------------------------------------
+WORKSPACE_REFUSAL = (
+    "a workspace criterion is not synced: it vendors no CLI and holds only what its members share (rules, domains, "
+    "IAM, its journal), not a deployment's layout; the catalyst installed on the machine checks it (BUG-000094)"
+)
+
+
 class Sources:
     """Resolved directories for the new kernel/module, their bases and the CLI."""
 
     def __init__(self, dep: Deployment, kernel: Path, module: Path | None, base_kernel: Path | None, cli: Path | None):
+        if project_file.is_workspace_criterion(dep.root):
+            raise SyncError(WORKSPACE_REFUSAL)
         self.tmp = Path(tempfile.mkdtemp(prefix="catalyst-sync-"))
         self.kernel_arg = kernel
         self.kernel = self._open(kernel, "kernel")

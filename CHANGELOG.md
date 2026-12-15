@@ -6,6 +6,13 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## Unreleased
+
+- Fixed: `catalyst sync plan|apply` refuses a workspace criterion (exit `2`) instead of planning a full deployment
+  upgrade for it — every migration, a vendored CLI, the kernel documents and entity definitions (BUG-000094,
+  STEP-000193, fw-STRUCTURE-000012). `catalyst workspace init` records the kernel version it was made with in
+  `version.txt` (a kernel release's manifest, catalyst's checkout, else the running release), never `0.0.0`.
+
 ## 0.137.3 — 2026-12-15
 
 - Fixed: a workspace criterion passes `catalyst check` (BUG-000092, STEP-000192, fw-STRUCTURE-000012). `check`
