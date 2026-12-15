@@ -1972,15 +1972,18 @@ def cmd_migrate(args) -> int:
         return 1
 
     def signer_name() -> str:
-        actor = args.as_user
-        if project_file.resolve(project) is not None and actor is None:
-            from catalyst.corpus import load_corpus
-            from catalyst.ids import resolve_signer
+        """Who signs the migration's journal entries: the verified identity's
+        username, `--as` naming only that identity (fw-IDENTITY-000002), as
+        for every writing verb — never `--as` as typed (BUG-000095). A legacy
+        layout with no criterion to resolve one against keeps `--as`."""
+        if project_file.resolve(project) is None:
+            return args.as_user or ""
+        from catalyst.corpus import load_corpus
+        from catalyst.ids import resolve_signer
 
-            dep = open_deployment(args)
-            signer = resolve_signer(dep, load_corpus(dep), None, "sync-framework")
-            actor = str(signer.get("git_username") or signer.get("name"))
-        return actor or ""
+        dep = open_deployment(args)
+        signer = resolve_signer(dep, load_corpus(dep), args.as_user, "sync-framework")
+        return str(signer.get("git_username") or signer.get("name"))
 
     try:
         with migrate.with_kernel(kernel) as kdir:

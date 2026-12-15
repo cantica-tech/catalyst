@@ -1129,7 +1129,8 @@ nothing and lists, in order:
   person, with its qualifier ("optional", "only if the owner asks") and its migration. Never taken.
 
 `--apply` takes the layout, the kernel's template steps, the module templates asked for and the reference steps,
-journaled as one `catalyst migrate` entry; a second run finds nothing more to add. `--kernel` is a catalyst checkout's
+journaled as one `catalyst migrate` entry, signed by the verified identity's username (`--as` names only that
+identity, as for every writing verb; BUG-000095); a second run finds nothing more to add. `--kernel` is a catalyst checkout's
 `framework/kernel` or a kernel release (directory or zip); from a checkout it defaults to the checkout's own. Without
 one, the kernel's templates and migrations are not compared.
 

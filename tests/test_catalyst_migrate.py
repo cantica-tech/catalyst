@@ -512,3 +512,18 @@ def test_a_modules_declared_roles_are_held_under_it_and_a_grant_form_module_keep
     wanted = roles.wanted_template(dep, KERNEL)
     assert [(r["id"], r["owner"]) for r in wanted][-1] == (former[0], "planner")
     assert not set(former[1:]) & {r["id"] for r in wanted}
+
+
+def test_apply_journals_the_signer_s_username_whatever_as_names_them_by(tmp_path, capsys):
+    """BUG-000095: `--as "<display name>"` was journaled as typed, opening a second journal folder."""
+    project = _home(tmp_path)
+    kernel = _kernel(tmp_path, "A line the next kernel adds.")
+    root = load(project).root
+    folders = {p.name for p in (root / "development" / "journal").iterdir() if p.is_dir()}
+    args = ["--project", str(project), "migrate", "--kernel", str(kernel), "--apply"]
+    assert main([*args, "--as", "Ada Lovelace"]) == 0
+    assert {p.name for p in (root / "development" / "journal").iterdir() if p.is_dir()} == folders
+    assert journal_entries(root)[-1]["actor"] == "ada"
+    capsys.readouterr()
+    assert main([*args, "--as", "Grace Hopper"]) == 1  # not the verified identity: refused, as everywhere
+    assert "Grace Hopper" in capsys.readouterr().err
