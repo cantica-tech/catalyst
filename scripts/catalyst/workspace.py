@@ -88,6 +88,19 @@ def members(workspace_file: Path) -> list[Path]:
     return [f for f in read(workspace_file)[1] if (f / project_file.NAME).is_file()]
 
 
+def _kernel_version(kernel: Path) -> str:
+    """The version of the kernel the workspace is made with, as `init` reads
+    it — a kernel release's manifest, or catalyst's checkout — else the
+    running catalyst's release (never 0.0.0, BUG-000094)."""
+    from catalyst import __version__
+
+    if (kernel / "manifest.json").is_file():
+        return str(json.loads((kernel / "manifest.json").read_text(encoding="utf-8"))["version"])
+    if (kernel.parent.parent / "version.txt").is_file():
+        return (kernel.parent.parent / "version.txt").read_text(encoding="utf-8").strip()
+    return __version__.split("+", 1)[0]
+
+
 def _skeleton(root: Path, kernel: Path, identity: dict, first: dict) -> list[Path]:
     """A kernel-only criterion: rules and domains, the pointer to catalyst-users, its first signer, the display
     templates, journal (design 29)."""
@@ -130,12 +143,7 @@ def _skeleton(root: Path, kernel: Path, identity: dict, first: dict) -> list[Pat
         template = kernel / "templates" / f"{kind}.template.json"
         text = template.read_text(encoding="utf-8") if template.is_file() else json.dumps({kind: []}) + "\n"
         write(f"IAM/{kind}/templates/TEMPLATE-{kind.upper()}-v1.json", text)
-    write(
-        "version.txt",
-        (kernel.parent.parent / "version.txt").read_text(encoding="utf-8")
-        if (kernel.parent.parent / "version.txt").is_file()
-        else "0.0.0\n",
-    )
+    write("version.txt", _kernel_version(kernel) + "\n")
     write(
         "README.md",
         "# Workspace criterion\n\nShared by the workspace's member projects (their "
