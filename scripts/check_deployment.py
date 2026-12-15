@@ -642,6 +642,11 @@ def structural_errors(
         module = load_module(project_root)
     model = build_model(module, tuple(others or ()))
 
+    import project_file
+
+    # a workspace criterion shares rules, domains and IAM: no deployment's
+    # entity definitions (INV-23) or workflows (INV-24) to check (BUG-000092)
+    workspace = project_file.is_workspace_criterion(root)
     errors: list[str] = []
     errors += check_naming(root, model)
     errors += check_single_rule_template(root)
@@ -650,14 +655,18 @@ def structural_errors(
     errors += check_rule_id_shape(root)
     errors += check_module_required_paths(root, model)
     errors += check_module_indexes(root, model)
-    errors += check_workflows_index_exists(root)
+    if not workspace:
+        errors += check_workflows_index_exists(root)
     errors += check_users_and_roles_exist(root)
     errors += check_users_have_userid(root)
     errors += check_journal_exists(root)
-    errors += check_definitions_exist(root, model)
+    if not workspace:
+        errors += check_definitions_exist(root, model)
     errors += check_version_drift(root, project_root)
     several = bool(others) and module is not None
     scope = f"{'modules' if several else 'module'} {model.module_id}" if model.module_id else "kernel only"
+    if workspace:
+        scope = "workspace criterion"
     return errors, scope
 
 

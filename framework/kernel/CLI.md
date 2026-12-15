@@ -1052,13 +1052,18 @@ A VS Code workspace is a `<name>.code-workspace` file (comments and trailing
 commas allowed); its members are its folders holding a `catalyst.toml`.
 
 - `init` creates the meta criterion `$CATALYST_HOME/workspaces/<name>/criterion`
-  — rules and domains, the pointer to catalyst-users and the signers
-  ledger (`--identity-issuer`, as for `init`; the installer is the identity
-  it verifies), its own journal and git repository, no process module —
-  and writes `workspace = "<name>"` into each member's
+  — rules and domains with their templates, the pointer to catalyst-users
+  and the signers ledger (`--identity-issuer`, as for `init`; the installer
+  is the identity it verifies), its own journal and git repository, no
+  process module, no entity definitions or workflows — and writes `workspace = "<name>"` into each member's
   `catalyst.toml` (not committed). A member of another workspace is left
   alone; a workspace name already used on the machine is refused.
 - `status` lists the folders and which are members.
+
+`catalyst check` on a workspace criterion (`--working-copy
+$CATALYST_HOME/workspaces/<name>/criterion`; scope `workspace criterion`)
+checks what one holds — rules, domains, IAM, the journal — and not a
+deployment's `definitions/` (INV-23) or `workflows/` (INV-24) (BUG-000092).
 
 A member also sees the workspace's rules, domains and signers, read-only:
 its artifacts may target a workspace rule, and it inherits the workspace's

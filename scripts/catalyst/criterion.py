@@ -243,8 +243,7 @@ def is_workspace(dep: Deployment) -> bool:
     `$CATALYST_HOME/workspaces/<name>/criterion` (R3.1b): no product, no
     catalyst.toml of its own; shared so that its members' CI can read it
     (BUG-000087)."""
-    root = dep.root.resolve()
-    return root.name == "criterion" and root.parent.parent == (project_file.home() / "workspaces").resolve()
+    return project_file.is_workspace_criterion(dep.root)
 
 
 def dirty(wc: Path) -> list[str]:
