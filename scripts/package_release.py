@@ -374,6 +374,21 @@ def package_kernel(root: Path) -> Path:
     return dest_dir
 
 
+def newest_first(release_dirs) -> list[Path]:
+    """Release folders (`v<version>`) by version, newest first: `v0.137.3` before `v0.99.0`, `v0.10.0` before
+    `v0.9.0`, which a sort by name gets backwards (BUG-000093-yCNjAMXO). A folder whose name is not a version comes
+    last, by name."""
+    from catalyst.versions import VersionError, parse
+
+    def key(path: Path) -> tuple[int, tuple[int, ...], str]:
+        try:
+            return (0, tuple(-n for n in parse(path.name)), path.name)
+        except VersionError:
+            return (1, (), path.name)
+
+    return sorted(release_dirs, key=key)
+
+
 def update_publish_readmes(publish_dir: Path) -> None:
     """Refresh the release READMEs under publish_dir/catalyst/. The
     distribution repository's own root README is left to that repository."""
@@ -405,7 +420,7 @@ def update_publish_readmes(publish_dir: Path) -> None:
     kernel_dir = catalyst_dir / "kernel"
     kernel_dir.mkdir(parents=True, exist_ok=True)
     kernel_releases = []
-    for v_dir in sorted(kernel_dir.glob("v*"), reverse=True):
+    for v_dir in newest_first(kernel_dir.glob("v*")):
         if not v_dir.is_dir():
             continue
         manifest_file = v_dir / "manifest.json"
@@ -450,7 +465,7 @@ def update_publish_readmes(publish_dir: Path) -> None:
         if not mod_dir.is_dir():
             continue
         mod_id = mod_dir.name
-        mod_v_dirs = sorted(mod_dir.glob("v*"), reverse=True)
+        mod_v_dirs = newest_first(mod_dir.glob("v*"))
         if not mod_v_dirs:
             continue
 
