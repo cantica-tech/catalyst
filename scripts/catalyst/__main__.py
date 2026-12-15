@@ -1167,8 +1167,12 @@ def _sync(args, dep, module_spec: str | None, plan_only: bool) -> int:
     a git URL[@ref], fetched for the time of the sync."""
     import tempfile
 
+    import project_file
     from catalyst import distribution, modules, sync
 
+    if project_file.is_workspace_criterion(dep.root):
+        print(f"catalyst: {sync.WORKSPACE_REFUSAL}", file=sys.stderr)
+        return EXIT_USAGE
     with tempfile.TemporaryDirectory(prefix="catalyst-fetch-") as tmp:
         try:
             kernel = args.kernel

@@ -72,7 +72,7 @@ also accepted after `serve`).
 |---|---|
 | `0` | Success. Also: `check`, `hook stop` and `hook commit-msg` outside any project (below); `hook stop` when it does not block; `hook start`, `inbox`, `report` and `criterion status` always. |
 | `1` | Failure: a check found errors (or warnings under `--strict`), an argument's value was refused once checked, the signer was refused, a git operation failed, or the environment did not allow it (an `agent run` with no adapter for the agent, or the agent's CLI not on `PATH`). The reason is on stderr. |
-| `2` | A usage error: argparse's (an unknown option, a missing argument, a bad choice) and the arguments the commands refuse themselves — `init` with neither or both of `--module`/`--no-module`, no reachable `--kernel` or no user name; `module install\|upgrade` without a reachable kernel; `workspace init` without a user name; `id next --count 0`, or `--peek` with `--count`; `--working-copy` given to a command that finds the project itself; `agent run` of a command §4 does not have. **Also** `hook stop` when it blocks (Claude Code's protocol: exit `2` with the reason on stderr). |
+| `2` | A usage error: argparse's (an unknown option, a missing argument, a bad choice) and the arguments the commands refuse themselves — `init` with neither or both of `--module`/`--no-module`, no reachable `--kernel` or no user name; `module install\|upgrade` without a reachable kernel; `workspace init` without a user name; `sync plan\|apply` or `module upgrade` on a workspace criterion; `id next --count 0`, or `--peek` with `--count`; `--working-copy` given to a command that finds the project itself; `agent run` of a command §4 does not have. **Also** `hook stop` when it blocks (Claude Code's protocol: exit `2` with the reason on stderr). |
 | `3` | Not done for lack of the user's assent (INV-4): a command that publishes or writes outside the criterion (`share push`, `share create`, `criterion push`, `criterion create <url>`, a first `--url` on `criterion sync`, `criterion protect`, `hook install`, `serve landing connect`, `serve members open`) printed what it would do; show it to the user and re-run with `--yes` once they agree. On a terminal it asks instead (a "no" also exits `3`). |
 | `4` | No deployment: no `catalyst.toml` (or legacy pointer) at or above the directory or `--project` (`where`, `open`, `move`, `migrate`, `task`, `share join`, `criterion join` and every command that needs one), a project whose criterion is not reachable (`where` and `open` report that one and exit `1`), or `--working-copy` naming no working copy. Until kernel `0.121.0` this was `2` (migration `0.121.0`). |
 
@@ -1064,6 +1064,10 @@ commas allowed); its members are its folders holding a `catalyst.toml`.
 $CATALYST_HOME/workspaces/<name>/criterion`; scope `workspace criterion`)
 checks what one holds — rules, domains, IAM, the journal — and not a
 deployment's `definitions/` (INV-23) or `workflows/` (INV-24) (BUG-000092).
+`catalyst sync plan|apply` refuses one (exit `2`): it vendors no CLI and
+holds no deployment layout, so the catalyst installed on the machine
+checks it with its own kernel. Its `version.txt` records the kernel it
+was made with (BUG-000094).
 
 A member also sees the workspace's rules, domains and signers, read-only:
 its artifacts may target a workspace rule, and it inherits the workspace's
