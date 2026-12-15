@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## Unreleased
+## 0.137.4 — 2026-12-15
 
 - Fixed: `catalyst sync plan|apply` refuses a workspace criterion (exit `2`) instead of planning a full deployment
   upgrade for it — every migration, a vendored CLI, the kernel documents and entity definitions (BUG-000094,
