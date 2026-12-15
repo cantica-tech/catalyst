@@ -327,3 +327,35 @@ def test_publishing_refuses_a_kernel_that_is_not_a_tagged_release(tmp_path: Path
     out = capsys.readouterr().out
     assert "Refused: the kernel checkout" in out and "is not at the 0.33.0 tag" in out and not published
     assert pr.main(["--publish-dir", str(tmp_path), "--unreleased"]) == 0 and published
+
+
+def test_readmes_list_releases_newest_version_first(tmp_path: Path):
+    """BUG-000093-yCNjAMXO: release folders are ordered by version, not by name, so v0.137.3 lists above v0.99.0 and a
+    module's latest is v0.10.0, not v0.9.0."""
+    catalyst_dir = tmp_path / "catalyst"
+    for version in ("0.99.0", "0.137.3", "0.9.1"):
+        dest = catalyst_dir / "kernel" / f"v{version}"
+        dest.mkdir(parents=True)
+        (dest / "manifest.json").write_text(json.dumps({"version": version}), encoding="utf-8")
+    for version in ("0.2.0", "0.9.0", "0.10.0"):
+        dest = catalyst_dir / "modules" / "kb" / f"v{version}"
+        dest.mkdir(parents=True)
+        (dest / "manifest.json").write_text(
+            json.dumps({"name": "KB Module", "version": version, "kernelVersion": ">=0.130.0"}), encoding="utf-8"
+        )
+    pr.update_publish_readmes(tmp_path)
+
+    def rows(readme: Path) -> list[str]:
+        return [
+            line.split("`")[1] for line in readme.read_text(encoding="utf-8").splitlines() if line.startswith("| `v")
+        ]
+
+    assert rows(catalyst_dir / "kernel" / "README.md") == ["v0.137.3", "v0.99.0", "v0.9.1"]
+    assert rows(catalyst_dir / "modules" / "kb" / "README.md") == ["v0.10.0", "v0.9.0", "v0.2.0"]
+    overview = (catalyst_dir / "modules" / "README.md").read_text(encoding="utf-8")
+    assert "| KB Module | `v0.10.0` |" in overview
+
+
+def test_a_release_folder_that_is_not_a_version_comes_last(tmp_path: Path):
+    folders = [tmp_path / name for name in ("v0.9.0", "vnext", "v0.10.0")]
+    assert [p.name for p in pr.newest_first(folders)] == ["v0.10.0", "v0.9.0", "vnext"]

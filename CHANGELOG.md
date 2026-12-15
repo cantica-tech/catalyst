@@ -6,6 +6,17 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.137.5 — 2026-12-15
+
+- Fixed: `catalyst migrate --apply` signs its journal entries with the verified identity's username, as every writing
+  command does (BUG-000095, STEP-000194, fw-IDENTITY-000002). `--as "<display name>"` was journaled as typed,
+  opening a second journal folder (`<display-name>@<userid>/`); `--as` naming anyone else than the logged-in
+  identity is now refused. Entries already written under a display name stay where they are (the journal is
+  append-only).
+- Fixed: the distribution's READMEs list releases by version, newest first (BUG-000093, STEP-000196). The packager
+  sorted release folders as text, so v0.99.0 was listed above v0.137.3 and a module's overview showed v0.9.0 as
+  latest instead of v0.10.0.
+
 ## 0.137.4 — 2026-12-15
 
 - Fixed: `catalyst sync plan|apply` refuses a workspace criterion (exit `2`) instead of planning a full deployment
