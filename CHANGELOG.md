@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## Unreleased
+## 0.137.7 — 2026-12-16
 
 - Fixed: `catalyst criterion push` writes no CI gate into a workspace criterion (BUG-000097, STEP-000198). It
   refreshed the project criterion's `.github/workflows/catalyst.yml` there and journaled `CI gate refreshed`; a
