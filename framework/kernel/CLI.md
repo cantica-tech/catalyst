@@ -169,6 +169,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst signal add <commit>` | record a warning or a break found for a commit after it was made (the review) | `--as`, `--kind`, `--subject`, `--text` |
 | `catalyst signal settle <commit>` | settle a commit's warnings and breaks, journaled | `--as`, `--by`, `--how`, `--intent` |
 | `catalyst inbox` | what waits for a person, with its evidence and what settles it (read-only) | `--json` |
+| `catalyst brief <path>` | what went wrong in a file before you change it; nothing when nothing did (read-only) | `--all`, `--json`, `--order`, `--type` |
 | `catalyst impact <id>` | what an entity rests on and what rests on it, transitively (read-only) | `--depth`, `--down`, `--json`, `--up` |
 | `catalyst module list` | each installed module: id, version, source, commit, hash (no network) | `--json` |
 | `catalyst module install <source>` | install a module into a deployment that has none (seeded as init does) | `--as`, `--intent`, `--json`, `--kernel` |
@@ -1756,7 +1757,7 @@ finding(s) added: …`, computed by catalyst, and they are said on stderr. A
 UI runs an admin's write with `--preview`, then with `--forewarned` once
 they confirm.
 
-### Read-only views: `list`, `view`, `backlog`, `journal show`, `graph`, `impact`, `inbox`
+### Read-only views: `list`, `view`, `backlog`, `journal show`, `graph`, `impact`, `brief`, `inbox`
 
 Computed from the working copy and the entity type definitions; none of them
 writes. `view`, `impact` and `journal show --artifact <id> --content` take an
@@ -1818,6 +1819,20 @@ generate its types from.
   are listed apart (`mentions`, `mentioned_by`) and never followed. An
   unknown ID exits `1`. The payload is described by
   `spec/impact.schema.json` in the catalyst repository.
+- `catalyst brief <file> [--all]`: what went wrong in a file before, for
+  whoever is about to change it. It shows the entities of the types a module
+  marks `in_brief` (`MODULE-SPECIFICATION.md` §4.1) that belong to the file: a
+  journal entry that changed it targets or names them, or targets an entity
+  whose grounding is inherited from them, or a commit that changed it names
+  them. The most serious come first (the type's `brief_order`), then the most
+  recent: three, and how many more there are; `--all` shows every one. A file
+  with none prints nothing and exits `0`. It exits `1`, saying why on stderr,
+  for a path that is no file of the project or its history, a history git
+  cannot read, or when no installed module marks a type: name one then with
+  `--type <TYPE>`, and its ranking field with `--order <field>`. A commit that
+  changed many files ties what it names to each of them. The payload, every
+  one with how it was found, is described by `spec/brief.schema.json` in the
+  catalyst repository.
 - `catalyst inbox`: what waits for a person, each item with its `evidence`
   and `settle`, the commands that settle it. Eight kinds: a commit made
   outside catalyst whose changes the journal does not record
@@ -2658,6 +2673,7 @@ What each command prints with `--json`, and the JSON Schema in `spec/` that desc
 | `catalyst review` | `spec/review.schema.json` |
 | `catalyst signal list` | `spec/signals.schema.json` |
 | `catalyst inbox` | `spec/inbox.schema.json` |
+| `catalyst brief` | `spec/brief.schema.json` |
 | `catalyst impact` | `spec/impact.schema.json` |
 | `catalyst module list` | `spec/module-list.schema.json` |
 | `catalyst module install` | `spec/module-install.schema.json` |
@@ -2984,6 +3000,11 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--intent` `INTENT` | why (repeatable; journaled) |
 |  | `--as` `AS_USER` | you, as logged in: names only the verified identity |
 | `catalyst inbox` | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst brief` | `<path>` | a file of the project |
+|  | `--all` | every one, not only the first three |
+|  | `--type` `TYPE` | the type that records a failure, when no installed module declares one (`in_brief`) |
+|  | `--order` `ORDER` | with --type: its enum field to rank by, the first value the most serious |
+|  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst impact` | `<id>` | an artifact, a rule or a domain |
 |  | `--up` | only what it rests on |
 |  | `--down` | only what rests on it |

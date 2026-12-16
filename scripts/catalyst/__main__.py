@@ -1489,6 +1489,21 @@ def cmd_inbox(args) -> int:
     return 0
 
 
+def cmd_brief(args) -> int:
+    """`brief <file>` (fw-STRUCTURE-000041): what went wrong in a file before, read-only; nothing when nothing did."""
+    from catalyst import brief
+    from catalyst.corpus import load_corpus
+
+    dep = open_deployment(args)
+    try:
+        found = brief.brief(dep, load_corpus(dep), args.path, args.type, args.order)
+    except brief.BriefError as exc:
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(found, indent=2) if args.json else brief.render(found, args.all), end="\n" if args.json else "")
+    return 0
+
+
 def cmd_impact(args) -> int:
     """`impact <id>` (roadmap R5.6): what an entity rests on and what rests
     on it, read-only."""
@@ -4370,6 +4385,16 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("inbox", help="what waits for a person, with its evidence and what settles it (read-only)")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_inbox)
+
+    p = sub.add_parser(
+        "brief", help="what went wrong in a file before you change it; nothing when nothing did (read-only)"
+    )
+    p.add_argument("path", help="a file of the project")
+    p.add_argument("--all", action="store_true", help="every one, not only the first three")
+    p.add_argument("--type", help="the type that records a failure, when no installed module declares one (`in_brief`)")
+    p.add_argument("--order", help="with --type: its enum field to rank by, the first value the most serious")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_brief)
 
     p = sub.add_parser("impact", help="what an entity rests on and what rests on it, transitively (read-only)")
     p.add_argument("id", help="an artifact, a rule or a domain")

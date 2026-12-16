@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cantica-tech/catalyst/spec/brief.schema.json",
+  "title": "catalyst brief",
+  "description": "What `catalyst brief <file> --json` prints: what went wrong in a file before, the most serious first, then the most recent. Every one is listed: the text output's limit of three does not apply.",
+  "type": "object",
+  "required": [
+    "path",
+    "types",
+    "failures"
+  ],
+  "properties": {
+    "path": {
+      "type": "string",
+      "description": "The file, relative to the project's root."
+    },
+    "types": {
+      "type": "array",
+      "description": "The prefixes of the types looked for: those marked `in_brief`, or the one `--type` names.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "failures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "title",
+          "status",
+          "order",
+          "last",
+          "found_in"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "description": "Its type's prefix."
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "order": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its value of the field that ranks its type (`brief_order` or `--order`), or null when it has none."
+          },
+          "last": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The date (YYYY-MM-DD) of the last change to the file tied to it."
+          },
+          "found_in": {
+            "type": "array",
+            "description": "What ties it to the file: a journal entry, a commit, or both.",
+            "items": {
+              "enum": [
+                "journal",
+                "commit"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

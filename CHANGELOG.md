@@ -6,6 +6,18 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## Unreleased
+
+- Added: `catalyst brief <file>` shows what went wrong in a file before, for whoever is about to change it
+  (REQ-000142, STEP-000199, fw-STRUCTURE-000041): up to three entities, the most serious then the most recent first,
+  found through the journal and the commits that changed the file; `--all` shows every one, `--json` follows
+  `spec/brief.schema.json`. A file with none prints nothing. It only reads.
+- Added: a type may declare `in_brief: true` (its entities record something that went wrong, so a brief shows them) and
+  `brief_order`, the enum field that ranks them, its first value the most serious. Both are read from `module.yaml`
+  and ETD files and served in the type view (`spec/graph.schema.json`); `catalyst check` reports a `brief_order` that
+  names no enum field of the type, or one on a type without `in_brief`. Until a module declares them, `brief` needs
+  `--type <TYPE>` (and `--order <field>`).
+
 ## 0.137.7 — 2026-12-16
 
 - Fixed: `catalyst criterion push` writes no CI gate into a workspace criterion (BUG-000097, STEP-000198). It

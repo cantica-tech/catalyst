@@ -133,12 +133,19 @@ def problems(dep: Deployment, corpus: Corpus) -> list[str]:
 
 
 def definition_problems(dep: Deployment) -> list[str]:
-    """What is wrong with a type's `due`, its `parent_field` or one of its guards (`check` reports each as an
+    """What is wrong with a type's `due`, `parent_field`, `brief_order` or one of its guards (`check` reports each as an
     error)."""
     from catalyst import guards as guard_rules
+    from catalyst.brief import order_problem
 
     out = []
     for prefix, etd in sorted(dep.etds.items()):
+        if etd.brief_order:
+            wrong = order_problem(etd, etd.brief_order)
+            if wrong:
+                out.append(f"{prefix}: `brief_order`: {wrong}")
+            if not etd.in_brief:
+                out.append(f"{prefix}: `brief_order` without `in_brief: true`: its entities are in no brief")
         if etd.parent_field:
             fd = next(
                 (f for f in etd.fields if conditions.norm_field(f.name) == conditions.norm_field(etd.parent_field)),
