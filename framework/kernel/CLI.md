@@ -115,6 +115,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst setup` | ready this machine: the repository provider init proposes (design 35 §3) | `--repository`, `--yes` |
 | `catalyst check` | run every check: structure, chain, journal, indexes | `--json`, `--strict` |
 | `catalyst hook stop` | end-of-turn hook: block the stop with the failures | `--format`, `--strict` |
+| `catalyst hook edit` | after an agent's edit tool writes a file: record it for this session's stop hook, so another session's unjournaled work does not block it (BUG-000098); never blocks | — |
 | `catalyst hook commit-msg <message_file>` | git commit-msg hook: the message must trace to the chain | `--route` |
 | `catalyst hook install` | install the commit-msg hook in the project's git repository (previews; --yes writes) | `--yes` |
 | `catalyst hook start` | session-start hook: print the invariants, record the session's baseline | `--format`, `--quiet` |
@@ -169,6 +170,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst signal add <commit>` | record a warning or a break found for a commit after it was made (the review) | `--as`, `--kind`, `--subject`, `--text` |
 | `catalyst signal settle <commit>` | settle a commit's warnings and breaks, journaled | `--as`, `--by`, `--how`, `--intent` |
 | `catalyst inbox` | what waits for a person, with its evidence and what settles it (read-only) | `--json` |
+| `catalyst brief <path>` | what went wrong in a file before you change it; nothing when nothing did (read-only) | `--all`, `--json`, `--order`, `--type` |
 | `catalyst impact <id>` | what an entity rests on and what rests on it, transitively (read-only) | `--depth`, `--down`, `--json`, `--up` |
 | `catalyst module list` | each installed module: id, version, source, commit, hash (no network) | `--json` |
 | `catalyst module install <source>` | install a module into a deployment that has none (seeded as init does) | `--as`, `--intent`, `--json`, `--kernel` |
@@ -527,6 +529,13 @@ reported but does not block, and only new failures block; the message
 counts the older ones. Without a session id or a baseline, every failure
 blocks, and the message says why.
 
+A failure that appeared while the session ran is still another session's
+when it is about a file another session's edit hook recorded writing and
+this one's did not (`catalyst hook edit`, below; BUG-000098): it is
+reported, not blocked on. A file written outside an edit tool — by a shell
+command, say — is recorded by no one, so it blocks every session as before;
+so does a file both sessions wrote.
+
 While `catalyst.toml` says `governance = "suspended"` (an owner's
 decision), it reports that and exits `0` without checking.
 
@@ -561,6 +570,18 @@ and never in the project; baselines older than a week are removed. A
 failure to record changes nothing else. `--quiet` records the baseline and
 prints nothing, for an agent whose session already carries the laws
 (Claude Code, through the MCP server's instructions).
+
+### `catalyst hook edit`
+
+The agent's after-edit hook (Claude Code's `PostToolUse`, for `Edit`,
+`Write`, `MultiEdit` and `NotebookEdit`, which `catalyst agent install
+claude-code` and the Claude Code plugin wire): reads the hook input's
+session id and the file its tool wrote (`tool_input.file_path`, or
+`notebook_path`) and records it, as the journal names it, beside the
+session's baseline, for `catalyst hook stop` (BUG-000098). It prints
+nothing and always exits `0`: input naming no session or no file of the
+project records nothing, and a failure only leaves that file attributed to
+no one.
 
 ### `catalyst why <L1…L10 | INV-n | rr-META-n | rr-<NS>-n | ID>`
 
@@ -1756,7 +1777,7 @@ finding(s) added: …`, computed by catalyst, and they are said on stderr. A
 UI runs an admin's write with `--preview`, then with `--forewarned` once
 they confirm.
 
-### Read-only views: `list`, `view`, `backlog`, `journal show`, `graph`, `impact`, `inbox`
+### Read-only views: `list`, `view`, `backlog`, `journal show`, `graph`, `impact`, `brief`, `inbox`
 
 Computed from the working copy and the entity type definitions; none of them
 writes. `view`, `impact` and `journal show --artifact <id> --content` take an
@@ -1818,6 +1839,20 @@ generate its types from.
   are listed apart (`mentions`, `mentioned_by`) and never followed. An
   unknown ID exits `1`. The payload is described by
   `spec/impact.schema.json` in the catalyst repository.
+- `catalyst brief <file> [--all]`: what went wrong in a file before, for
+  whoever is about to change it. It shows the entities of the types a module
+  marks `in_brief` (`MODULE-SPECIFICATION.md` §4.1) that belong to the file: a
+  journal entry that changed it targets or names them, or targets an entity
+  whose grounding is inherited from them, or a commit that changed it names
+  them. The most serious come first (the type's `brief_order`), then the most
+  recent: three, and how many more there are; `--all` shows every one. A file
+  with none prints nothing and exits `0`. It exits `1`, saying why on stderr,
+  for a path that is no file of the project or its history, a history git
+  cannot read, or when no installed module marks a type: name one then with
+  `--type <TYPE>`, and its ranking field with `--order <field>`. A commit that
+  changed many files ties what it names to each of them. The payload, every
+  one with how it was found, is described by `spec/brief.schema.json` in the
+  catalyst repository.
 - `catalyst inbox`: what waits for a person, each item with its `evidence`
   and `settle`, the commands that settle it. Eight kinds: a commit made
   outside catalyst whose changes the journal does not record
@@ -2658,6 +2693,7 @@ What each command prints with `--json`, and the JSON Schema in `spec/` that desc
 | `catalyst review` | `spec/review.schema.json` |
 | `catalyst signal list` | `spec/signals.schema.json` |
 | `catalyst inbox` | `spec/inbox.schema.json` |
+| `catalyst brief` | `spec/brief.schema.json` |
 | `catalyst impact` | `spec/impact.schema.json` |
 | `catalyst module list` | `spec/module-list.schema.json` |
 | `catalyst module install` | `spec/module-install.schema.json` |
@@ -2741,6 +2777,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst hook stop` | `--strict` | block on warnings too, not only on errors |
 |  | `--format` `FORMAT` | how to block: exit 2 + stderr (Claude Code), decision JSON (Codex, Copilot), Gemini CLI's, Cursor's follow-up message (one of `exit2`, `json`, `gemini`, `cursor`; default `exit2`) |
+| `catalyst hook edit` | — | — |
 | `catalyst hook commit-msg` | `<message_file>` | the file git passes the hook, holding the commit message |
 |  | `--route` | from the repository top: hand the message to each deployment owning a staged file |
 | `catalyst hook install` | `--yes` | the user agreed: write the hook (INV-4) |
@@ -2984,6 +3021,11 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--intent` `INTENT` | why (repeatable; journaled) |
 |  | `--as` `AS_USER` | you, as logged in: names only the verified identity |
 | `catalyst inbox` | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst brief` | `<path>` | a file of the project |
+|  | `--all` | every one, not only the first three |
+|  | `--type` `TYPE` | the type that records a failure, when no installed module declares one (`in_brief`) |
+|  | `--order` `ORDER` | with --type: its enum field to rank by, the first value the most serious |
+|  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst impact` | `<id>` | an artifact, a rule or a domain |
 |  | `--up` | only what it rests on |
 |  | `--down` | only what rests on it |

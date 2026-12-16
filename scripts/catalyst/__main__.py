@@ -1489,6 +1489,21 @@ def cmd_inbox(args) -> int:
     return 0
 
 
+def cmd_brief(args) -> int:
+    """`brief <file>` (fw-STRUCTURE-000041): what went wrong in a file before, read-only; nothing when nothing did."""
+    from catalyst import brief
+    from catalyst.corpus import load_corpus
+
+    dep = open_deployment(args)
+    try:
+        found = brief.brief(dep, load_corpus(dep), args.path, args.type, args.order)
+    except brief.BriefError as exc:
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(found, indent=2) if args.json else brief.render(found, args.all), end="\n" if args.json else "")
+    return 0
+
+
 def cmd_impact(args) -> int:
     """`impact <id>` (roadmap R5.6): what an entity rests on and what rests
     on it, read-only."""
@@ -2488,6 +2503,18 @@ def cmd_hook(args) -> int:
         except ValueError as exc:
             print(f"catalyst: {exc}", file=sys.stderr)
             return 1
+        return 0
+
+    if args.hook_command == "edit":
+        # after an agent's edit tool wrote a file: record it for the session's Stop hook (BUG-000098); never blocks,
+        # never prints — a failure here only leaves that file attributed to no one, so it still blocks as before
+        from catalyst.check import hook_input, record_edit
+
+        try:
+            data = hook_input()
+            record_edit(open_deployment(_hook_project(args, data)), data)
+        except Exception:  # noqa: S110 — an edit must never fail because catalyst could not record it
+            pass
         return 0
 
     # Fail closed: Claude Code ignores every exit but 2, so a crash here must
@@ -3784,6 +3811,12 @@ def build_parser() -> argparse.ArgumentParser:
         "Gemini CLI's, Cursor's follow-up message",
     )
     q.set_defaults(func=cmd_hook)
+    q = hk.add_parser(
+        "edit",
+        help="after an agent's edit tool writes a file: record it for this session's stop hook, so another "
+        "session's unjournaled work does not block it (BUG-000098); never blocks",
+    )
+    q.set_defaults(func=cmd_hook)
     q = hk.add_parser("commit-msg", help="git commit-msg hook: the message must trace to the chain")
     q.add_argument("message_file")
     q.add_argument(
@@ -4370,6 +4403,16 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("inbox", help="what waits for a person, with its evidence and what settles it (read-only)")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_inbox)
+
+    p = sub.add_parser(
+        "brief", help="what went wrong in a file before you change it; nothing when nothing did (read-only)"
+    )
+    p.add_argument("path", help="a file of the project")
+    p.add_argument("--all", action="store_true", help="every one, not only the first three")
+    p.add_argument("--type", help="the type that records a failure, when no installed module declares one (`in_brief`)")
+    p.add_argument("--order", help="with --type: its enum field to rank by, the first value the most serious")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_brief)
 
     p = sub.add_parser("impact", help="what an entity rests on and what rests on it, transitively (read-only)")
     p.add_argument("id", help="an artifact, a rule or a domain")

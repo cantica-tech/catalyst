@@ -73,6 +73,10 @@ class ETD:
     # field (REQ-000136): a test under the functional requirement it verifies. An inherited type is shown under its
     # grounding field without it.
     parent_field: str | None = None
+    # whether `catalyst brief <file>` shows its entities as what went wrong in the file before (fw-STRUCTURE-000041),
+    # and the enum field that ranks them there, its first value the most serious
+    in_brief: bool = False
+    brief_order: str | None = None
     # "id-summary" (files named <id>-<short-summary>.md) or "free-form"
     # (files keyed by a free-form name, exempt from that naming check).
     naming: str = "id-summary"
@@ -467,6 +471,8 @@ def v3_entity(prefix: str, spec: dict[str, Any]) -> ETD:
             "grounding": grounding,
             "grounding_field": grounding_field,
             "parent_field": spec.get("parent_field"),
+            "in_brief": spec.get("in_brief"),
+            "brief_order": spec.get("brief_order"),
             "naming": "free-form" if spec.get("storage") == "rows" else "id-summary",
             "fields": fields,
             "workflow": {
@@ -557,6 +563,8 @@ def parse_etd_dict(d: dict[str, Any]) -> ETD:
         grounding=grounding,
         grounding_field=grounding_field,
         parent_field=parent_field,
+        in_brief=d.get("in_brief") is True,
+        brief_order=str(d["brief_order"]) if d.get("brief_order") else None,
         naming=naming,
         location=location,
         fields=fields,

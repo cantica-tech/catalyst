@@ -448,13 +448,77 @@ def record_baseline(dep: Deployment, session: str, report: Report) -> Path:
 
     folder = _baselines(dep)
     folder.mkdir(parents=True, exist_ok=True)
-    for old in folder.glob("*.json"):
+    for old in [*folder.glob("*.json"), *folder.glob(f"*{EDITS}")]:
         if time.time() - old.stat().st_mtime > BASELINE_DAYS * 86400:
             old.unlink(missing_ok=True)
     path = folder / f"{session}.json"
     at = datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds")
     path.write_text(json.dumps({"at": at, "errors": report.errors, "warnings": report.warnings}), encoding="utf-8")
     return path
+
+
+# --- which files each session wrote (BUG-000098) --------------------------------
+
+EDITS = ".edits"  # sessions/<session>.edits: one journal path per line, as the agent's edit hook reported it
+UNJOURNALED_LINE = re.compile(
+    r"journal unjournaled: \S+?:\d+: (?P<path>.+) (?:changed|deleted) since its last journal entry$"
+)
+
+
+def record_edit(dep: Deployment, data: dict) -> str | None:
+    """`catalyst hook edit` (BUG-000098): note the file an agent's edit tool
+    just wrote — `tool_input.file_path`, or `notebook_path` — as the journal
+    names it, under the session id the agent sends, beside its baseline.
+    Returns the path recorded; None when the input names no session or no
+    file of this project, which records nothing (the hook never blocks)."""
+    from catalyst import journal
+
+    session = session_of(data)
+    tool_input = data.get("tool_input")
+    raw = None
+    if isinstance(tool_input, dict):
+        raw = tool_input.get("file_path") or tool_input.get("notebook_path")
+    if session is None or not isinstance(raw, str) or not raw:
+        return None
+    try:
+        path = journal.canonical(dep, raw)
+    except (journal.JournalError, OSError, ValueError):
+        return None
+    folder = _baselines(dep)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f"{session}{EDITS}"
+    if path not in edits_of(dep, session):
+        with target.open("a", encoding="utf-8") as fh:
+            fh.write(path + "\n")
+    return path
+
+
+def edits_of(dep: Deployment, session: str) -> set[str]:
+    """The files this session's edit hook recorded."""
+    try:
+        text = (_baselines(dep) / f"{session}{EDITS}").read_text(encoding="utf-8")
+    except OSError:
+        return set()
+    return {line for line in text.splitlines() if line}
+
+
+def others_edits(dep: Deployment, session: str) -> set[str]:
+    """The files every other session's edit hook recorded (the last
+    BASELINE_DAYS days' records, like the baselines)."""
+    out: set[str] = set()
+    for record in _baselines(dep).glob(f"*{EDITS}"):
+        if record.name != f"{session}{EDITS}":
+            out |= edits_of(dep, record.name.removesuffix(EDITS))
+    return out
+
+
+def anothers(line: str, mine: set[str], theirs: set[str]) -> bool:
+    """A failure line another session caused: an unjournaled file another
+    session's edit hook recorded writing and this one's did not. Anything
+    else stays this session's (a file written outside an edit tool, by a
+    shell command, is attributed to no one, so it still blocks)."""
+    found = UNJOURNALED_LINE.search(line)
+    return bool(found) and found["path"] in theirs and found["path"] not in mine
 
 
 def read_baseline(dep: Deployment, session: str | None) -> dict | None:
@@ -508,12 +572,23 @@ def hook_stop(dep: Deployment, data: dict | None = None, strict: bool = False, f
     known = {f"ERROR   {e}" for e in base.get("errors") or []} | {f"WARNING {w}" for w in base.get("warnings") or []}
     new = [line for line in lines if line not in known]
     found = [line for line in lines if line in known]
+    # BUG-000098: a failure that appeared mid-session about a file another session wrote, and this one did not, is
+    # that session's to fix (ADR-002 / ADR-000026); it is reported, never blocked on
+    mine, theirs = (edits_of(dep, session), others_edits(dep, session)) if session else (set(), set())
+    others = [line for line in new if anothers(line, mine, theirs)]
+    new = [line for line in new if line not in others]
     if not new:
-        print(
-            f"catalyst: {len(found)} failure(s) were already there when this session started; not blocking:\n"
-            + "\n".join(found),
-            file=sys.stderr,
-        )
+        notes = []
+        if found:
+            notes.append(f"{len(found)} failure(s) were already there when this session started")
+        if others:
+            notes.append(f"{len(others)} are about files another session wrote")
+        print(f"catalyst: {'; '.join(notes)}; not blocking:\n" + "\n".join(found + others), file=sys.stderr)
         return 0
-    tail = f"\n({len(found)} more were already there when this session started)" if found else ""
+    tails = []
+    if found:
+        tails.append(f"{len(found)} more were already there when this session started")
+    if others:
+        tails.append(f"{len(others)} more are about files another session wrote")
+    tail = f"\n({'; '.join(tails)})" if tails else ""
     return hook_block("catalyst checks failed — fix these before stopping:\n" + "\n".join(new) + tail, fmt)

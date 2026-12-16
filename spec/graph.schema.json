@@ -268,6 +268,17 @@
           ],
           "description": "The reference field whose first target this type's entities are shown under, when it is not the grounding field (kernel >= 0.134.0)."
         },
+        "in_brief": {
+          "type": "boolean",
+          "description": "Whether `catalyst brief <file>` shows this type's entities (kernel >= 0.138.0)."
+        },
+        "brief_order": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The enum field that ranks them there, its first value the most serious (kernel >= 0.138.0)."
+        },
         "fields": {
           "type": "array",
           "items": {

@@ -50,6 +50,14 @@
       "type": "string",
       "description": "A `ref` or `ref-list` field whose first target this type's entities are shown under, when it is not the grounding field (a test under the functional requirement it verifies). An `inherited` type is shown under its `grounding_field` without it. Default: none."
     },
+    "in_brief": {
+      "type": "boolean",
+      "description": "Whether this type records something that went wrong: `catalyst brief <file>` shows its entities for the files they changed. Default: false."
+    },
+    "brief_order": {
+      "type": "string",
+      "description": "With `in_brief`, the `enum` field that ranks this type's entities in a brief, its first value the most serious. Without it they are ranked by date only. Default: none."
+    },
     "fields": {
       "type": "array",
       "items": {
