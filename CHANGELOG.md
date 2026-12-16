@@ -6,6 +6,14 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## Unreleased
+
+- Fixed: a workspace criterion's `version.txt` follows the installed catalyst (BUG-000096, STEP-000197). `catalyst
+  sync` refuses a workspace criterion (BUG-000094), which left the file at the version `workspace init` wrote —
+  `0.0.0` for one made before 0.137.4 — and kept its closed journal shards from being archived. New `catalyst
+  workspace upgrade <name>.code-workspace [--as <you>]` records the installed catalyst's release, journaled and
+  signed by the verified identity; `check` warns (`version:`) while a workspace criterion records an older kernel.
+
 ## 0.137.5 — 2026-12-15
 
 - Fixed: `catalyst migrate --apply` signs its journal entries with the verified identity's username, as every writing

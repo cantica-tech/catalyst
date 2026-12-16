@@ -253,6 +253,85 @@ def status(workspace_file: Path) -> dict:
     return {"workspace": name, "criterion": str(root) if root.is_dir() else None, "folders": rows}
 
 
+# --- the kernel version a workspace criterion records (BUG-000096) ----------
+
+
+def installed_release() -> str:
+    """The release of the catalyst running: the one that checks a workspace
+    criterion, which vendors no CLI (BUG-000094)."""
+    from catalyst import __version__
+
+    return __version__.split("+", 1)[0]
+
+
+def lag(root: Path) -> tuple[str, str] | None:
+    """`(recorded, installed)` when the workspace criterion at `root` records
+    a kernel older than the installed catalyst's release; None when it is
+    current or ahead, or its `version.txt` is unreadable (the structure
+    check's to report)."""
+    from catalyst.versions import VersionError, parse
+
+    installed = installed_release()
+    try:
+        recorded = (root / "version.txt").read_text(encoding="utf-8").strip()
+        behind = parse(recorded) < parse(installed)
+    except (OSError, VersionError):
+        return None
+    return (recorded, installed) if behind else None
+
+
+def upgrade(workspace_file: Path, as_user: str | None) -> tuple[str, str]:
+    """Bring the workspace criterion's `version.txt` to the installed
+    catalyst's release, journaled and signed by the verified identity
+    (fw-IDENTITY-000002); not committed — `criterion push` publishes it.
+    `catalyst sync` refuses a workspace criterion (BUG-000094), so this is
+    the file's only writer after `init` (BUG-000096). Returns `(from, to)`;
+    equal when it was current already, and then nothing is written. A
+    criterion recording a newer kernel than this catalyst is refused: it is
+    catalyst that is behind, not the criterion."""
+    from catalyst.corpus import load_corpus
+    from catalyst.ids import resolve_signer
+    from catalyst.versions import VersionError, parse
+
+    name, _ = read(workspace_file)
+    root = project_file.workspace_criterion(name)
+    if not (root / "version.txt").is_file():
+        raise WorkspaceError(f"no workspace criterion '{name}' on this machine ({root}): catalyst workspace init")
+    recorded = (root / "version.txt").read_text(encoding="utf-8").strip()
+    target = installed_release()
+    if recorded == target:
+        return recorded, target
+    try:
+        ahead = parse(recorded) > parse(target)
+    except VersionError:
+        ahead = False  # an unreadable version is replaced
+    if ahead:
+        raise WorkspaceError(
+            f"the workspace criterion '{name}' records kernel {recorded}, newer than this catalyst ({target}): "
+            "upgrade catalyst (catalyst runtime install), not the criterion"
+        )
+    dep = load_working_copy(root)
+    signer = resolve_signer(dep, load_corpus(dep), as_user, "sync-framework")
+    (root / "version.txt").write_text(target + "\n", encoding="utf-8")
+    journal.append(
+        dep,
+        journal.AppendRequest(
+            command="catalyst workspace upgrade",
+            action="update",
+            artifact=f"workspace {name}",
+            targets=[],
+            intent=[
+                f"Record kernel {target}, the installed catalyst's release that checks the workspace criterion, "
+                f"in place of {recorded or 'nothing'} (BUG-000096)."
+            ],
+            files=[str(root / "version.txt")],
+            actor=str(signer.get("git_username") or signer.get("name")),
+            tier="chore",
+        ),
+    )
+    return recorded, target
+
+
 # --- a member's record of its workspace, and CI fetching it (BUG-000087) ----
 
 TOKEN_ENV = "CATALYST_WORKSPACE_TOKEN"  # noqa: S105 — the variable's name, not a token
