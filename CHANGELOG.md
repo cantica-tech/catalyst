@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## Unreleased
+## 0.138.0 — 2026-12-16
 
 - Fixed: `catalyst hook stop` no longer blocks a session on another session's unjournaled work (BUG-000098,
   STEP-000200, ADR-000026). Its baseline is taken when the session starts, so a file another session left
