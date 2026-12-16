@@ -746,15 +746,21 @@ def push(
         )
     from catalyst.workspace import write_record
 
-    gate = [
-        p
-        for p, changed in (
-            (CI_WORKFLOW, write_ci(dep, CI_TEMPLATE)),
-            (GATE_HASH, write_gate_hash(dep)),
-            (project_file.WORKSPACE_RECORD, write_record(dep)),
-        )
-        if changed
-    ]
+    # a workspace criterion vendors no CLI for a gate to verify and run, and inherits from no workspace: it gets no
+    # CI gate, as `_publish_workspace` writes none when it is first shared (BUG-000097)
+    gate = (
+        []
+        if is_workspace(dep)
+        else [
+            p
+            for p, changed in (
+                (CI_WORKFLOW, write_ci(dep, CI_TEMPLATE)),
+                (GATE_HASH, write_gate_hash(dep)),
+                (project_file.WORKSPACE_RECORD, write_record(dep)),
+            )
+            if changed
+        ]
+    )
     if gate:
         from catalyst import journal as _journal
 
