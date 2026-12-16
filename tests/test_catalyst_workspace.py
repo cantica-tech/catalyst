@@ -360,3 +360,30 @@ def test_upgrade_is_signed_by_the_verified_identity_only(tmp_path, monkeypatch):
     file, root = _old_workspace(tmp_path, monkeypatch)
     assert main(["workspace", "upgrade", str(file), "--as", "Grace Hopper"]) == 1  # not the verified identity
     assert (root / "version.txt").read_text(encoding="utf-8").strip() == "0.0.0"
+
+
+def test_pushing_a_workspace_criterion_writes_no_ci_gate(tmp_path, monkeypatch):
+    """BUG-000097: push wrote a project criterion's CI gate (workflow, journal entry) into a workspace criterion."""
+    import subprocess
+
+    from catalyst import criterion as cr
+    from catalyst.deployment import load_working_copy
+    from catalyst_fixtures import journal_entries
+
+    file, root = _old_workspace(tmp_path, monkeypatch)
+    remote = tmp_path / "platform-criterion.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    cr.create(load_working_copy(root), str(remote), cr.DEFAULT_BRANCH, cr.CI_TEMPLATE, signer={"git_username": "ada"})
+    base = cr.run(root, "rev-parse", "HEAD").stdout.strip()
+    assert main(["workspace", "upgrade", str(file), "--as", "ada"]) == 0
+    res = cr.push(
+        load_working_copy(root), {"git_username": "ada"}, "record the kernel", open_pr=False, checker=lambda dep: ""
+    )
+    pushed = cr.run(remote, "diff", "--name-only", base, f"refs/heads/{res.branch}").stdout.split()
+    assert (
+        sorted(pushed) == sorted(p for p in pushed if p == "version.txt" or p.startswith("development/journal/"))
+        and "version.txt" in pushed
+    )
+    assert not (root / cr.CI_WORKFLOW).exists() and not (root / cr.GATE_HASH).exists()
+    assert not (root / pf.WORKSPACE_RECORD).exists()
+    assert not any(e["artifact"] == "CI gate refreshed" for e in journal_entries(root))

@@ -2580,7 +2580,9 @@ not fail `--strict`.
 
 `create` writes `.github/workflows/catalyst.yml` and
 `bin/catalyst.pyz.sha256` into the criterion repository; `push` refreshes
-both when they change. The change under review cannot change its own
+both when they change. A workspace criterion gets neither, from `create`
+or `push`: it vendors no CLI for a gate to verify and run (BUG-000097).
+The change under review cannot change its own
 gate: the workflow runs on `pull_request_target`, so its definition comes
 from the base branch, with read-only permissions. It checks the base out
 as `gate/`, verifies `gate/bin/catalyst.pyz` against the hash the base

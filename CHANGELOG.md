@@ -6,6 +6,13 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## Unreleased
+
+- Fixed: `catalyst criterion push` writes no CI gate into a workspace criterion (BUG-000097, STEP-000198). It
+  refreshed the project criterion's `.github/workflows/catalyst.yml` there and journaled `CI gate refreshed`; a
+  workspace criterion vendors no `bin/catalyst.pyz`, so that workflow would fail every push and pull request once
+  merged. `create` already wrote none for one.
+
 ## 0.137.6 — 2026-12-16
 
 - Fixed: a workspace criterion's `version.txt` follows the installed catalyst (BUG-000096, STEP-000197). `catalyst
