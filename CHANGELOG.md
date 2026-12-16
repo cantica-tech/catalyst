@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## Unreleased
+## 0.137.6 — 2026-12-16
 
 - Fixed: a workspace criterion's `version.txt` follows the installed catalyst (BUG-000096, STEP-000197). `catalyst
   sync` refuses a workspace criterion (BUG-000094), which left the file at the version `workspace init` wrote —
