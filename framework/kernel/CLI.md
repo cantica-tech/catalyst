@@ -194,6 +194,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst migrate` | what this deployment is behind on (legacy layout, templates, .criterion paths, judgment steps); --apply takes the mechanical part | `--apply`, `--as`, `--decline`, `--intent`, `--json`, `--kernel`, `--no-runtime`, `--since`, `--template` |
 | `catalyst workspace init <file>` | create the meta criterion and make the folders with a catalyst.toml members | `--catalyst-client`, `--git-username`, `--identity-client`, `--identity-issuer`, `--kernel`, `--user` |
 | `catalyst workspace status <file>` | the workspace's criterion and which folders are members | `--json` |
+| `catalyst workspace upgrade <file>` | record the installed catalyst's release as the workspace criterion's kernel (version.txt), journaled; sync does not touch a workspace criterion (BUG-000096) | `--as` |
 | `catalyst workspace fetch` | clone the workspace criterion a member criterion's workspace.json names (CI; read token in $CATALYST_WORKSPACE_TOKEN); never fails | `--criterion` |
 | `catalyst index regen` | rewrite every <folder>/<folder>.md index | `--check`, `--diff` |
 | `catalyst analysis start <scope>` | open an analysis: scope, mode, code state, inventory | `--as`, `--json`, `--mode`, `--name`, `--passes` |
@@ -1046,7 +1047,7 @@ variable is set. The prompt names the command the way the agent serves it
 `claude-code`, `/<name>` for the others, unless `CMD_PREFIX` is set.
 Exit: Task's own, or `1` without a criterion or Task.
 
-### `catalyst workspace init|status <name>.code-workspace`
+### `catalyst workspace init|status|upgrade <name>.code-workspace`
 
 A VS Code workspace is a `<name>.code-workspace` file (comments and trailing
 commas allowed); its members are its folders holding a `catalyst.toml`.
@@ -1067,7 +1068,14 @@ deployment's `definitions/` (INV-23) or `workflows/` (INV-24) (BUG-000092).
 `catalyst sync plan|apply` refuses one (exit `2`): it vendors no CLI and
 holds no deployment layout, so the catalyst installed on the machine
 checks it with its own kernel. Its `version.txt` records the kernel it
-was made with (BUG-000094).
+was made with (BUG-000094), and `catalyst workspace upgrade
+<name>.code-workspace [--as <you>]` moves it to the installed catalyst's
+release once catalyst is upgraded: journaled, signed by the verified
+identity, not committed (publish it with `criterion push`). It changes
+nothing when the criterion is current, and refuses (exit `1`) one that
+records a newer kernel than the running catalyst. While a workspace
+criterion records an older kernel than the installed catalyst, `check`
+warns (`version:`) (BUG-000096).
 
 A member also sees the workspace's rules, domains and signers, read-only:
 its artifacts may target a workspace rule, and it inherits the workspace's
@@ -3048,6 +3056,8 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--kernel` `KERNEL` | framework/kernel (default: this checkout's) |
 | `catalyst workspace status` | `<file>` | the <name>.code-workspace file |
 |  | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst workspace upgrade` | `<file>` | the <name>.code-workspace file |
+|  | `--as` `AS_USER` | you, as logged in: names only the verified identity |
 | `catalyst workspace fetch` | `--criterion` `CRITERION` | the member criterion's working copy (default: .) (default `.`) |
 | `catalyst index regen` | `--check` | change nothing; exit 1 if any index is stale |
 |  | `--diff` | with --check, show what would change |

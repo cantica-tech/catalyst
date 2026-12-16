@@ -126,6 +126,15 @@ def run(dep: Deployment) -> Report:
         dep.root, None if dep.standalone else dep.project_root, dep.module, dep.installed()[1:]
     )
     report.errors += [f"structure: {e}" for e in structure]
+    if report.scope == "workspace criterion":
+        from catalyst import workspace
+
+        behind = workspace.lag(dep.root)
+        if behind:
+            report.warnings.append(
+                f"version: the workspace criterion records kernel {behind[0]}, but the installed catalyst that "
+                f"checks it is {behind[1]} — `catalyst workspace upgrade <name>.code-workspace` (BUG-000096)"
+            )
     corpus = load_corpus(dep)
     for f in validate(dep, corpus):
         (report.errors if f.level == ERROR else report.warnings).append(f"chain {f.code}: {f.where}: {f.message}")

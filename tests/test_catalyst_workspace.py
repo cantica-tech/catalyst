@@ -314,3 +314,49 @@ def test_workspace_init_records_its_kernel_version(tmp_path):
     from catalyst import __version__
 
     assert ws._kernel_version(tmp_path / "nowhere") == __version__.split("+", 1)[0] != "0.0.0"
+
+
+def _old_workspace(tmp_path, monkeypatch, recorded="0.0.0"):
+    """A workspace criterion `init` made recording `recorded`, as one made before 0.137.4 records 0.0.0."""
+    file, _, _ = _workspace(tmp_path)
+    with monkeypatch.context() as m:
+        m.setattr(ws, "_kernel_version", lambda kernel: recorded)
+        root, _ = ws.init(file, KERNEL, "Ada Lovelace", "ada")
+    return file, root
+
+
+def test_upgrade_brings_a_workspace_criterion_to_the_installed_release(tmp_path, monkeypatch, capsys):
+    """BUG-000096: sync refuses a workspace criterion, so nothing moved its version.txt after init."""
+    from catalyst import check
+    from catalyst.deployment import load_working_copy
+    from catalyst_fixtures import journal_entries
+
+    file, root = _old_workspace(tmp_path, monkeypatch)
+    installed = ws.installed_release()
+    assert ws.lag(root) == ("0.0.0", installed)
+    assert any("workspace upgrade" in w for w in check.run(load_working_copy(root)).warnings)
+    assert main(["workspace", "upgrade", str(file), "--as", "ada"]) == 0
+    assert (root / "version.txt").read_text(encoding="utf-8").strip() == installed
+    entry = journal_entries(root)[-1]
+    assert entry["command"] == "catalyst workspace upgrade" and entry["actor"] == "ada"
+    assert [f["path"] for f in entry["files"]] == [".criterion/version.txt"]
+    report = check.run(load_working_copy(root))
+    assert ws.lag(root) is None and not any("workspace upgrade" in w for w in report.warnings)
+    count = len(journal_entries(root))
+    capsys.readouterr()
+    assert main(["workspace", "upgrade", str(file), "--as", "ada"]) == 0  # current: nothing written
+    assert "already" in capsys.readouterr().out and len(journal_entries(root)) == count
+
+
+def test_upgrade_refuses_a_criterion_ahead_of_catalyst(tmp_path, monkeypatch, capsys):
+    file, root = _old_workspace(tmp_path, monkeypatch, "999.0.0")
+    assert ws.lag(root) is None
+    assert main(["workspace", "upgrade", str(file), "--as", "ada"]) == 1
+    assert "newer than this catalyst" in capsys.readouterr().err
+    assert (root / "version.txt").read_text(encoding="utf-8").strip() == "999.0.0"
+
+
+def test_upgrade_is_signed_by_the_verified_identity_only(tmp_path, monkeypatch):
+    file, root = _old_workspace(tmp_path, monkeypatch)
+    assert main(["workspace", "upgrade", str(file), "--as", "Grace Hopper"]) == 1  # not the verified identity
+    assert (root / "version.txt").read_text(encoding="utf-8").strip() == "0.0.0"

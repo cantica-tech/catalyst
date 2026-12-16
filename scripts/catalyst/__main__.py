@@ -2039,7 +2039,7 @@ def cmd_migrate(args) -> int:
 
 
 def cmd_workspace(args) -> int:
-    """`workspace init|status|fetch` (R3.1b): a VS Code workspace's meta criterion."""
+    """`workspace init|status|upgrade|fetch` (R3.1b): a VS Code workspace's meta criterion."""
     from catalyst import workspace as ws
     from catalyst.init import git_user_name
     from module_loader import REPO_ROOT
@@ -2060,6 +2060,16 @@ def cmd_workspace(args) -> int:
             _, steps = ws.init(path, kernel, user, args.git_username, _identity_doc(args))
             for step in steps:
                 print(f"- {step}")
+            return 0
+        if args.workspace_command == "upgrade":
+            before, after = ws.upgrade(path, args.as_user)
+            if before == after:
+                print(f"the workspace criterion is at kernel {after} already, the installed catalyst's release")
+            else:
+                print(
+                    f"the workspace criterion records kernel {after} (was {before or 'unset'}), journaled; "
+                    "publish it with `catalyst --working-copy <workspace criterion> criterion push`"
+                )
             return 0
         out = ws.status(path)
     except (ws.WorkspaceError, JournalError) as exc:
@@ -4569,6 +4579,14 @@ def build_parser() -> argparse.ArgumentParser:
     q = wss.add_parser("status", help="the workspace's criterion and which folders are members")
     q.add_argument("file", help="the <name>.code-workspace file")
     q.add_argument("--json", action="store_true")
+    q.set_defaults(func=cmd_workspace)
+    q = wss.add_parser(
+        "upgrade",
+        help="record the installed catalyst's release as the workspace criterion's kernel (version.txt), "
+        "journaled; sync does not touch a workspace criterion (BUG-000096)",
+    )
+    q.add_argument("file", help="the <name>.code-workspace file")
+    q.add_argument("--as", dest="as_user", help="you, as logged in: names only the verified identity")
     q.set_defaults(func=cmd_workspace)
     q = wss.add_parser(
         "fetch",
