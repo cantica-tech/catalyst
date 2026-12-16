@@ -2505,6 +2505,18 @@ def cmd_hook(args) -> int:
             return 1
         return 0
 
+    if args.hook_command == "edit":
+        # after an agent's edit tool wrote a file: record it for the session's Stop hook (BUG-000098); never blocks,
+        # never prints — a failure here only leaves that file attributed to no one, so it still blocks as before
+        from catalyst.check import hook_input, record_edit
+
+        try:
+            data = hook_input()
+            record_edit(open_deployment(_hook_project(args, data)), data)
+        except Exception:  # noqa: S110 — an edit must never fail because catalyst could not record it
+            pass
+        return 0
+
     # Fail closed: Claude Code ignores every exit but 2, so a crash here must
     # block the stop (with its reason) instead of switching enforcement off.
     from catalyst.check import hook_block, hook_input
@@ -3797,6 +3809,12 @@ def build_parser() -> argparse.ArgumentParser:
         default="exit2",
         help="how to block: exit 2 + stderr (Claude Code), decision JSON (Codex, Copilot), "
         "Gemini CLI's, Cursor's follow-up message",
+    )
+    q.set_defaults(func=cmd_hook)
+    q = hk.add_parser(
+        "edit",
+        help="after an agent's edit tool writes a file: record it for this session's stop hook, so another "
+        "session's unjournaled work does not block it (BUG-000098); never blocks",
     )
     q.set_defaults(func=cmd_hook)
     q = hk.add_parser("commit-msg", help="git commit-msg hook: the message must trace to the chain")

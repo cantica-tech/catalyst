@@ -8,6 +8,13 @@ messages.
 
 ## Unreleased
 
+- Fixed: `catalyst hook stop` no longer blocks a session on another session's unjournaled work (BUG-000098,
+  STEP-000200, ADR-000026). Its baseline is taken when the session starts, so a file another session left
+  unjournaled while it ran blocked it, with nothing it could do. New `catalyst hook edit`, Claude Code's `PostToolUse`
+  hook for `Edit`/`Write`/`MultiEdit`/`NotebookEdit` (wired by `catalyst agent install claude-code` — run it again —
+  and the plugin), records the files each session writes; at stop, a new unjournaled file another session recorded
+  writing, and this one did not, is reported, not blocked on. A file written by a shell command, or by both
+  sessions, still blocks.
 - Added: `catalyst brief <file>` shows what went wrong in a file before, for whoever is about to change it
   (REQ-000142, STEP-000199, fw-STRUCTURE-000041): up to three entities, the most serious then the most recent first,
   found through the journal and the commits that changed the file; `--all` shows every one, `--json` follows

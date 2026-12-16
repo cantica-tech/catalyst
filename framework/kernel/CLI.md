@@ -115,6 +115,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst setup` | ready this machine: the repository provider init proposes (design 35 §3) | `--repository`, `--yes` |
 | `catalyst check` | run every check: structure, chain, journal, indexes | `--json`, `--strict` |
 | `catalyst hook stop` | end-of-turn hook: block the stop with the failures | `--format`, `--strict` |
+| `catalyst hook edit` | after an agent's edit tool writes a file: record it for this session's stop hook, so another session's unjournaled work does not block it (BUG-000098); never blocks | — |
 | `catalyst hook commit-msg <message_file>` | git commit-msg hook: the message must trace to the chain | `--route` |
 | `catalyst hook install` | install the commit-msg hook in the project's git repository (previews; --yes writes) | `--yes` |
 | `catalyst hook start` | session-start hook: print the invariants, record the session's baseline | `--format`, `--quiet` |
@@ -528,6 +529,13 @@ reported but does not block, and only new failures block; the message
 counts the older ones. Without a session id or a baseline, every failure
 blocks, and the message says why.
 
+A failure that appeared while the session ran is still another session's
+when it is about a file another session's edit hook recorded writing and
+this one's did not (`catalyst hook edit`, below; BUG-000098): it is
+reported, not blocked on. A file written outside an edit tool — by a shell
+command, say — is recorded by no one, so it blocks every session as before;
+so does a file both sessions wrote.
+
 While `catalyst.toml` says `governance = "suspended"` (an owner's
 decision), it reports that and exits `0` without checking.
 
@@ -562,6 +570,18 @@ and never in the project; baselines older than a week are removed. A
 failure to record changes nothing else. `--quiet` records the baseline and
 prints nothing, for an agent whose session already carries the laws
 (Claude Code, through the MCP server's instructions).
+
+### `catalyst hook edit`
+
+The agent's after-edit hook (Claude Code's `PostToolUse`, for `Edit`,
+`Write`, `MultiEdit` and `NotebookEdit`, which `catalyst agent install
+claude-code` and the Claude Code plugin wire): reads the hook input's
+session id and the file its tool wrote (`tool_input.file_path`, or
+`notebook_path`) and records it, as the journal names it, beside the
+session's baseline, for `catalyst hook stop` (BUG-000098). It prints
+nothing and always exits `0`: input naming no session or no file of the
+project records nothing, and a failure only leaves that file attributed to
+no one.
 
 ### `catalyst why <L1…L10 | INV-n | rr-META-n | rr-<NS>-n | ID>`
 
@@ -2757,6 +2777,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst hook stop` | `--strict` | block on warnings too, not only on errors |
 |  | `--format` `FORMAT` | how to block: exit 2 + stderr (Claude Code), decision JSON (Codex, Copilot), Gemini CLI's, Cursor's follow-up message (one of `exit2`, `json`, `gemini`, `cursor`; default `exit2`) |
+| `catalyst hook edit` | — | — |
 | `catalyst hook commit-msg` | `<message_file>` | the file git passes the hook, holding the commit message |
 |  | `--route` | from the repository top: hand the message to each deployment owning a staged file |
 | `catalyst hook install` | `--yes` | the user agreed: write the hook (INV-4) |

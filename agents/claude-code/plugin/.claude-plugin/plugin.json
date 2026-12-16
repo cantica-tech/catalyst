@@ -1,6 +1,6 @@
 {
   "name": "catalyst",
-  "description": "catalyst for Claude Code, at user level: the catalyst MCP server (the project's commands as prompts, the CLI as a tool, the invariants as instructions) the end-of-turn deployment check, and a silent session-start hook that records what the check already fails on, so a session blocks only on what it breaks. Writes nothing into a project. Runs the launcher in $CATALYST_HOME/bin (default ~/.catalyst/bin).",
+  "description": "catalyst for Claude Code, at user level: the catalyst MCP server (the project's commands as prompts, the CLI as a tool, the invariants as instructions) the end-of-turn deployment check, and a silent session-start hook that records what the check already fails on, and an edit hook that records the files the session writes, so a session blocks only on what it breaks. Writes nothing into a project. Runs the launcher in $CATALYST_HOME/bin (default ~/.catalyst/bin).",
   "author": {
     "name": "cantica-tech"
   },
@@ -30,6 +30,17 @@
           {
             "type": "command",
             "command": "\"${CATALYST_HOME:-$HOME/.catalyst}/bin/catalyst\" hook start --quiet"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CATALYST_HOME:-$HOME/.catalyst}/bin/catalyst\" hook edit"
           }
         ]
       }

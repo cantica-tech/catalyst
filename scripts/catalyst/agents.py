@@ -83,6 +83,9 @@ class Change:
     value: object  # what catalyst puts there (a dict entry, or list items)
 
 
+EDIT_TOOLS = "Edit|Write|MultiEdit|NotebookEdit"  # Claude Code's tools that write a file their input names
+
+
 def _hook(command: str, **extra) -> dict:
     return {"hooks": [{"type": "command", "command": command, **extra}]}
 
@@ -97,6 +100,9 @@ def changes(agent: str) -> list[Change]:
             Change(settings, ("hooks", "Stop"), [_hook(_cmd("hook", "stop"))]),
             # the session's baseline (ADR-002); the MCP server already carries the laws, so it prints nothing
             Change(settings, ("hooks", "SessionStart"), [_hook(_cmd("hook", "start", "--quiet"))]),
+            # the files the session's edit tools write, so its Stop hook knows another session's from its own
+            # (BUG-000098)
+            Change(settings, ("hooks", "PostToolUse"), [{"matcher": EDIT_TOOLS, **_hook(_cmd("hook", "edit"))}]),
         ]
     if agent == "copilot":  # Copilot CLI; its hooks directory is read by VS Code's agent too
         return [
