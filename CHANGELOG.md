@@ -6,6 +6,25 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.138.0 — 2026-12-16
+
+- Fixed: `catalyst hook stop` no longer blocks a session on another session's unjournaled work (BUG-000098,
+  STEP-000200, ADR-000026). Its baseline is taken when the session starts, so a file another session left
+  unjournaled while it ran blocked it, with nothing it could do. New `catalyst hook edit`, Claude Code's `PostToolUse`
+  hook for `Edit`/`Write`/`MultiEdit`/`NotebookEdit` (wired by `catalyst agent install claude-code` — run it again —
+  and the plugin), records the files each session writes; at stop, a new unjournaled file another session recorded
+  writing, and this one did not, is reported, not blocked on. A file written by a shell command, or by both
+  sessions, still blocks.
+- Added: `catalyst brief <file>` shows what went wrong in a file before, for whoever is about to change it
+  (REQ-000142, STEP-000199, fw-STRUCTURE-000041): up to three entities, the most serious then the most recent first,
+  found through the journal and the commits that changed the file; `--all` shows every one, `--json` follows
+  `spec/brief.schema.json`. A file with none prints nothing. It only reads.
+- Added: a type may declare `in_brief: true` (its entities record something that went wrong, so a brief shows them) and
+  `brief_order`, the enum field that ranks them, its first value the most serious. Both are read from `module.yaml`
+  and ETD files and served in the type view (`spec/graph.schema.json`); `catalyst check` reports a `brief_order` that
+  names no enum field of the type, or one on a type without `in_brief`. Until a module declares them, `brief` needs
+  `--type <TYPE>` (and `--order <field>`).
+
 ## 0.137.7 — 2026-12-16
 
 - Fixed: `catalyst criterion push` writes no CI gate into a workspace criterion (BUG-000097, STEP-000198). It

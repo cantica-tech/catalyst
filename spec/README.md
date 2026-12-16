@@ -8,6 +8,7 @@ against its schema, with the checker in `tests/schema_check.py`.
 | Schema | Verb | Route |
 |---|---|---|
 | `impact.schema.json` | `catalyst impact <id> --json` | `GET /v1/impact/<id>` |
+| `brief.schema.json` | `catalyst brief <file> --json` | none |
 | `history.schema.json` | `catalyst journal show --artifact <id> --content --json` | `GET /v1/history/<id>` |
 | `inbox.schema.json` | `catalyst inbox --json` | `GET /v1/inbox` |
 | `list.schema.json` | `catalyst list <type> --json` | `GET /v1/list?type=<type>` |

@@ -149,7 +149,10 @@ generates what the module would otherwise ship (module v3, M3):
   `grounding_field`, or `{ inherited_from: <field> }`), `parent_field` (a
   reference field whose first target its entities are shown under, when it is
   not the grounding field: a test under the functional requirement it
-  verifies; kernel >= 0.134.0), `fields` as a map
+  verifies; kernel >= 0.134.0), `in_brief` (`true` for a type that records
+  something that went wrong, which `catalyst brief <file>` then shows) and
+  `brief_order` (the enum field that ranks it there, its first value the most
+  serious; both kernel >= 0.138.0), `fields` as a map
   (`kind`, `required`, `to` for a reference's target — a list for several —,
   `values` for an enum, `backref`, `required_when_closed`, `hint`), `states`,
   `status_hint`,
@@ -212,6 +215,8 @@ format and live in `framework/kernel/entities/`.
 | `grounding` | `string` | Yes | `required` (links directly to the grounding type), `inherited` (through a parent entity), or `none`. |
 | `grounding_field` | `string` | Conditional | Field holding the grounding link; required unless `grounding` is `none`. |
 | `parent_field` | `string` | No | A `ref` or `ref-list` field whose first target this type's entities are shown under, when it is not the grounding field (a test under the functional requirement it verifies). An `inherited` type is shown under its `grounding_field` without it. Default: none. |
+| `in_brief` | `boolean` | No | Whether this type records something that went wrong: `catalyst brief <file>` shows its entities for the files they changed. Default: false. |
+| `brief_order` | `string` | No | With `in_brief`, the `enum` field that ranks this type's entities in a brief, its first value the most serious. Without it they are ranked by date only. Default: none. |
 | `fields` | `list[object]` | Yes | Ordered field definitions. |
 | `workflow` | `object` | Yes | Lifecycle states and transitions. |
 | `naming` | `string` | No | `id-summary` (default: `<ID>-<short-summary>.md`, INV-7) or `free-form` (files keyed by a free name, exempt from INV-7). |
