@@ -13,3 +13,4 @@ tests/fixtures/*-golden-corpus.*
 
 # CI checks the fixture modules out here (tests/test_second_module.py)
 _fixtures/
+.DS_Store
