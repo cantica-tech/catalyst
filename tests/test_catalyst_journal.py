@@ -59,6 +59,19 @@ def test_append_records_real_hashes_and_pins(project):
     assert f["after"] in j.pinned(dep.root)
 
 
+def test_pins_read_from_a_project_below_the_repository_top(project):
+    """A project in a subfolder of its repository (a monorepo) sees the pins
+    at the tree's top level: `ls-tree` lists only the current subfolder
+    unless told `--full-tree`."""
+    dep = load(project)
+    write(project / "scratch.txt", "pinned\n")
+    sha = j.append(dep, req(["scratch.txt"], action="create"))["files"][0]["after"]
+    sub = project / "app"
+    sub.mkdir()
+    assert sha in j.pinned(sub)
+    assert j.pin(sub, {sha}) == 0  # already pinned: nothing new, nothing dropped
+
+
 def test_an_empty_or_directory_file_is_refused(project):
     dep = load(project)
     for files, message in (

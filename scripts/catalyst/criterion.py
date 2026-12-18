@@ -370,7 +370,9 @@ def _share_pins_once(wc: Path, publish: bool) -> int:
             run(wc, "update-ref", journal.PIN_REF, remote, local or "0" * 40)  # fast-forward
         elif run(wc, "merge-base", "--is-ancestor", remote, local, check=False).returncode != 0:
             names = journal.pinned(wc) | {
-                line.split("\t", 1)[1] for line in out(wc, "ls-tree", REMOTE_PINS).splitlines() if "\t" in line
+                line.split("\t", 1)[1]
+                for line in out(wc, "ls-tree", "--full-tree", REMOTE_PINS).splitlines()
+                if "\t" in line
             }
             tree = run(wc, "mktree", input="".join(f"100644 blob {n}\t{n}\n" for n in sorted(names))).stdout.strip()
             commit = out(

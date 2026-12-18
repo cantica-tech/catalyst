@@ -6,6 +6,14 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## Unreleased
+
+- Fixed: from a project whose root is a subfolder of its git repository (a monorepo), `catalyst check` no longer
+  reports every journaled blob as unpinned, and `catalyst journal pin` adds to the pins instead of replacing them
+  with the blobs of its own run (BUG-000099, STEP-000201, fw-STRUCTURE-000009). The pins under
+  `refs/catalyst/journal` were listed relative to that subfolder, so they read as empty. No blob was lost; run
+  `catalyst journal pin` once after upgrading to put every journaled blob back in the pin ref's tree.
+
 ## 0.138.0 — 2026-12-16
 
 - Fixed: `catalyst hook stop` no longer blocks a session on another session's unjournaled work (BUG-000098,
