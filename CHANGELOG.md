@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## Unreleased
+## 0.138.1 — 2026-12-18
 
 - Fixed: from a project whose root is a subfolder of its git repository (a monorepo), `catalyst check` no longer
   reports every journaled blob as unpinned, and `catalyst journal pin` adds to the pins instead of replacing them
