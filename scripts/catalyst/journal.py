@@ -601,9 +601,15 @@ def unpin(repo: Path, shas: set[str]) -> bool:
 
 
 def pinned(repo: Path) -> set[str]:
+    """The blobs refs/catalyst/journal pins in `repo`'s repository.
+
+    `--full-tree`: the pins sit at the tree's top level, and a plain `ls-tree`
+    run from a project below the repository's top level (a monorepo) lists
+    only that subfolder's entries, so every pin would read as missing.
+    """
     if not git(repo, "rev-parse", "--verify", "-q", PIN_REF, check=False):
         return set()
-    listing = git(repo, "ls-tree", PIN_REF)
+    listing = git(repo, "ls-tree", "--full-tree", PIN_REF)
     return {line.split("\t", 1)[1] for line in listing.splitlines() if "\t" in line}
 
 
