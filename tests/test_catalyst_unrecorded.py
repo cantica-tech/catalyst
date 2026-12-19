@@ -390,6 +390,28 @@ def test_adopting_an_old_commit_after_newer_journal_work_is_history_only(proj):
     assert j.last_after(load(proj))["f.txt"] != entries[0]["files"][0]["after"]
 
 
+@pytest.mark.parametrize("later", [["S2"], ["S2", "S3"]])
+def test_adopting_an_old_commit_skipped_by_later_journal_work_is_history_only(proj, later):
+    """Issue #427: a hand commit (S0 -> S1) whose result the chain never saw, adopted after a later state of the path
+    was journaled (S0 -> S2, ...): it must not be appended as the newest state, which made the later commit look
+    unrecorded and, with one more journaled commit, left the chain older than HEAD (`journal unjournaled`)."""
+    write(proj / "f.txt", "S0\n")
+    journal_at(proj, T, "f.txt")
+    commit_at(proj, T + 1, "chore: s0", "f.txt")
+    write(proj / "f.txt", "S1\n")
+    old = commit_at(proj, T + 2, "chore: by hand", "f.txt")
+    for i, text in enumerate(later):
+        write(proj / "f.txt", f"{text}\n")
+        journal_at(proj, T + 10 + 2 * i, "f.txt")
+        commit_at(proj, T + 11 + 2 * i, f"chore: {text.lower()}", "f.txt")
+    assert [c.sha for c in u.since_baseline(load(proj))] == [old]
+    (entry,) = u.adopt(load(proj), [old], ["hand edit"])
+    assert entry["files"][0]["superseded"] is True
+    assert journal_errors(proj) == [] and u.since_baseline(load(proj)) == []
+    assert j.last_after(load(proj))["f.txt"] == git(proj, "rev-parse", "HEAD:f.txt")
+    assert not any("unjournaled" in e for e in check_run(load(proj)).errors)
+
+
 def test_adopting_the_creation_of_a_file_whose_deletion_is_journaled_is_history_only(proj):
     """BUG-000045: a file made and then removed by hand, the removal adopted first: adopting the creation later must
     not put it in the chain, or the removal's entry would wait for it in the journal's causal order."""
