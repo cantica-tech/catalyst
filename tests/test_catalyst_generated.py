@@ -121,11 +121,12 @@ def _with_steps(real):
     return merger
 
 
-def _rewrite(dep, old: str, new: str, who: str) -> None:
+def _rewrite(dep, old: str, new: str, who: str, newline: str | None = None) -> None:
+    """Edit the item by hand and journal it; `newline` is the line ending the editor saves with (the platform's)."""
     f = dep.root / "items" / "ITEM-000001-first-item.md"
     text = f.read_text(encoding="utf-8")
     assert old in text
-    f.write_text(text.replace(old, new, 1), encoding="utf-8")
+    f.write_text(text.replace(old, new, 1), encoding="utf-8", newline=newline)
     j.append(
         dep,
         j.AppendRequest(
@@ -211,3 +212,20 @@ def test_both_authors_of_an_entity_a_pull_merged_are_recorded(machines, monkeypa
     corpus = load_corpus(dep)
     path, blob = gates.version(dep, corpus, next(i for i in corpus.artifacts if i.startswith("ITEM-000001")))
     assert sorted(gates.authors(dep, path, blob)) == ["ada", "bob"]
+
+
+def test_an_editor_that_saves_windows_line_endings_does_not_block_the_merge(machines, monkeypatch, capsys):  # noqa: F811
+    """As on Windows: git stores the file with LF (`core.autocrlf`), the working copy holds CRLF on every line."""
+    monkeypatch.setattr(generated, "merger", _with_steps(generated.merger))
+    for name, value in {"COUNT": "1", "KEY_0": "core.autocrlf", "VALUE_0": "true"}.items():
+        monkeypatch.setenv(f"GIT_CONFIG_{name}", value)
+    ada, bob = machines("ada"), machines("bob")
+    _rewrite(load(bob), "Text.", "Text, edited by Bob.", "bob", newline="\r\n")
+    machines("ada")
+    _rewrite(load(ada), "| Open |\n", "| Open |\n| **Steps** | `S-1` |\n", "ada", newline="\r\n")
+    assert _publish("ada") == 0
+    machines("bob")
+    assert _publish("bob") == 0, capsys.readouterr().err
+    text = (load(bob).root / "items" / "ITEM-000001-first-item.md").read_text(encoding="utf-8")
+    assert "Text, edited by Bob." in text and "`S-1`" in text
+    assert _criterion_errors(load(bob)) == []

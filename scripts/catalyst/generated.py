@@ -157,12 +157,13 @@ def merger(dep: Deployment, rel: str) -> Callable[[str, str, str], str | None] |
 
 def merge(dep: Deployment, rel: str, base: bytes | None, ours: bytes | None, theirs: bytes | None) -> bytes | None:
     """The merge of three versions of the criterion file `rel`, or None when a human settles it: a file nothing
-    generates, one a side deleted, one that is not text, or a change both sides wrote."""
+    generates, one a side deleted, one that is not text, or a change both sides wrote. Line endings are no change: an
+    editor on Windows saves CRLF on every line of a file git stores with LF. The merge has LF."""
     how = merger(dep, rel)
     if how is None or ours is None or theirs is None:
         return None
     try:
-        merged = how(*((v or b"").decode("utf-8") for v in (base, ours, theirs)))
+        merged = how(*((v or b"").decode("utf-8").replace("\r\n", "\n") for v in (base, ours, theirs)))
     except UnicodeDecodeError:
         return None
     return None if merged is None else merged.encode("utf-8")
