@@ -118,6 +118,11 @@ def _ticked(ids: list[str]) -> str:
 def _artifact(corpus: Corpus, item_id: str) -> Artifact:
     arts = corpus.artifacts.get(item_id)
     if not arts:
+        if corpus.rule_id(item_id):  # the verbs change entities; a rule changes in its document (BUG-000073)
+            raise EditError(
+                f"'{item_id}' is a rule, not an entity: a rule changes in its document (`/rule amend`, `/rule "
+                "retire`), journaled with `catalyst journal append --command /rule`"
+            )
         raise EditError(f"no artifact '{item_id}' in this deployment")
     return arts[0]
 

@@ -12,6 +12,10 @@ messages.
   the vendored CLI, and journals it with the sync (BUG-000071, STEP-000203, fw-STRUCTURE-000011). Only `catalyst
   criterion push` rewrote it, so a sync published with a plain `git push` failed the criterion's CI gate, on that
   push and every pull request after it. A criterion without the gate still gets no hash file.
+- Fixed: `catalyst edit`'s help names entity IDs only, as fw-STRUCTURE-000021 defines the verb; it promised rule
+  IDs, then refused them as unknown artifacts (BUG-000073, STEP-000204). Given a rule ID, `edit` (and `rename`,
+  `status set`, `link`, `unlink`) now says it is a rule and that a rule changes in its document (`/rule amend`,
+  `/rule retire`, journaled with `catalyst journal append --command /rule`).
 
 ## 0.138.2 — 2026-12-25
 

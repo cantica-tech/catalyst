@@ -3628,6 +3628,7 @@ _HELP_BY_COMMAND: dict[tuple[str, str], str] = {
     ("analysis record", "which"): "the pass it records, A or B",
     ("analysis reconcile", "file"): "the reconciler's list of findings, every one accounted for",
     ("analysis decide", "finding"): "the reconciled finding's ID, e.g. F1",
+    ("edit", "id"): "an entity ID (a rule's text changes in its document: /rule amend)",
     ("analysis decide", "verdict"): "accept the finding, or reject it",
     ("analysis decide", "reason"): "why",
     ("analysis abandon", "reason"): "why the analysis is abandoned",

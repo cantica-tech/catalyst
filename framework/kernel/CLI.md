@@ -2891,7 +2891,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--json` | machine-readable output (JSON on stdout) |
 |  | `--preview` | say what the change would do (its `try`); keep nothing |
 |  | `--forewarned` | try it first, then make it anyway, recording in its journal entry what it adds to `check` |
-| `catalyst edit` | `<id>` | an entity or rule ID |
+| `catalyst edit` | `<id>` | an entity ID (a rule's text changes in its document: /rule amend) |
 |  | `--field` `FIELD` | NAME=VALUE: a plain field (repeatable; references: `link`) |
 |  | `--section` `SECTION` | HEADING=TEXT: a section's new text (repeatable) |
 |  | `--section-file` `SECTION_FILE` | HEADING=FILE: a section's new text from a file (repeatable) |
