@@ -22,6 +22,10 @@ messages.
   `catalyst migrate` had the same gap: it planned with no kernel, so it compared no templates and listed no
   judgment steps. Both now use the kernel the running catalyst.pyz carries, as `catalyst init` does, and ask for
   `--kernel` when there is none.
+- Fixed: `catalyst workspace init` journals the `catalyst.toml` change it makes in each member's own journal
+  (BUG-000066, STEP-000206, fw-STRUCTURE-000009). It journaled only in the workspace criterion, so every member's
+  `catalyst check` failed on an unjournaled `catalyst.toml`. A member whose criterion it cannot reach is reported
+  with the `catalyst journal append` that settles it.
 
 ## 0.138.2 — 2026-12-25
 
