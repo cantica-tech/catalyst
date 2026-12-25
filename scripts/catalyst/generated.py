@@ -68,7 +68,7 @@ def merge_index(base: str, ours: str, theirs: str) -> str | None:
     def around(i: int) -> list[str]:
         """The text before or after the table, blank lines at its edges and the empty index's placeholder left out."""
         drop = indexes.PLACEHOLDER_RE.match if i == 3 else (lambda _line: None)
-        texts = ["\n".join(line for line in p[i] if not drop(line.strip())).strip("\n") for p in parts]
+        texts = ["\n".join(line for line in p[i] or [] if not drop(line.strip())).strip("\n") for p in parts]
         texts[0] = texts[0] if base else texts[1]
         settled, text = _pick(*texts)
         return [text] if settled else ["", ""]

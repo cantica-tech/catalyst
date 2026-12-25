@@ -373,7 +373,7 @@ class Lander:
                     continue
                 landed = self._land(group, tip, forge, auth)
                 if landed["state"] == "open":
-                    busy.update(dict.fromkeys(paths, landed["id"]))
+                    busy.update(dict.fromkeys(paths, int(landed["id"])))
                 out["conflicts" if landed["state"] == "conflict" else "landed"].append(landed)
         for row in self._open():
             followed = self._follow(row, forge)
