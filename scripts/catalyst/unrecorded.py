@@ -354,6 +354,17 @@ def _author(corpus, author: str) -> str:
     return str(user.get("git_username") or user.get("name")) if user else author
 
 
+def _later_states(repo: Path, sha: str, path: str) -> set[str | None]:
+    """Every state (blob, None for a deletion) later commits give `path`: those after `sha` up to HEAD, so a state
+    the journal recorded for later work is told from the commit's own (issue #427)."""
+    res = _git(
+        repo, "log", "--no-renames", "--relative", "--raw", "--no-abbrev", "-z", "--format=", f"{sha}..HEAD", "--", path
+    )
+    if res.returncode != 0:
+        return set()
+    return {after for p, _, after in _parse_raw([t for t in res.stdout.split("\x00") if t]) if p == path}
+
+
 def _adopt(dep, revs, intent, tier, targets, artifact, actor: str) -> list[dict]:
     from catalyst.corpus import load_corpus
 
@@ -376,6 +387,12 @@ def _adopt(dep, revs, intent, tier, targets, artifact, actor: str) -> list[dict]
                 and after in journaled.seen.get(path, set())
                 and (last != parent or _at_head(dep.project_root, path) != after)
             ):
+                files.append({"path": path, "before": parent, "after": after, "superseded": True})
+                continue
+            # the chain already holds a state later commits gave the path, its work journaled with the commit's
+            # result skipped (`journal append` starts from the chain's last state): appending that result would make
+            # it the newest state, older than what git has since (issue #427)
+            if known and last not in (parent, after) and last in _later_states(dep.project_root, c.sha, path):
                 files.append({"path": path, "before": parent, "after": after, "superseded": True})
                 continue
             before = last if known else parent

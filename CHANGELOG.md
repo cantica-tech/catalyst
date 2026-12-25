@@ -6,6 +6,16 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.138.2 — 2026-12-25
+
+- Fixed: `catalyst monitor` (and `catalyst journal adopt`) no longer reorders a file's journal chain when it onboards
+  an old commit after later work on the same file was journaled (BUG-000100, STEP-000202, fw-STRUCTURE-000009,
+  fw-STRUCTURE-000035; issue #427). The old commit's state was appended as the newest one, so the later commit
+  looked unrecorded (`unrecorded-change`) and, after another monitor run, `catalyst check` could fail with
+  `journal unjournaled` on a committed, unchanged file. The old commit is now recorded as history only
+  (`superseded`). A project already affected settles with one `catalyst journal append --file <path>` per file
+  reported.
+
 ## 0.138.1 — 2026-12-18
 
 - Fixed: from a project whose root is a subfolder of its git repository (a monorepo), `catalyst check` no longer
