@@ -1127,7 +1127,6 @@ def cmd_admin(args) -> int:
     from catalyst import admin
     from catalyst.corpus import load_corpus
     from catalyst.ids import resolve_signer
-    from module_loader import REPO_ROOT
 
     dep = open_deployment(args)
     intent = args.intent or []
@@ -1141,8 +1140,17 @@ def cmd_admin(args) -> int:
                 )
             }
         else:
-            kernel = args.kernel or (REPO_ROOT / "framework" / "kernel")
-            entity, old = admin.migrate_definition(dep, args.entity, args.version, kernel, signer, intent)
+            import tempfile
+
+            from catalyst.bundle import default_kernel
+
+            with tempfile.TemporaryDirectory(prefix="catalyst-kernel-") as tmp:
+                # no --kernel: this checkout's, else the one this catalyst.pyz carries, as `init` finds it; the
+                # kernel's own types (ledger, user, role) are there, as the migration notes expect (BUG-000074)
+                kernel = args.kernel or default_kernel(Path(tmp))
+                if kernel is None:
+                    raise admin.AdminError("no kernel here to read definitions from: pass --kernel <kernel>")
+                entity, old = admin.migrate_definition(dep, args.entity, args.version, kernel, signer, intent)
             out = {"definition": entity, "from": old, "to": args.version}
     except (admin.AdminError, IdError, JournalError) as exc:
         print(f"catalyst: {exc}", file=sys.stderr)
@@ -1970,21 +1978,23 @@ def cmd_migrate(args) -> int:
     """`migrate [--apply]` (R3.4, G-43): what this deployment is behind on —
     a legacy layout, the templates its migrations add, the steps left to a
     person — and, with --apply, the mechanical part, journaled."""
+    import tempfile
+
     import project_file
     from catalyst import migrate
-    from module_loader import REPO_ROOT
+    from catalyst.bundle import default_kernel
 
     start = Path(os.path.abspath(args.project)) if args.project else logical_cwd()
     project = project_file.find_up(start)
     if project is None:
         print(f"catalyst: no catalyst.toml (or legacy *.catalyst pointer) at or above {start}", file=sys.stderr)
         return EXIT_NO_DEPLOYMENT
-    kernel = args.kernel
-    if kernel is None and (REPO_ROOT / "framework" / "kernel" / "rules-of-rules.template.md").is_file():
-        kernel = REPO_ROOT / "framework" / "kernel"
     if args.decline and args.apply:
         print("catalyst: --decline and --apply are separate runs", file=sys.stderr)
         return 1
+    # no --kernel: this checkout's, else the one this catalyst.pyz carries, as `init` finds it (BUG-000074)
+    bundled = tempfile.TemporaryDirectory(prefix="catalyst-kernel-")
+    kernel = args.kernel or default_kernel(Path(bundled.name))
 
     def signer_name() -> str:
         """Who signs the migration's journal entries: the verified identity's
@@ -2022,6 +2032,8 @@ def cmd_migrate(args) -> int:
     except (migrate.MigrateError, IdError, JournalError, OSError) as exc:
         print(f"catalyst: {exc}", file=sys.stderr)
         return 1
+    finally:
+        bundled.cleanup()
     if args.json:
         print(json.dumps({**p.as_dict(), "applied": args.apply, "done": done}, indent=2))
         return 0
@@ -3616,6 +3628,7 @@ _HELP_BY_COMMAND: dict[tuple[str, str], str] = {
     ("journal append", "allow_unchanged"): "journal a file that has not changed since its last entry",
     ("new", "title"): "the artifact's title; its file name is made from it",
     ("rename", "title"): "the new title; the file is renamed to match",
+    ("edit", "id"): "an entity ID (a rule's text changes in its document: /rule amend)",
     ("status set", "status"): "the state to set, one the type declares",
     ("link", "field_name"): "the reference field to add to, e.g. Targets",
     ("link", "ids"): "the IDs it cites",
@@ -3628,7 +3641,6 @@ _HELP_BY_COMMAND: dict[tuple[str, str], str] = {
     ("analysis record", "which"): "the pass it records, A or B",
     ("analysis reconcile", "file"): "the reconciler's list of findings, every one accounted for",
     ("analysis decide", "finding"): "the reconciled finding's ID, e.g. F1",
-    ("edit", "id"): "an entity ID (a rule's text changes in its document: /rule amend)",
     ("analysis decide", "verdict"): "accept the finding, or reject it",
     ("analysis decide", "reason"): "why",
     ("analysis abandon", "reason"): "why the analysis is abandoned",
@@ -4276,7 +4288,11 @@ def build_parser() -> argparse.ArgumentParser:
     q = ds.add_parser("migrate", help="move definitions/<type>.md to a version that exists (INV-23)")
     q.add_argument("entity", help="the entity type's definitions folder name, e.g. role")
     q.add_argument("version", type=int)
-    q.add_argument("--kernel", type=Path, help="framework/kernel of the catalyst release (default: this checkout's)")
+    q.add_argument(
+        "--kernel",
+        type=Path,
+        help="framework/kernel of the catalyst release (default: this checkout's, else the one catalyst.pyz carries)",
+    )
     q.add_argument(
         "--as",
         dest="as_user",
@@ -4582,7 +4598,10 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
-        "--kernel", type=Path, help="framework/kernel of a catalyst checkout, or a kernel release (dir or zip)"
+        "--kernel",
+        type=Path,
+        help="framework/kernel of a catalyst checkout, or a kernel release (dir or zip); default: this checkout's, "
+        "else the one catalyst.pyz carries",
     )
     p.add_argument("--apply", action="store_true", help="move a legacy layout and add the templates, journaled")
     p.add_argument(

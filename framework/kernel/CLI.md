@@ -2971,7 +2971,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 | `catalyst definition list` | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst definition migrate` | `<entity>` | the entity type's definitions folder name, e.g. role |
 |  | `<version>` | the definition version to migrate the type's artifacts to |
-|  | `--kernel` `KERNEL` | framework/kernel of the catalyst release (default: this checkout's) |
+|  | `--kernel` `KERNEL` | framework/kernel of the catalyst release (default: this checkout's, else the one catalyst.pyz carries) |
 |  | `--as` `AS_USER` | you, as logged in: names only the verified identity, never another person (fw-IDENTITY-000002) |
 |  | `--intent` `INTENT` | why (repeatable; journaled) |
 |  | `--json` | machine-readable output (JSON on stdout) |
@@ -3082,7 +3082,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--name` `NAME` | rename a home-store project |
 |  | `--no-runtime` | do not fill the criterion's .venv now |
 |  | `--as` `AS_USER` | you, as logged in, recorded in the journal (fw-IDENTITY-000002) |
-| `catalyst migrate` | `--kernel` `KERNEL` | framework/kernel of a catalyst checkout, or a kernel release (dir or zip) |
+| `catalyst migrate` | `--kernel` `KERNEL` | framework/kernel of a catalyst checkout, or a kernel release (dir or zip); default: this checkout's, else the one catalyst.pyz carries |
 |  | `--apply` | move a legacy layout and add the templates, journaled |
 |  | `--template` `TYPE` | with --apply: also add this module type's new template (its prefix or template name, or `all`) (repeatable) |
 |  | `--decline` `TYPE` | record that you do not want this module type's new template (its prefix or name, or `all`), journaled; it is no longer offered until the module ships a different one (repeatable) |

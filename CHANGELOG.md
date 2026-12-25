@@ -16,6 +16,12 @@ messages.
   IDs, then refused them as unknown artifacts (BUG-000073, STEP-000204). Given a rule ID, `edit` (and `rename`,
   `status set`, `link`, `unlink`) now says it is a rule and that a rule changes in its document (`/rule amend`,
   `/rule retire`, journaled with `catalyst journal append --command /rule`).
+- Fixed: from an installed catalyst, `catalyst definition migrate ledger|user|role <version>` finds the kernel's
+  own definitions without `--kernel`, as migrations 0.106.0 and 0.128.0 and `catalyst migrate` tell a deployment to
+  run it (BUG-000074, STEP-000205). It looked only in a catalyst checkout, so it knew only the module's types.
+  `catalyst migrate` had the same gap: it planned with no kernel, so it compared no templates and listed no
+  judgment steps. Both now use the kernel the running catalyst.pyz carries, as `catalyst init` does, and ask for
+  `--kernel` when there is none.
 
 ## 0.138.2 — 2026-12-25
 
