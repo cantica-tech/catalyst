@@ -146,6 +146,47 @@ def test_the_judgment_steps_since_a_version_are_listed_with_their_qualifiers_nev
     assert not [s for s in later if s.target == "kernel 0.93.0"]  # a migration at or before `since` is not listed
 
 
+def test_a_judgment_step_catalyst_can_check_drops_once_taken_and_the_others_stay_marked(tmp_path, capsys):
+    """BUG-000075: every judgment step stayed listed after it was taken. One whose outcome is on disk (a
+    definition's version, `IAM/landing.json`, no mention of the criterion's old place left) drops once done."""
+    project = _home(tmp_path)
+    root = load(project).root
+
+    def judged():
+        return [s for s in migrate.plan(project, KERNEL, since="0.105.0").steps if s.kind == "judgment"]
+
+    def about(steps, text):
+        return [s for s in steps if text in s.detail]
+
+    steps = judged()
+    # the fixture's user, role and ledger definitions are at v2 and nothing names `.criterion`: taken
+    assert not about(steps, "catalyst definition migrate user 2")
+    assert not about(steps, "catalyst definition migrate ledger 2")
+    assert not about(steps, "the criterion's old place")
+    (landing,) = about(steps, "choose the landing policy")
+    assert landing.checkable
+    (restart,) = about(steps, "restart the server")
+    assert not restart.checkable  # nothing on disk says it was done: it stays, marked
+    # undone again, each comes back
+    ledger = root / "definitions" / "ledger.md"
+    ledger.write_text(ledger.read_text(encoding="utf-8").replace("**Version** | 2", "**Version** | 1"), "utf-8")
+    (root / "NOTES.md").write_text(
+        "See `.criterion/rules/rules.md`.\n\nThe criterion was kept in .criterion.\n", "utf-8"
+    )
+    steps = judged()
+    assert [s.checkable for s in about(steps, "catalyst definition migrate ledger 2")] == [True]
+    assert [s.checkable for s in about(steps, "the criterion's old place\"")] == [True]
+    mentions = [s for s in steps if s.source == migrate.OLD_PLACE]  # NOTES.md's bare mention
+    assert mentions and all(s.checkable for s in mentions)
+    # the landing policy chosen: its step drops
+    (root / "IAM" / "landing.json").write_text('{"policy": "standard"}\n', encoding="utf-8")
+    assert not about(judged(), "choose the landing policy")
+    capsys.readouterr()
+    assert main(["--project", str(project), "migrate", "--kernel", str(KERNEL), "--since", "0.105.0"]) == 0
+    out = capsys.readouterr().out
+    assert "restart the server" in out and "not checkable" in out.split("restart the server")[1].splitlines()[0]
+
+
 def test_the_cli_prints_what_its_schema_describes_and_applies(tmp_path, capsys):
     project = _home(tmp_path)
     kernel = _kernel(tmp_path, "A line the next kernel adds.")

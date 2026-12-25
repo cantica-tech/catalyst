@@ -41,6 +41,10 @@ messages.
   (BUG-000066, STEP-000206, fw-STRUCTURE-000009). It journaled only in the workspace criterion, so every member's
   `catalyst check` failed on an unjournaled `catalyst.toml`. A member whose criterion it cannot reach is reported
   with the `catalyst journal append` that settles it.
+- Fixed: `catalyst migrate` lists only the judgment steps left (BUG-000075, STEP-000211, fw-STRUCTURE-000037).
+  One whose outcome is on disk (a `catalyst definition migrate <type> <version>` step and its definition's version,
+  the landing policy and `IAM/landing.json`, the criterion's old place and the documents that still name it) drops
+  once done; the others stay, marked not checkable. `migrate --json`'s steps gain `checkable`.
 
 ## 0.138.2 — 2026-12-25
 

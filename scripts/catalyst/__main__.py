@@ -2033,7 +2033,13 @@ def cmd_migrate(args) -> int:
         if s.taken:
             continue
         mark = "auto" if s.auto else "you "
-        print(f"  {mark}  {s.kind:<9} {s.detail}" + (f"  ({s.source})" if s.source else ""))
+        # a judgment step catalyst cannot check stays listed once done; a checkable one drops then (BUG-000075)
+        unchecked = s.kind == "judgment" and not s.checkable
+        print(
+            f"  {mark}  {s.kind:<9} {s.detail}"
+            + (f"  ({s.source})" if s.source else "")
+            + ("  [not checkable: stays listed until the next sync]" if unchecked else "")
+        )
     for d in done:
         print(f"  done  {d}")
     left = [s for s in p.steps if not s.auto and not s.taken]
