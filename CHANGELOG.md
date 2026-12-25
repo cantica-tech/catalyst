@@ -6,6 +6,13 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## Unreleased
+
+- Fixed: `catalyst sync apply` rewrites a shared criterion's gate hash (`bin/catalyst.pyz.sha256`) when it replaces
+  the vendored CLI, and journals it with the sync (BUG-000071, STEP-000203, fw-STRUCTURE-000011). Only `catalyst
+  criterion push` rewrote it, so a sync published with a plain `git push` failed the criterion's CI gate, on that
+  push and every pull request after it. A criterion without the gate still gets no hash file.
+
 ## 0.138.2 — 2026-12-25
 
 - Fixed: `catalyst monitor` (and `catalyst journal adopt`) no longer reorders a file's journal chain when it onboards

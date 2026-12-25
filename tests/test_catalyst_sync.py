@@ -254,6 +254,56 @@ def test_apply_brings_the_criterions_runtime_to_the_vendored_cli(tmp_path, monke
     assert sync.refresh_runtime(load(project)) is None  # already there
 
 
+def _new_cli(tmp_path, project, gate: bool):
+    """A deployment vendoring an old CLI (with its gate hash when `gate`), and a release shipping another."""
+    import hashlib
+
+    from catalyst.criterion import GATE_HASH
+
+    root = project / ".criterion"
+    (root / "bin").mkdir(exist_ok=True)
+    (root / "bin" / "catalyst.pyz").write_bytes(b"the old cli")
+    if gate:
+        old = hashlib.sha256(b"the old cli").hexdigest()
+        (root / GATE_HASH).write_text(f"{old}  bin/catalyst.pyz\n", encoding="utf-8")
+    new = _release(tmp_path, "9.9.9")
+    (new / "bin").mkdir(exist_ok=True)
+    (new / "bin" / "catalyst.pyz").write_bytes(b"the new cli")
+    return root, new
+
+
+def test_a_sync_that_replaces_the_cli_rewrites_the_gate_hash_and_journals_it(tmp_path):
+    """BUG-000071: only `criterion push` rewrote the hash, so a sync published by a plain push failed the CI gate."""
+    project, deployed = _deployment(tmp_path)
+    root, new = _new_cli(tmp_path, project, gate=True)
+    dep = load(project)
+    src = sync.Sources(dep, new, None, _release(tmp_path, deployed), None)
+    _, touched = sync.apply(dep, src, None, "ada", [])
+    src.close()
+    assert (root / "bin" / "catalyst.pyz").read_bytes() == b"the new cli"
+    # what the criterion's CI gate runs (`sha256sum`; macOS has `shasum`)
+    tool = ["sha256sum"] if shutil.which("sha256sum") else ["shasum", "-a", "256"]
+    checked = subprocess.run(
+        [*tool, "--check", "--strict", "bin/catalyst.pyz.sha256"], cwd=root, capture_output=True, check=False
+    )
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    assert root / "bin" / "catalyst.pyz.sha256" in touched
+    journaled = {f["path"] for f in journal_entries(root)[-1]["files"]}
+    assert ".criterion/bin/catalyst.pyz.sha256" in journaled and ".criterion/bin/catalyst.pyz" in journaled
+
+
+def test_a_criterion_without_the_gate_gets_no_gate_hash_from_a_sync(tmp_path):
+    project, deployed = _deployment(tmp_path)
+    root, new = _new_cli(tmp_path, project, gate=False)
+    dep = load(project)
+    src = sync.Sources(dep, new, None, _release(tmp_path, deployed), None)
+    _, touched = sync.apply(dep, src, None, "ada", [])
+    src.close()
+    assert (root / "bin" / "catalyst.pyz").read_bytes() == b"the new cli"
+    assert not (root / "bin" / "catalyst.pyz.sha256").exists()
+    assert root / "bin" / "catalyst.pyz.sha256" not in touched
+
+
 def test_a_dropped_kernel_type_leaves_a_deployment_that_holds_none_of_it(tmp_path):
     project, deployed = _deployment(tmp_path)
     root = project / ".criterion"
