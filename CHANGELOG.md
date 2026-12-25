@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## Unreleased
+## 0.138.2 — 2026-12-25
 
 - Fixed: `catalyst monitor` (and `catalyst journal adopt`) no longer reorders a file's journal chain when it onboards
   an old commit after later work on the same file was journaled (BUG-000100, STEP-000202, fw-STRUCTURE-000009,
