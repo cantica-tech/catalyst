@@ -15,6 +15,8 @@ import schema_check
 from catalyst import journal as j, landing, serve_landing
 from catalyst.__main__ import main
 from catalyst.deployment import load
+from catalyst_fixtures import USERID
+from test_catalyst_criterion import add_item
 from test_catalyst_serve import _app, _edit, machines, server  # noqa: F401 (the two-machine fixtures)
 
 
@@ -150,6 +152,95 @@ def test_a_conflict_stops_the_landing_with_nothing_pushed_then_retry(repo, machi
     out = _lander(app).tick()
     assert [m["state"] for m in out["merged"]] == ["merged"]
     assert _on_branch(bare, "notes/shared.md") == "Bob's\n"
+
+
+def _admin_pushes(work: Path, bare: Path, path: str, change) -> None:
+    f = work / path
+    f.write_text(change(f.read_text(encoding="utf-8")), encoding="utf-8")
+    _git(work, "add", "-A")
+    _git(work, "-c", "user.name=ada", "-c", "user.email=a@x", "commit", "-q", "-m", "an admin's push")
+    _git(work, "push", "-q", str(bare), "criterion")
+
+
+def _signs(app) -> None:
+    """Whoever opened the membership ledger signs what the server writes (design 32)."""
+    app.set_meta("members.actor", json.dumps({"name": "Ada Lovelace", "userid": USERID}))
+
+
+def test_a_landing_waits_for_an_open_one_that_shares_a_file(repo, machines):  # noqa: F811
+    """REQ-000144: two batches in a row, both adding to one index, land one after the other."""
+    app, bare, _ = repo
+    machines("bob")
+    for title in ("First", "Second"):
+        add_item(Path.cwd(), "bob", title)
+        _push("bob", title)
+    lander = _lander(app)
+    lander._policy = lambda: ({**landing.policy("open")}, [])
+    out = lander.tick()
+    assert [m["state"] for m in out["merged"]] == ["merged"] and out["conflicts"] == []
+    held = [w for w in out["waiting"] if w["state"] == "held"]
+    assert len(held) == 1 and "waits for landing" in held[0]["note"]
+    schema = json.loads((Path(__file__).resolve().parents[1] / "spec" / "serve-landing.schema.json").read_text())
+    assert schema_check.problems(out, schema) == []
+    out = lander.tick()
+    assert [m["state"] for m in out["merged"]] == ["merged"] and out["conflicts"] == []
+    index = _on_branch(bare, "items/items.md") or ""
+    assert "First" in index and "Second" in index
+
+
+def test_an_index_both_sides_changed_lands_merged_and_journaled(repo, machines):  # noqa: F811
+    app, bare, work = repo
+    _signs(app)
+    machines("bob")
+    add_item(Path.cwd(), "bob", "From Bob")
+    _push("bob", "an item")
+    row = "| [ITEM-000009-Zz12Yy34](ITEM-000009-admin.md) | From an admin | Open |\n"
+    _admin_pushes(work, bare, "items/items.md", lambda t: t.rstrip("\n") + "\n" + row)
+    lander = _lander(app)
+    lander._policy = lambda: ({**landing.policy("open")}, [])
+    out = lander.tick()
+    assert out["conflicts"] == [] and [m["state"] for m in out["merged"]] == ["merged"]
+    index = _on_branch(bare, "items/items.md") or ""
+    assert "From Bob" in index and "From an admin" in index
+    paths = _git(bare, "ls-tree", "-r", "--name-only", "criterion", "development/journal").splitlines()
+    shard = next(p for p in paths if "@serve-landing-" in p)
+    entry = json.loads(_on_branch(bare, shard) or "")
+    assert entry["via"] == "server" and entry["files"][0]["after"] == _git(
+        bare, "rev-parse", "criterion:items/items.md"
+    )
+    lander.tick()  # the merged index comes back to the server
+    assert {r[0]: r[1] for r in app.derived()[0]}["items/items.md"] == entry["files"][0]["after"]
+
+
+def test_a_conflict_on_an_entity_opens_one_case(repo, machines):  # noqa: F811
+    app, bare, work = repo
+    _signs(app)
+    cases = work / "reconciliations" / "templates"
+    cases.mkdir(parents=True)
+    kernel = Path(__file__).resolve().parents[1] / "framework" / "kernel" / "templates" / "reconciliation.template.md"
+    (cases / "TEMPLATE-RECONCILIATION-v1.md").write_text(kernel.read_text(encoding="utf-8"), encoding="utf-8")
+    _admin_pushes(work, bare, "version.txt", lambda t: t)
+    assert _lander(app).tick()["taken_in"]
+    machines("bob")
+    _edit(Path.cwd(), "bob", "\nBob's note\n")
+    _push("bob", "Bob edits the item")
+    item = "items/ITEM-000001-first-item.md"
+    _admin_pushes(work, bare, item, lambda t: t + "\nAn admin's note\n")
+    out = _lander(app).tick()
+    note = out["conflicts"][0]["note"]
+    case = next(w for w in note.replace("(", " ").split() if w.startswith("RECON-"))
+    assert case.endswith(USERID)
+    _, _, corpus = app.loaded()
+    art = corpus.artifacts[case][0]
+    assert art.get("Status") == "Open" and "merge-conflict" in art.get("Trigger")
+    assert f"ITEM-000001-{USERID}" in art.get("Entity") and "Bob" in art.get("Proposer")
+    text = art.file.read_text(encoding="utf-8")
+    assert _git(bare, "rev-parse", f"criterion:{item}") in text and "{{" not in text
+    assert "An admin's note" in (_on_branch(bare, item) or "")  # nothing was merged
+    _lander(app).tick()
+    assert _on_branch(bare, f"reconciliations/{art.file.name}")  # the case itself lands
+    assert _lander(app).retry(out["conflicts"][0]["id"])
+    assert "RECON-" not in _lander(app).tick()["conflicts"][0]["note"]  # its case is still open
 
 
 def test_the_shared_branch_is_taken_in(repo, machines):  # noqa: F811

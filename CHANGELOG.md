@@ -8,6 +8,21 @@ messages.
 
 ## Unreleased
 
+- Concurrent work merges without accidents (REQ-000144, ADR-000053; the first phase of merging by part and role, no
+  roles involved yet):
+  - Two people who each create an entity of one type no longer block each other on a `catalyst serve` server. Indexes,
+    fields derived from references and the signers ledger merge by what each side added and removed, on `share pull`
+    and `share push`, and on `criterion push`. What people wrote on both sides still stops, and so does a reference
+    added while the other side changed the entity's `Status`.
+  - The entry of a merge names every author of the merged version (`authors`), and none of them can approve it at a
+    gate. Only the person who pushed was recorded.
+  - A landing that shares a file with an open one waits for it. A conflict on a document opens a `RECON-` case, when
+    the server has an identity to sign its own entries.
+  - `catalyst serve` refuses a push with an entry whose command none of the signer's grants allows (identity
+    provider tokens). **Someone whose role lacks a grant they used from an altered or outdated client is now refused.**
+    The server ignores the client's `role_check = "warn"`.
+  - Fixed: on a criterion joined through a server, a file's first journal entry recorded it as new (`before: null`).
+    `journal verify` accepts two people starting from a file's state before its first entry.
 - Fixed: `catalyst sync apply` rewrites a shared criterion's gate hash (`bin/catalyst.pyz.sha256`) when it replaces
   the vendored CLI, and journals it with the sync (BUG-000071, STEP-000203, fw-STRUCTURE-000011). Only `catalyst
   criterion push` rewrote it, so a sync published with a plain `git push` failed the criterion's CI gate, on that

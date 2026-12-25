@@ -677,6 +677,54 @@ def _ident(wc: Path, user: str) -> list[str]:
     return args
 
 
+def _rebase(dep: Deployment, base: str, user: str) -> None:
+    """Rebase the working copy onto `base`. A file that conflicts only in what catalyst generates is merged by what
+    each side changed (`generated`); any other conflict undoes the rebase and is a human's (L4)."""
+    from catalyst import generated
+
+    wc = dep.root
+    ident = (*_ident(wc, user), "-c", "core.editor=true")
+    res = run(wc, *ident, "rebase", "-q", base, check=False)
+    while res.returncode != 0:
+        files = [f for f in run(wc, "diff", "-z", "--name-only", "--diff-filter=U").stdout.split("\0") if f]
+        settled = {}
+        for rel in files:
+            # 2 is the shared side and 3 the replayed commit's; a side without the file has no stage
+            stages = [run(wc, "rev-parse", "-q", "--verify", f":{n}:{rel}", check=False).stdout.strip() for n in "123"]
+            versions = [_blob(wc, sha) if sha else None for sha in stages]
+            data = generated.merge(dep, rel, versions[0], versions[2], versions[1])
+            if data is not None:
+                settled[rel] = data
+        left = [f for f in files if f not in settled]
+        if left or not files:
+            run(wc, "rebase", "--abort", check=False)
+            raise CriterionConflict(left or ["(see git status)"])
+        for rel, data in settled.items():
+            (wc / rel).write_bytes(data)
+        run(wc, "add", "--", *settled)
+        res = run(wc, *ident, "rebase", "--continue", check=False)
+
+
+def _blob(wc: Path, sha: str) -> bytes:
+    """A blob's exact bytes (`run` decodes its output)."""
+    return subprocess.run(["git", "-C", str(wc), "cat-file", "blob", sha], capture_output=True, check=True).stdout
+
+
+def _authors(dep: Deployment, mine: str | None, theirs: str, paths: list[str]) -> dict | None:
+    """The `authors` of the entry journaling the files a rebase merged: those of the version at `mine` and of the
+    one at `theirs`, so that none of them approves the merged text (`gates.authors`)."""
+    from catalyst import gates, journal
+
+    versions = {}
+    for rel in paths:
+        blobs = [
+            run(dep.root, "rev-parse", "-q", "--verify", f"{rev}:{rel}", check=False).stdout.strip()
+            for rev in (mine, theirs)
+        ]
+        versions[journal.WC + rel] = [b for b in blobs if b]
+    return gates.merged_authors(dep, versions)
+
+
 def push(
     dep: Deployment, signer: dict, message: str, open_pr: bool = True, checker=None, direct: bool | None = None
 ) -> PushResult:
@@ -792,11 +840,7 @@ def push(
         else None
     )
     if has_base:
-        res = run(wc, *_ident(wc, user), "rebase", "-q", base, check=False)
-        if res.returncode != 0:
-            files = out(wc, "diff", "--name-only", "--diff-filter=U").splitlines()
-            run(wc, "rebase", "--abort", check=False)
-            raise CriterionConflict(files or ["(see git status)"])
+        _rebase(dep, base, user)
     # Rows merged by union are regenerated in ID order.
     fresh = load_working_copy(wc) if dep.standalone else load(dep.project_root)
     from catalyst import journal
@@ -821,6 +865,7 @@ def push(
                 action="update",
                 artifact="files merged by rebasing onto the shared branch",
                 targets=[],
+                extra=_authors(fresh, pre_rebase, base, merged),
                 intent=[
                     "Rebasing onto the shared branch merged both sides' changes to these files "
                     "(append-only and index files by union, then indexes rewritten in ID order by "

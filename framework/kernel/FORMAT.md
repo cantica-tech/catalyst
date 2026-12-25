@@ -517,6 +517,7 @@ development/journal.jsonl            # before 0.50 only: read, never written
 | `writer` | string | `catalyst/<version>` on every CLI-written entry. |
 | `tier` | string | Optional: one of the active module's tiers (`module.yaml` `tiers:`; by default `chore`, `fix` or `feature`). |
 | `via` | string | Optional (from kernel 0.116.0, on every entry): how the change was made: `agent` (in an agent's session), `person`, or `server` (a server's own entry); fw-STRUCTURE-000022. An earlier entry has none. |
+| `authors` | object | Optional, on the entry of a merge catalyst made: for each path whose merged versions had several authors, their names. None of them approves that version (REQ-000144). |
 | `origin` | string | Optional: `manual` on an entry `catalyst journal adopt` wrote for a commit made outside catalyst. |
 | `commit` | string | With `origin`: the adopted product commit's full sha. |
 | `files[].superseded` | bool | Optional, on an adopted entry: the file was journaled again after the commit, so this records history only — excluded from the hash chain, the file's last state and restore. |

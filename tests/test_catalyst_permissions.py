@@ -255,3 +255,20 @@ def test_role_document_prints_the_kernels_roles_and_other_role_verbs_refuse(team
     assert "/reconcile" in roles["rule-steward"]["actions"] and roles["rule-steward"]["owner"] == "kernel"
     assert main(["role", "add", "Planner"]) == 1
     assert "catalyst role document" in capsys.readouterr().err
+
+
+def test_an_entrys_command_needs_the_grant_the_cli_needs(team):
+    """REQ-000144: what `catalyst serve` checks of each entry a push brings."""
+    dep = load(team)
+
+    def why(command: str, *grants: str) -> str | None:
+        entry = {"command": command, "artifact": ITEM}
+        return permissions.entry_refusal(dep, _user("Bob", ["Developer"], list(grants)), entry)
+
+    assert "cmd:status" in (why("/status") or "") and why("/status", "cmd:status") is None
+    assert why("/status", "cmd:*") is None
+    assert why("/create-item", "cmd:create-item") is None and why("/create-item", "cmd:status")
+    assert why("catalyst approve", "cmd:status") is None and why("catalyst approve")  # the command it serves
+    assert why("catalyst edit", "cmd:create") is None and why("catalyst edit", "cmd:status")
+    assert why("chore") is None and why("/no-such-command") is None  # as in the CLI
+    assert why("catalyst new", "create:ITEM") is None and "may not create ITEM" in (why("catalyst new") or "")

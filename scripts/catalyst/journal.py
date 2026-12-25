@@ -714,8 +714,23 @@ class AppendRequest:
 
 
 def head_blob(repo: Path, rel: str) -> str | None:
+    """The file's committed state: what it was before its first journal entry. A criterion joined through a server
+    has no commit: there it is the version last shared (REQ-000144)."""
     # ./ makes the path relative to `repo`, not the repository's top level
-    return git(repo, "rev-parse", "-q", "--verify", f"HEAD:./{rel}", check=False) or None
+    committed = git(repo, "rev-parse", "-q", "--verify", f"HEAD:./{rel}", check=False)
+    return committed or _shared_blob(repo, rel)
+
+
+def _shared_blob(repo: Path, rel: str) -> str | None:
+    """The version of `rel` this criterion last had from, or gave to, its server (`serve.ServeShare`'s record)."""
+    from catalyst.lock import state_dir
+
+    try:
+        files = json.loads((state_dir(repo) / "serve.json").read_text(encoding="utf-8")).get("files")
+    except (OSError, ValueError, AttributeError):
+        return None
+    sha = files.get(rel) if isinstance(files, dict) else None
+    return sha if isinstance(sha, str) and blob_exists(repo, sha) else None
 
 
 def restore_journaled(dep: Deployment, raws: list[str]) -> None:
@@ -957,6 +972,7 @@ def verify(dep: Deployment) -> list[Issue]:
     issues: list[Issue] = []
     last: dict[str, tuple[str | None, str, bool]] = {}  # path -> (after, where, cli-written)
     seen: dict[str, set] = {}  # path -> every after recorded
+    first: dict[str, str | None] = {}  # path -> its state before its first entry
     prev_t: datetime.datetime | None = None
     pins: dict[Path, set[str]] = {}
 
@@ -1006,8 +1022,13 @@ def verify(dep: Deployment) -> list[Issue]:
             before, after = f.get("before"), f.get("after")
             path = entry_path(dep, entry, f)
             superseded = bool(f.get("superseded"))  # adopted history, outside the chain
+            if not superseded:
+                first.setdefault(path, before)
             if not superseded and path in last and last[path][0] != before:
-                if before is not None and before in seen[path]:
+                # the state before the first entry was never an `after`: two people who both started from it, each
+                # in a shard of their own, forked there (REQ-000144)
+                started = before == first[path] and last[path][1].rsplit(":", 1)[0] != n.rsplit(":", 1)[0]
+                if (before is not None and before in seen[path]) or started:
                     # both sides of a merge edited this file from the same
                     # earlier state: a fork, resolved by a later entry
                     issues.append(

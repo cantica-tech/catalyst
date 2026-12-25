@@ -919,26 +919,11 @@ def _warn_thin(intent: list[str]) -> None:
         )
 
 
-# The command a writing verb's change is for (rr-META-000011), when the deployment's §4 has no command of the verb's
-# own name: the one whose work the verb does. `role_check = "warn"` warns instead of refusing, as for every verb.
-_VERB_COMMANDS = {
-    "id": "create",
-    "rename": "create",
-    "edit": "create",
-    "link": "create",
-    "unlink": "create",
-    "repair": "create",
-    "approve": "status",
-    "landing": "share",
-}
-
-
 def _verb_command(dep, verb: str) -> str:
-    """The command whose grant `verb` needs: a §4 command of its own name when the deployment composes one, else
-    the command it serves (`_VERB_COMMANDS`)."""
+    """The command whose grant `verb` needs (`permissions.verb_command`)."""
     from catalyst import permissions
 
-    return verb if permissions.required(dep, verb) else _VERB_COMMANDS.get(verb, verb)
+    return permissions.verb_command(dep, verb)
 
 
 def _edit_command(dep, args) -> tuple[str, tuple[str, ...]]:
@@ -2960,7 +2945,11 @@ def cmd_share(args) -> int:
             print(f"vs shared: {st.ahead} ahead, {st.behind} behind")
         return 0
     if args.share_command == "pull":
-        print(f"criterion at {share.pull()} ({share.driver})")
+        from catalyst.corpus import load_corpus
+        from catalyst.ids import resolve_signer
+
+        at = share.pull(lambda: resolve_signer(dep, load_corpus(dep), getattr(args, "as_user", None), "share"))
+        print(f"criterion at {at} ({share.driver})")
         return 0
     from catalyst.corpus import load_corpus
     from catalyst.ids import resolve_signer
@@ -4796,7 +4785,10 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--fetch", action="store_true", help="fetch the shared copy first")
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=cmd_share)
-    q = ss.add_parser("pull", help="bring in what the shared copy has (refuses with unpublished work)")
+    q = ss.add_parser(
+        "pull",
+        help="bring in what the shared copy has (git: refuses with unpublished work; server: stops on a conflict)",
+    )
     q.set_defaults(func=cmd_share)
     q = ss.add_parser("push", help="publish this criterion's changes (git: a topic branch and a pull request)")
     q.add_argument("-m", "--message", required=True, help="what the change is (commit message, pull request title)")

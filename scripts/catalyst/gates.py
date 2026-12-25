@@ -203,6 +203,33 @@ def author(dep: Deployment, path: str, blob: str, entries: list[dict] | None = N
     return who
 
 
+def authors(dep: Deployment, path: str, blob: str, entries: list[dict] | None = None) -> list[str]:
+    """Everyone whose text this version holds: its author or, when catalyst merged it from two versions, the authors
+    of both (the entry's `authors`, REQ-000144). None of them approves it."""
+    who: list[str] = []
+    for entry in _ledger(dep) if entries is None else entries:
+        if entry.get("action") == APPROVE:
+            continue
+        for f in entry.get("files") or []:
+            if isinstance(f, dict) and f.get("path") == path and f.get("after") == blob:
+                merged = entry.get("authors")
+                names = merged.get(path) if isinstance(merged, dict) else None
+                who = [str(n) for n in names or [entry.get("proposed_by") or entry.get("actor")] if n]
+    return who
+
+
+def merged_authors(dep: Deployment, versions: dict[str, list[str]]) -> dict | None:
+    """What the entry journaling a merge adds: for each path whose merged `versions` (their blobs) have several
+    authors, their names. None when no file has."""
+    entries = _ledger(dep)
+    found = {
+        path: list(dict.fromkeys(name for blob in blobs for name in authors(dep, path, blob, entries)))
+        for path, blobs in versions.items()
+    }
+    found = {path: names for path, names in found.items() if len(names) > 1}
+    return {"authors": found} if found else None
+
+
 def recorded(dep: Deployment, item_id: str, gate_id: str, blob: str, entries: list[dict] | None = None) -> list[str]:
     """The actors of the approvals of this gate for this version, in order, each once."""
     out: list[str] = []
@@ -239,13 +266,14 @@ def counted(
     item_id: str,
     entries: list[dict] | None = None,
     current: tuple[str, str] | None = None,
-    wrote: str | None = None,
+    wrote: str | list[str] | None = None,
 ) -> tuple[list[str], int]:
     """(the approvals that count for the entity's current version — or the
-    `current` (path, blob) given, by its author `wrote` — how many are missing)."""
+    `current` (path, blob) given, by its author or authors `wrote` — how many are missing)."""
     entries = _ledger(dep) if entries is None else entries
     path, blob = current or version(dep, corpus, item_id)
-    wrote = wrote if current and wrote is not None else author(dep, path, blob, entries)
+    wrote = wrote if current and wrote is not None else authors(dep, path, blob, entries)
+    writers = [wrote] if isinstance(wrote, str) else wrote
     counts = []
     from catalyst import joshi
 
@@ -266,7 +294,7 @@ def counted(
         user = corpus.user(actor)
         # an identity provider's signer holds the roles its approval recorded (fw-IDENTITY-000004)
         roles = held.get(actor, []) if user and user.get("iss") else (user or {}).get("roles") or []
-        if user and user.get("active", True) and gate.role in roles and not _same(user, wrote):
+        if user and user.get("active", True) and gate.role in roles and not any(_same(user, w) for w in writers):
             counts.append(actor)
     return counts, max(0, gate.approvals - len(counts))
 
@@ -320,11 +348,11 @@ def approve(
     if not alone and gate.role not in (signer.get("roles") or []):
         raise GateError(f"{signer.get('name')} does not hold the role {gate.role} that gate {gate_id} asks for")
     if case is not None:
-        path, blob, wrote = journal.WC + p["path"], p["proposed"], p["author"]
+        path, blob, writers = journal.WC + p["path"], p["proposed"], [p["author"]]
     else:
         path, blob = version(dep, corpus, found)
-        wrote = author(dep, path, blob)
-    if _same(signer, wrote) and not alone:
+        writers = authors(dep, path, blob)
+    if any(_same(signer, w) for w in writers) and not alone:
         raise GateError(
             f"{signer.get('name')} wrote this version of {found}: an author never approves their own change"
         )

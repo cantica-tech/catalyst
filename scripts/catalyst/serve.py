@@ -68,6 +68,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -498,18 +499,43 @@ class Server(Reads):
     def fingerprint(self, intent: str = "the membership ledger's daily fingerprint (design 32)") -> dict:
         """Write the ledgers' heads into the criterion: one line of `IAM/membership.fingerprints.jsonl`, journaled
         by the server's own batch, signed by the identity that opened the ledger."""
-        from catalyst import journal, membership
+        from catalyst import membership
 
         if self.admission is None:
             raise ServeError(409, "no membership ledger is open on this server")
         ledger = self.admission.ledger
         heads = {k: h for k in membership.KINDS if (h := ledger.head(k))}
-        actor = json.loads(self.meta("members.actor") or "{}")
-        name, userid = str(actor.get("name") or ""), str(actor.get("userid") or "")
-        if not name:
-            raise ServeError(409, "the ledger names no actor for its fingerprints")
-        from catalyst import __version__
+        seq = self.own_batch(
+            lambda held: {membership.FINGERPRINTS: held(membership.FINGERPRINTS) + membership.fingerprint_line(heads)},
+            command="catalyst serve members",
+            action="sync",
+            artifact="membership",
+            intent=intent,
+        )
+        return {"seq": seq, "heads": heads}
 
+    def own_actor(self) -> dict | None:
+        """Who signs what the server writes itself: the identity that opened its membership ledger, or None."""
+        actor = json.loads(self.meta("members.actor") or "{}")
+        return actor if actor.get("name") else None
+
+    def own_batch(
+        self,
+        build: Callable[[Callable[[str], bytes]], dict[str, bytes]],
+        command: str,
+        action: str,
+        artifact: str,
+        intent: str,
+        targets: list[str] | None = None,
+    ) -> int:
+        """A batch of the server's own: the files `build` gives (from a reader of the current ones), journaled as
+        the server's and signed by `own_actor`, held to land like any other. Its number."""
+        from catalyst import __version__, journal, serve_landing
+
+        actor = self.own_actor()
+        if actor is None:
+            raise ServeError(409, "the ledger names no actor for its fingerprints")
+        name, userid = str(actor["name"]), str(actor.get("userid") or "")
         with self._write, self._conn() as c:
             c.execute("BEGIN IMMEDIATE")
             try:
@@ -521,18 +547,19 @@ class Server(Reads):
                     return sha, bytes(c.execute("SELECT bytes FROM blobs WHERE sha = ?", (sha,)).fetchone()[0])
 
                 stamp = now()
-                before, old = held(membership.FINGERPRINTS)
-                data = old + membership.fingerprint_line(heads)
-                after = blob_sha(data, len(before) if before else 40)
+                written = []
+                for path, data in build(lambda p: held(p)[1]).items():
+                    before = held(path)[0]
+                    written.append((path, before, blob_sha(data, len(before) if before else 40), data))
                 entry = {
                     "timestamp": stamp,
                     "actor": name,
-                    "command": "catalyst serve members",
-                    "action": "sync",
-                    "artifact": "membership",
-                    "targets": [],
+                    "command": command,
+                    "action": action,
+                    "artifact": artifact,
+                    "targets": targets or [],
                     "intent": [intent],
-                    "files": [{"path": WC + membership.FINGERPRINTS, "before": before, "after": after}],
+                    "files": [{"path": WC + p, "before": b, "after": a} for p, b, a, _ in written],
                     "writer": f"catalyst/{__version__}",
                     "tier": "chore",
                     "via": "server",
@@ -540,22 +567,18 @@ class Server(Reads):
                 shard = f"{journal.SHARDS}/{journal.actor_slug(name)}@serve/{stamp[:7]}.jsonl"
                 shard_before, shard_old = held(shard)
                 shard_data = shard_old + (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8")
-                shard_after = blob_sha(shard_data, len(after))
+                written.append((shard, shard_before, blob_sha(shard_data, len(written[0][2])), shard_data))
                 seq = c.execute("SELECT COALESCE(MAX(seq), 0) FROM batches").fetchone()[0] + 1
                 c.execute(
                     "INSERT INTO batches(seq, userid, time, message) VALUES (?, ?, ?, ?)",
                     (seq, userid or name, stamp, intent),
                 )
-                for sha, blob in ((after, data), (shard_after, shard_data)):
-                    c.execute("INSERT OR IGNORE INTO blobs(sha, bytes) VALUES (?, ?)", (sha, blob))
-                for path, b, a, blob in (
-                    (membership.FINGERPRINTS, before, after, data),
-                    (shard, shard_before, shard_after, shard_data),
-                ):
-                    c.execute("INSERT INTO changes(seq, path, before, after) VALUES (?, ?, ?, ?)", (seq, path, b, a))
-                    _project(c, seq, path, a, blob)
-                from catalyst import serve_landing
-
+                for path, before, after, data in written:
+                    c.execute("INSERT OR IGNORE INTO blobs(sha, bytes) VALUES (?, ?)", (after, data))
+                    c.execute(
+                        "INSERT INTO changes(seq, path, before, after) VALUES (?, ?, ?, ?)", (seq, path, before, after)
+                    )
+                    _project(c, seq, path, after, data)
                 serve_landing.hold(c, seq, {"name": name})  # the server's own batch lands too (design 33)
             except BaseException:
                 c.execute("ROLLBACK")
@@ -563,7 +586,7 @@ class Server(Reads):
             c.execute("COMMIT")
         with self.changed:
             self.changed.notify_all()
-        return {"seq": seq, "heads": heads}
+        return seq
 
     def fingerprint_due(self) -> bool:
         """No fingerprint written today (UTC) yet."""
@@ -873,6 +896,8 @@ class Server(Reads):
                 journaled.add((path, sha))
                 if cli:
                     content(sha)  # every version a new entry names stays verifiable
+        if isinstance(userid, dict) and not importing:  # the provider vouches for this signer's grants now
+            self._check_grants(user, entries)
         for p, before, after in rows:
             if not is_journal(p) and before is not None and (p, after) not in journaled:
                 raise ServeError(422, f"{p} changed without a journal entry (`catalyst unrecorded`)")
@@ -912,6 +937,21 @@ class Server(Reads):
 
         serve_landing.hold(c, seq, user, importing)  # held until it lands (design 33, fw-STRUCTURE-000024)
         return {"seq": seq, "previous": previous, "base": base, "files": len(rows)}
+
+    def _check_grants(self, user: dict, entries: list[dict]) -> None:
+        """Refuse a push holding an entry whose command none of the signer's grants allows (fw-IDENTITY-000005): the
+        CLI checks it where the change is made, which a changed client would not. Always enforced: `role_check` is
+        the client's `catalyst.toml`, never the server's word."""
+        from catalyst import permissions
+
+        try:
+            _, dep, _ = self.loaded()
+        except ServeError:
+            return  # no criterion here yet to read the commands from
+        for entry in entries:
+            why = permissions.entry_refusal(dep, user, entry)
+            if why:
+                raise ServeError(403, f"{entry.get('artifact') or 'an entry'}: {why}")
 
     def rebuild(self) -> None:
         """Recompute the derived tables from the batches and the blobs."""
@@ -1765,7 +1805,9 @@ class ServeShare:
     def preview(self, fetch: bool = True) -> ServePreview:
         return ServePreview(self.url, self.changes())
 
-    def push(self, signer: dict, message: str, open_pr: bool = True) -> dict:
+    def push(self, signer: dict, message: str, open_pr: bool = True, _again: int | None = 3) -> dict:
+        """Publish every change as one batch. When all that moved on the server is content catalyst generates, what
+        was published there is pulled, merged with it, and the push tried again, up to `_again` times."""
         from catalyst.store import ShareError
 
         changes = self.changes()
@@ -1789,6 +1831,7 @@ class ServeShare:
                 raise ShareError(f"{path}: {e}") from None
             shas |= {sha for e in found for _, sha in entry_shas(e)}
         client = self.client()
+        retries = 0 if _again is None else _again
         missing = client.call("POST", "/have", {"shas": sorted(shas)})["missing"]
         blobs = read_blobs(self.root, missing)
         try:
@@ -1803,7 +1846,15 @@ class ServeShare:
                 },
             )
         except ServeError as e:
-            detail = "".join(f"\n  {c.get('path')}" for c in e.details.get("conflicts", []))
+            moved = e.details.get("conflicts", [])
+            if retries and moved and all("server" in c for c in moved):
+                try:
+                    self.pull(lambda: signer)
+                except ShareError:
+                    pass  # something a person wrote moved: the refusal below names every file
+                else:
+                    return self.push(signer, message, open_pr, retries - 1)
+            detail = "".join(f"\n  {c.get('path')}" for c in moved)
             raise ShareError(f"push refused, nothing published: {e}{detail}") from None
         base = self.base()
         for c in changes:
@@ -1816,7 +1867,10 @@ class ServeShare:
         self._save(base)
         return {"branch": None, "commits": res["files"], "pull_request": None, "regenerated": [], "seq": res["seq"]}
 
-    def pull(self) -> str:
+    def pull(self, signer: Callable[[], dict] | None = None) -> str:
+        """Bring what the server holds. A file changed on both sides stops it with nothing written, unless what
+        meets is content catalyst generates: that is merged (`generated`), and journaled as `signer`'s. Without a
+        `signer`, nothing is merged."""
         from catalyst import journal
         from catalyst.store import ShareError
 
@@ -1827,11 +1881,14 @@ class ServeShare:
         clashes = sorted(
             p for p, sha in incoming.items() if local.get(p) != base["files"].get(p) and local.get(p) != sha
         )
+        merged = self._merge(client, base["files"], incoming, clashes) if signer is not None else {}
+        clashes = [p for p in clashes if p not in merged]
         if clashes:
             raise ShareError(
                 "pull stopped, nothing written: changed here and on the server — publish or set aside your "
                 "version, then pull; a human settles the difference (a RECON- case):\n  " + "\n  ".join(clashes)
             )
+        who = signer() if merged and signer is not None else None  # refused here, before anything is written
 
         def fetch(shas: set[str]) -> dict[str, bytes]:
             have = read_blobs(self.root, sorted(shas))
@@ -1869,6 +1926,8 @@ class ServeShare:
             target = self.root / p
             if sha is None:
                 target.unlink(missing_ok=True)
+            elif p in merged:
+                target.write_bytes(merged[p])
             elif local.get(p) != sha:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(contents[sha])
@@ -1880,7 +1939,59 @@ class ServeShare:
                 base["files"][p] = sha
         base["seq"] = int(data["seq"])
         self._save(base)
+        if who is not None:
+            self._journal_merge(who, {p: [local.get(p), incoming[p]] for p in merged})
         return f"batch {base['seq']}"
+
+    def _merge(
+        self, client: Client, base: dict[str, str], incoming: dict[str, str | None], clashes: list[str]
+    ) -> dict[str, bytes]:
+        """The files changed on both sides whose difference is generated content only, merged."""
+        from catalyst import generated
+
+        out: dict[str, bytes] = {}
+        for p in clashes:
+            sha, here = incoming[p], self.root / p
+            if sha is None or not here.is_file() or generated.merger(self.dep, p) is None:  # type: ignore[arg-type]
+                continue
+            was = base.get(p)
+            started = read_blobs(self.root, [was]).get(was) if was else b""
+            if started is None:
+                continue  # the version both started from is not here: never guessed
+            theirs = read_blobs(self.root, [sha]).get(sha)
+            if theirs is None:
+                theirs = client.call("GET", f"/blobs/{sha}", raw=True)
+            data = generated.merge(self.dep, p, started, here.read_bytes(), theirs)  # type: ignore[arg-type]
+            if data is not None:
+                out[p] = data
+        return out
+
+    def _journal_merge(self, signer: dict, versions: dict[str, list[str | None]]) -> None:
+        """Rewrite the indexes from the merged files, and journal every file the pull merged, its authors named."""
+        from catalyst import gates, indexes, journal
+        from catalyst.corpus import load_corpus
+        from catalyst.deployment import load, load_working_copy
+
+        dep = load_working_copy(self.root) if self.dep.standalone else load(self.dep.project_root)  # type: ignore[attr-defined]
+        changed = [str(c.path) for c in indexes.regenerate(dep, load_corpus(dep))]
+        journal.append(
+            dep,
+            journal.AppendRequest(
+                command="catalyst share pull",
+                action="update",
+                artifact="generated content merged with the shared copy",
+                targets=[],
+                intent=[
+                    "Indexes, back-reference fields or the signers ledger changed here and on the server: merged by "
+                    "what each side added and removed, nothing a person wrote."
+                ],
+                files=[str(self.root / p) for p in versions],
+                actor=str(signer.get("git_username") or signer.get("name")),
+                allow_unchanged=True,
+                derived=changed,
+                extra=gates.merged_authors(dep, {journal.WC + p: [b for b in v if b] for p, v in versions.items()}),
+            ),
+        )
 
 
 def create(dep, url: str, signer: dict) -> list[str]:

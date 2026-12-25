@@ -122,6 +122,28 @@ def test_an_approval_is_of_a_version_and_never_the_authors(lived, capsys):  # no
     assert [e for e in errors if e.startswith(("journal", "gates:"))] == []  # approvals keep the journal sound
 
 
+def test_no_author_of_a_merged_version_approves_it(lived, capsys):  # noqa: F811
+    """REQ-000144: the entry of a merge names both versions' authors; an approval by either is refused, and one
+    already recorded does not count."""
+    project, item, _ = lived
+    _iam(project)
+    dep = load(project)
+    path, blob = gates.version(dep, load_corpus(dep), item)
+    approval = {"action": gates.APPROVE, "artifact": item, "gate": "item-done", "actor": "bob"}
+    shard = next(p for p in sorted((project / ".criterion" / "development").rglob("*.jsonl")))
+    entry = {**journal_entries(project / ".criterion")[-1], "files": [{"path": path, "before": blob, "after": blob}]}
+    entry |= {"actor": "ada", "action": "update", "artifact": item, "authors": {path: ["ada", "bob"]}}
+    with shard.open("a", encoding="utf-8") as fh:
+        for e in (entry, {**entry, **approval, "files": [], "approved": {"path": path, "blob": blob}}):
+            fh.write(json.dumps(e) + "\n")
+    assert gates.authors(dep, path, blob) == ["ada", "bob"]
+    gate = next(g for g in gates.load(dep, load_corpus(dep)) if g.id == "item-done")
+    assert gates.counted(dep, load_corpus(dep), gate, item) == ([], 1)
+    assert main(["approve", item, "--gate", "item-done", "--as", "bob"]) == 1
+    assert "never approves their own change" in capsys.readouterr().err
+    assert main(["approve", item, "--gate", "item-done", "--as", "cy"]) == 0
+
+
 def test_a_rule_gate_counts_two_reviewers(lived, capsys):  # noqa: F811
     project, _, _ = lived
     _iam(project)

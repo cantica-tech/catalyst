@@ -215,7 +215,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst open` | make the project ready on this machine (join, runtime) and say where it stands | `--agent`, `--fetch`, `--json` |
 | `catalyst share info` | the driver, where the shared copy is, what it can do | `--json` |
 | `catalyst share status` | this criterion against its shared copy | `--fetch`, `--json` |
-| `catalyst share pull` | bring in what the shared copy has (refuses with unpublished work) | — |
+| `catalyst share pull` | bring in what the shared copy has (git: refuses with unpublished work; server: stops on a conflict) | — |
 | `catalyst share push` | publish this criterion's changes (git: a topic branch and a pull request) | `--as`, `--json`, `--message`, `--no-pr`, `--yes` |
 | `catalyst share create <url>` | publish a local-only criterion for the first time (git, or a server) | `--as`, `--branch`, `--driver`, `--protect`, `--yes` |
 | `catalyst share join <url>` | bring a shared criterion to this machine (a project with catalyst.toml) | — |
@@ -1621,8 +1621,8 @@ or value, as an error.
   the version approved: the blob of the entity's file as it is now. Refused,
   saying why: a gate that does not cover the entity, a signer who is not
   active or does not hold the gate's role, the author of that version (the
-  actor of the entry that wrote it: an author never approves their own
-  change), or a second approval of the same version by the same person.
+  actor of the entry that wrote it, or anyone a merge's `authors` names: an
+  author never approves their own change), or a second approval of the same version by the same person.
 - `catalyst approvals <ID> [--json]`: each gate covering the entity, the
   approvals that count for its current version and how many are missing
   (`spec/approvals.schema.json`). Once the text changes, earlier approvals
@@ -2260,8 +2260,12 @@ introspection says the token is active, issued by that issuer and meant for the
 API client, kept at most 30 seconds. The signer of a push is the line of
 `IAM/signers.jsonl` for the token's issuer and subject; a push may add ledger
 lines for its own identity only (an import, every signer's) and never change
-one. A client sends its provider token when it is logged in, else its
-`share login` token.
+one. Each new entry of such a push is checked against the signer's grants, as
+the CLI checks them where the change is made: an entry for a command none of
+them allows refuses the whole push, naming the grant (REQ-000144). The server
+always enforces it, whatever `role_check` the client's `catalyst.toml` says. A
+`cst_` token carries no grants and is not checked. A client sends its provider
+token when it is logged in, else its `share login` token.
 
 `--criterion <name>` names the criterion the database serves, its
 `project_name`: recorded once (a later start with another name is refused;
@@ -2333,8 +2337,14 @@ says (`IAM/landing.json`, `catalyst landing show`).
   pending, never a pass), or, with the `git` forge, `catalyst check` on the
   merge result. Otherwise the landing waits (`waiting-review`,
   `waiting-admin`, `check-failed`) until it is merged or closed on the host.
-  A file the shared branch changed since a batch is a `conflict`: nothing is
-  pushed, its batches stay held for a human.
+  A group sharing a file with an open landing stays `held` until that one is
+  merged or closed. A file the shared branch changed since a batch is a
+  `conflict`: nothing is pushed, its batches stay held for a human. When the
+  server has an identity to sign its own entries (whoever opened its
+  membership ledger, `serve members open`), an index or the signers ledger
+  both sides changed is merged instead and journaled as the server's, and a
+  conflict on a document opens a `RECON-` case (`merge-conflict`) naming both
+  versions, once per document while that case is open (REQ-000144).
 - `serve landing list [--json]`: each landing, its state, batches and pull
   request, and the batches still held.
 - `serve landing retry <n>`: holds a conflicted, failed or closed landing's
@@ -2511,7 +2521,11 @@ order:
    first. Rewrites `.gitattributes`; commits every change with
    `<message>`.
 3. Rebases onto the shared branch (after fetching the other contributors'
-   journal pins, so their entries verify). A conflict aborts the rebase and
+   journal pins, so their entries verify). A file that conflicts only in what
+   catalyst generates (a field derived from other entities' references) is
+   merged by what each side added and removed. Not when one side changed the
+   entity's `Status`: its guard may no longer hold, so a person settles it.
+   Any other conflict aborts the rebase and
    fails with the conflicting files: nothing is pushed. Resolve by hand,
    or withdraw your side and record a proposed resolution as a `RECON-`
    case for a human to accept (`/reconcile`); never apply one
@@ -2522,7 +2536,8 @@ order:
 4. Regenerates the indexes (`index regen`) and, when the union merge or
    the regeneration changed an index, appends one journal entry
    (`command: "catalyst criterion push"`, `action: "update"`) recording
-   their merged state, and commits it.
+   their merged state, and commits it. The entry's `authors` name everyone
+   whose version a merged file holds; none of them can approve it at a gate.
 5. Runs `catalyst check`, then `integrity` against the shared branch
    (nothing it records may be missing). Either failing pushes nothing.
 6. With no commit ahead of the shared branch, prints `nothing to push`

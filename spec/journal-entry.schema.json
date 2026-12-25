@@ -82,6 +82,11 @@
       "enum": ["agent", "person", "server"],
       "description": "How the change was made (fw-STRUCTURE-000022): in an agent's session, by a person, or by a server itself; an entry written before kernel 0.116.0 lacks it."
     },
+    "authors": {
+      "type": "object",
+      "additionalProperties": { "type": "array", "items": { "type": "string" } },
+      "description": "On the entry of a merge catalyst made: for each path whose merged versions had several authors, their names; none of them approves that version (REQ-000144)."
+    },
     "writer": {
       "type": "string",
       "description": "`catalyst/<version>`: the catalyst that wrote the entry."
