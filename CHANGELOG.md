@@ -8,6 +8,14 @@ messages.
 
 ## Unreleased
 
+- `catalyst.toml` may have one section per subject (REQ-000143, ADR-000052, fw-STRUCTURE-000042), beside the flat
+  layout: `[project]`, `[catalyst]`, `[criterion]`, `[product]`, `[journal]`, `[policy]` and `[serve]`, recognised by
+  `[project]`; `FORMAT.md` §1 gives each key's place. This release reads both and keeps a file in the layout it has;
+  `catalyst init` still writes the flat one, and no migration converts a file yet. Do not convert one by hand while an
+  older catalyst, or a tool that reads only the flat keys, opens the project.
+- Changed: `repoed` and `catalyst_repo` are no longer written, and are dropped from `catalyst.toml` when a command next
+  writes it. Nothing read them: a criterion is shared when `share`, its URL or its git remote says so.
+- Fixed: a command that writes `catalyst.toml` (or `profile.toml`) keeps the tables it does not know; it dropped them.
 - Concurrent work merges without accidents (REQ-000144, ADR-000053; the first phase of merging by part and role, no
   roles involved yet):
   - Two people who each create an entity of one type no longer block each other on a `catalyst serve` server. Indexes,

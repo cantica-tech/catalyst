@@ -1,6 +1,6 @@
 """Shared deployments on plain git (Rules-of-Rules.md §13, INV-18).
 
-A shared ("repoed") deployment's working copy is a git submodule of the
+A shared deployment's working copy is a git submodule of the
 product repository at `.criterion`, pointing at the criterion repository:
 every product commit pins the rules in force. Contributors land changes
 through pull requests against the shared branch; CI runs `catalyst check`
@@ -1171,7 +1171,6 @@ def _record_shared(project: Path, url: str, branch: str) -> Path:
     pointer = project_file.read(pointer_path)
     pointer.update(
         {
-            "repoed": True,
             "catalyst_repo_url": url,
             "criterion_branch": branch,
             "updated": datetime.date.today().isoformat(),
@@ -1265,7 +1264,7 @@ def _publish(dep: Deployment, url: str, branch: str) -> list[str]:
         "journaled the product files it changed (pointer, .gitmodules, .gitignore); share the "
         "product repository's journal pins with `catalyst journal pin --share` when you push it"
     )
-    notes.append(f"updated {pointer_path.name} (repoed, catalyst_repo_url, criterion_branch)")
+    notes.append(f"updated {pointer_path.name} (the criterion repository's URL and branch)")
     notes.append(f"the old agent-owned copy at {agent_owned} is no longer used; remove it once satisfied")
     return notes
 
@@ -1341,7 +1340,6 @@ def _publish_home(dep: Deployment, url: str, branch: str) -> list[str]:
     pointer = project_file.read(pointer_path)
     pointer.update(
         {
-            "repoed": True,
             "catalyst_repo_url": url,
             "criterion_branch": branch,
             "updated": datetime.date.today().isoformat(),

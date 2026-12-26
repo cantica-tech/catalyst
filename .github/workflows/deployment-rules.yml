@@ -125,7 +125,13 @@ jobs:
           key="$RUNNER_TEMP/criterion-key"
           (umask 077 && printf '%s\n' "$CRITERION_DEPLOY_KEY" > "$key")
           ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
-          read -r name url branch < <(python3 -c 'import tomllib; d = tomllib.load(open("catalyst.toml", "rb")); print(d["project_name"], d["catalyst_repo_url"], d.get("criterion_branch") or "criterion")')
+          # catalyst.toml's flat keys or its sections (REQ-000143); nothing of the checkout runs while the key is here
+          read -r name url branch < <(python3 -c '
+          import tomllib
+          d = tomllib.load(open("catalyst.toml", "rb"))
+          p, c = d.get("project") or {}, d.get("criterion") or {}
+          name, url = p.get("name") or d["project_name"], c.get("url") or d["catalyst_repo_url"]
+          print(name, url, c.get("branch") or d.get("criterion_branch") or "criterion")')
           GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes" \
             git clone -q -b "$branch" "$url" "$CATALYST_HOME/projects/$name/criterion"
           rm -f "$key"
@@ -184,7 +190,13 @@ jobs:
           key="$RUNNER_TEMP/criterion-key"
           (umask 077 && printf '%s\n' "$CRITERION_DEPLOY_KEY" > "$key")
           ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
-          read -r name url branch < <(python3 -c 'import tomllib; d = tomllib.load(open("catalyst.toml", "rb")); print(d["project_name"], d["catalyst_repo_url"], d.get("criterion_branch") or "criterion")')
+          # catalyst.toml's flat keys or its sections (REQ-000143); nothing of the checkout runs while the key is here
+          read -r name url branch < <(python3 -c '
+          import tomllib
+          d = tomllib.load(open("catalyst.toml", "rb"))
+          p, c = d.get("project") or {}, d.get("criterion") or {}
+          name, url = p.get("name") or d["project_name"], c.get("url") or d["catalyst_repo_url"]
+          print(name, url, c.get("branch") or d.get("criterion_branch") or "criterion")')
           GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes" \
             git clone -q -b "$branch" "$url" "$CATALYST_HOME/projects/$name/criterion"
           rm -f "$key"

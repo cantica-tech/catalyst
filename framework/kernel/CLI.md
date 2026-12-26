@@ -2398,7 +2398,7 @@ repository has a **shared branch** (`criterion_branch`, default
 own repository at `$CATALYST_HOME/projects/<name>/criterion`; nothing of it
 is in the product:
 
-- `create <url>` pushes the criterion there and records `repoed`,
+- `create <url>` pushes the criterion there and records
   `catalyst_repo_url` and `criterion_branch` in `catalyst.toml` (staged,
   journaled). No submodule, no `.gitignore` change.
 - `join [<url>]` clones the criterion repository named in `catalyst.toml`
@@ -2462,7 +2462,7 @@ With `<url>`, in order:
    branch.
 5. Replaces the `.criterion` symlink with a submodule on that branch,
    drops `/.criterion` from the product's `.gitignore`, and records
-   `repoed: true`, `catalyst_repo_url` and `criterion_branch` in
+   `catalyst_repo_url` and `criterion_branch` in
    `<app-name>.catalyst`.
 6. Stages `.gitmodules`, the gitlink, the pointer and `.gitignore` in the
    product repository. It commits nothing: commit them when ready.
@@ -2484,7 +2484,7 @@ repository (`--url`, or asked for on an interactive terminal). Where this
 machine holds the local working copy (the symlink), it is published there
 as by `create <url>`. Otherwise the repository — which must already have
 the shared branch — is added as the submodule, `/.criterion` leaves
-`.gitignore`, the pointer records `repoed`, `catalyst_repo_url` and
+`.gitignore`, the pointer records `catalyst_repo_url` and
 `criterion_branch`, and those product files are staged and journaled in
 the working copy (land the entry with the next `push`). A local working
 copy that already has a remote is not converted: `create <url>` does

@@ -72,7 +72,7 @@ def test_init_produces_a_deployment_that_passes_every_check(tmp_path):
     assert (req.project / ".criterion").is_symlink()
     assert "/.criterion" in (req.project / ".gitignore").read_text(encoding="utf-8")
     pointer = json.loads((req.project / "app.catalyst").read_text(encoding="utf-8"))
-    assert pointer["module"] == "example-process" and pointer["repoed"] is False
+    assert pointer["module"] == "example-process" and not {"repoed", "catalyst_repo"} & pointer.keys()
     assert pointer["journal_since"] == ""  # no commit yet: the whole history is governed
     # the installer signs first, in the signers ledger; no users.json (design 29)
     user = json.loads((root / "IAM" / "signers.jsonl").read_text(encoding="utf-8").splitlines()[0])

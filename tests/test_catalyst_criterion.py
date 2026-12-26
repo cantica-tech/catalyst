@@ -132,7 +132,7 @@ def test_create_publishes_and_makes_a_submodule(world):
     assert cr.is_submodule(ada)
     assert (ada / ".criterion").is_dir() and not (ada / ".criterion").is_symlink()
     pointer = json.loads((ada / "app.catalyst").read_text(encoding="utf-8"))
-    assert pointer["repoed"] is True and pointer["criterion_branch"] == "criterion"
+    assert "repoed" not in pointer and pointer["criterion_branch"] == "criterion"
     attrs = (ada / ".criterion" / ".gitattributes").read_text(encoding="utf-8")
     assert "development/journal.jsonl merge=union" in attrs and "items/items.md merge=union" in attrs
     assert (ada / ".criterion" / cr.CI_WORKFLOW).is_file()
@@ -501,7 +501,7 @@ def test_create_without_a_url_stays_local(solo):
     assert cr.remote_url(agent) is None and not cr.dirty(agent)
     assert (agent / ".gitattributes").is_file() and (agent / cr.CI_WORKFLOW).is_file()
     pointer = json.loads(next(project.glob("*.catalyst")).read_text(encoding="utf-8"))
-    assert pointer["criterion_branch"] == "shared" and not pointer.get("repoed")
+    assert pointer["criterion_branch"] == "shared" and not pointer.get("catalyst_repo_url")
     assert next(project.glob("*.catalyst")).name in git(project, "diff", "--cached", "--name-only")
     st = cr.status(load(project))
     assert (st.mode, st.remote, st.branch) == ("local", None, "shared")
@@ -544,7 +544,7 @@ def test_join_asks_for_the_url_when_the_product_has_no_submodule(solo):
     assert cr.is_submodule(bob)
     assert git(bob / ".criterion", "symbolic-ref", "--short", "HEAD") == "criterion"
     pointer = json.loads(next(bob.glob("*.catalyst")).read_text(encoding="utf-8"))
-    assert pointer["repoed"] is True and pointer["catalyst_repo_url"] == str(solo["remote"])
+    assert "repoed" not in pointer and pointer["catalyst_repo_url"] == str(solo["remote"])
     staged = git(bob, "diff", "--cached", "--name-only").split()
     assert ".gitmodules" in staged and ".criterion" in staged
     assert "/.criterion" not in (bob / ".gitignore").read_text(encoding="utf-8")
