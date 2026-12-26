@@ -3,6 +3,8 @@
   "include": ["scripts", "tests"],
   "exclude": ["**/node_modules", "**/.venv", "dist", "out"],
   "extraPaths": ["scripts", "tests"],
+  // The minimum Python (pyproject.toml); the synced standard still says 3.11. Drop this once it says 3.13.
+  "pythonVersion": "3.13",
   // Ratchet (2026-10-09, standards v0.1.0): 169 findings that predate the standard, reported as warnings;
   // each rule goes back to error once its findings are fixed.
   "reportArgumentType": "warning",
