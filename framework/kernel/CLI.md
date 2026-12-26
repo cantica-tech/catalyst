@@ -965,7 +965,8 @@ commit through.
 - `catalyst signal settle <commit> --how code|rule|dismiss [--by <commit|rule>] --intent <why>`: settles a commit's
   warnings and breaks, journaled (`settle` entries). `rule` (a rule was amended or created) and `dismiss` (not a real
   break) need the rule grant, and only they clear a break for `catalyst gate`. A commit the monitor never onboarded
-  has the warnings and breaks its own message carries recorded first.
+  has the warnings and breaks its own message carries recorded first. When none waits, `rule` and `dismiss` record and
+  settle the breaks `catalyst gate` finds in the commit; `code` does not, as it clears none for the gate.
 
 The inbox lists them as `commit-warning` and `commit-break`, for holders of the rule grant (the monitor, the Tech
 Leads) only; a commit carrying a note and not yet onboarded is an `unrecorded-commit` settled by `catalyst monitor`.

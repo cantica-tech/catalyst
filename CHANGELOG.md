@@ -34,6 +34,9 @@ messages.
   count now: such a version needs its approval from a third person.
 - Fixed: `CLI.md`'s steps for withdrawing an edit that conflicts in `criterion push` led to the same conflict again
   (BUG-000104). They now rebase by hand, taking the shared version at each stop, and a test runs them as written.
+- Fixed: `catalyst signal settle --how rule|dismiss` settles a break that only `catalyst gate` finds, in a commit whose
+  message carries no trailer for it (BUG-000105, fw-STRUCTURE-000031). Such a commit failed its pull request for good.
+  A signal recorded later for the same commit is no longer taken for one already settled.
 - Changed: the Observer's description no longer says it proposes changes; no command ever let it (REQ-000145).
 - Fixed: `catalyst monitor` records the warnings and breaks of a commit whose changes were journaled before it was
   made, in a `signal` entry of their own, without onboarding its files again (BUG-000070, STEP-000214,

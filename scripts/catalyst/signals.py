@@ -340,11 +340,35 @@ def _record_signals(dep: Deployment, entry: dict, signals: list[Signal], command
         ],
         "files": [],
         "commit": entry.get("commit"),
-        "signals": [s.as_dict() for s in signals],
         "writer": f"catalyst/{journal.__version__}",
     }
     with journal.journal_lock(dep):
+        record["signals"] = _numbered(dep, str(entry.get("commit") or ""), signals)
         journal.write(dep, record)
+
+
+def _numbered(dep: Deployment, sha: str, signals: list[Signal]) -> list[dict]:
+    """`signals` as a `signal` entry of commit `sha` records them. A signal is settled by its commit and index, its
+    place in the entry: when an earlier entry of the commit holds some, these carry an `index` of their own that
+    follows, so none is taken for one already settled (BUG-000105). Call it with the journal locked."""
+    from catalyst import journal
+
+    taken = [
+        _index(raw, i)
+        for _, entry, _ in journal.read(dep)
+        if entry and entry.get("action") == "signal" and str(entry.get("commit") or "") == sha
+        for i, raw in enumerate(entry.get("signals") or [])
+        if isinstance(raw, dict)
+    ]
+    if not taken:
+        return [s.as_dict() for s in signals]
+    return [{**s.as_dict(), "index": n} for n, s in enumerate(signals, start=max(taken) + 1)]
+
+
+def _index(raw: dict, place: int) -> int:
+    """A recorded signal's index: the one it carries, else its place in its entry."""
+    index = raw.get("index")
+    return index if isinstance(index, int) else place
 
 
 # --- what waits, and settling it -------------------------------------------------------------------------------
@@ -368,7 +392,7 @@ def recorded(dep: Deployment) -> list[Waiting]:
             if not isinstance(raw, dict) or raw.get("kind") not in ("warning", "break"):
                 continue
             sig = Signal(str(raw["kind"]), str(raw.get("text") or ""), raw.get("subject") or None)
-            out.append(Waiting(str(entry.get("commit") or ""), sig, i, str(entry.get("actor") or "")))
+            out.append(Waiting(str(entry.get("commit") or ""), sig, _index(raw, i), str(entry.get("actor") or "")))
     return out
 
 
@@ -434,6 +458,28 @@ def _record_carried(dep: Deployment, sha: str, user: dict) -> bool:
     return True
 
 
+def _record_gated(dep: Deployment, corpus, sha: str, user: dict) -> bool:
+    """Record the breaks `catalyst gate` finds in commit `sha` that nothing recorded: its message carries no trailer
+    for them (no hook ran, or it saw none), so nothing else could settle what fails its pull request (BUG-000105).
+    The gate itself judges the commit, so what is settled is what it reports. Whether anything was recorded."""
+    from catalyst import journal, pr_gates
+
+    _, breaches, rules = pr_gates.gate(dep.project_root, f"{sha}^!", dep, corpus, scoped=not dep.standalone)
+    if rules.problems:
+        raise journal.JournalError(f"the pull-request rules are malformed: {'; '.join(rules.problems)}")
+    known = {w.signal.subject for w in recorded(dep) if w.commit == sha and w.signal.kind == "break"}
+    found = [Signal("break", b.reason, b.rule) for b in breaches if b.rule not in known]
+    if not found:
+        return False
+    _record_signals(
+        dep,
+        {"actor": str(user.get("git_username") or user.get("name")), "commit": sha},
+        found,
+        "catalyst signal settle",
+    )
+    return True
+
+
 def settle(
     dep: Deployment,
     corpus,
@@ -445,7 +491,9 @@ def settle(
 ) -> dict:
     """Settle a commit's warnings and breaks, journaled: `code` (the code was brought back in line, `by` the commit
     that did it), `rule` (a rule was amended or created, `by` its ID: needs the rule grant), `dismiss` (not a real
-    break: needs the rule grant)."""
+    break: needs the rule grant). When none waits, the ones its message carries are recorded first (`_record_carried`),
+    else, for `rule` and `dismiss`, the breaks `catalyst gate` finds in it (`_record_gated`): `code` never clears a
+    break for the gate, so it records none of those."""
     from catalyst import journal
     from catalyst.ids import resolve_signer
 
@@ -454,18 +502,22 @@ def settle(
     if not intent or not all(i.strip() for i in intent):
         raise journal.JournalError("say why (--intent)")
     user = resolve_signer(dep, corpus, as_user, "journal")
-    sha = _git(dep.project_root, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}").strip()
-    key = sha or commit  # a revision (a SHA, `HEAD`, a branch) is matched as its commit; else as a SHA prefix
-    open_ = [w for w in waiting(dep) if w.commit.startswith(key)]
-    if not open_ and sha and _record_carried(dep, sha, user):
-        open_ = [w for w in waiting(dep) if w.commit == sha]
-    if not open_:
-        raise journal.JournalError(f"no warning or break waits for commit {commit}")
-    if how in ("rule", "dismiss") and not holds_rule_grant(user):
+    if how in GATE_SETTLES and not holds_rule_grant(user):  # before anything is recorded
         raise journal.JournalError(
             f"{user.get('git_username')} does not hold the rule grant (cmd:rule): only a holder settles by a rule "
             "or dismisses (fw-IDENTITY-000017)"
         )
+    sha = _git(dep.project_root, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}").strip()
+    key = sha or commit  # a revision (a SHA, `HEAD`, a branch) is matched as its commit; else as a SHA prefix
+    open_ = [w for w in waiting(dep) if w.commit.startswith(key)]
+    if (
+        not open_
+        and sha
+        and (_record_carried(dep, sha, user) or (how in GATE_SETTLES and _record_gated(dep, corpus, sha, user)))
+    ):
+        open_ = [w for w in waiting(dep) if w.commit == sha]
+    if not open_:
+        raise journal.JournalError(f"no warning or break waits for commit {commit}")
     entry = {
         "timestamp": journal.now(),
         "actor": str(user.get("git_username") or user.get("name")),
@@ -581,10 +633,10 @@ def add(
         "intent": [f"review of commit {full[:10]}: {sig.trailer()}"],
         "files": [],
         "commit": full,
-        "signals": [sig.as_dict()],
         "writer": f"catalyst/{journal.__version__}",
     }
     with journal.journal_lock(dep):
+        entry["signals"] = _numbered(dep, full, [sig])
         journal.write(dep, entry)
     return entry
 

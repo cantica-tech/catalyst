@@ -468,7 +468,8 @@ userid of the line it names, as when a jōshi moves to catalyst-users.
 **Commit signals** (fw-STRUCTURE-000036): a source commit's message may carry `Catalyst-Note: -1 …`,
 `Catalyst-Warning: 0 [<subject>] …` and `Catalyst-Break: 1 [<subject>] …` trailers, and a person's `Catalyst-Ack: …`.
 The journal records them in `signal` entries (`commit`, `signals`: each `kind`, `level`, `subject`, `text`) and their
-settlement in `settle` entries (`settles`: each `commit`, `index`, `how`, `by`).
+settlement in `settle` entries (`settles`: each `commit`, `index`, `how`, `by`). A signal's index is its place in its
+entry, from 0; in a later entry for the same commit each signal carries its own `index`, which follows the earlier ones.
 
 Grants come from the provider's token, never from the criterion:
 `cmd:<command>` allows that command, `cmd:*` every one, and
