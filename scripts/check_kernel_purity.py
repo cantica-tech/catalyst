@@ -114,8 +114,11 @@ def entity_types(manifest: dict, module_dir: Path) -> list[tuple[str, dict]]:
         if not isinstance(entry, dict) or not entry.get("id"):
             continue
         schema = entry.get("schema")
-        etd = parse_simple_yaml((module_dir / schema).read_text(encoding="utf-8")) if schema and (
-            module_dir / schema).is_file() else {}
+        etd = (
+            parse_simple_yaml((module_dir / schema).read_text(encoding="utf-8"))
+            if schema and (module_dir / schema).is_file()
+            else {}
+        )
         types.append((str(entry["id"]), etd if isinstance(etd, dict) else {}))
     return types
 
@@ -125,7 +128,11 @@ def folder_pattern(folder: str, prefix: str, location: str = "") -> str:
     `<location>/<folder>/`, `<folder>/<PREFIX>-` or its index `<folder>.md`; a bare `tests/` is any project's
     (BUG-000102)."""
     f = re.escape(folder)
-    forms = [r"\.criterion/" + f + "/", r"(?<![\w-])" + f + "/" + re.escape(prefix) + "-", r"(?<![\w-])" + f + r"\.md\b"]
+    forms = [
+        r"\.criterion/" + f + "/",
+        r"(?<![\w-])" + f + "/" + re.escape(prefix) + "-",
+        r"(?<![\w-])" + f + r"\.md\b",
+    ]
     if location:
         forms.append(r"(?<![\w-])" + re.escape(location) + "/" + f + "/")
     return "|".join(forms)
@@ -155,8 +162,11 @@ def build_denylist(module_dir: Path) -> Denylist:
         folder = str(etd.get("folder", ""))
         if folder:
             deny.errors.append(
-                Pattern(re.compile(folder_pattern(folder, prefix, str(etd.get("location") or ""))),
-                        f"entity folder '{folder}'", FROZEN)
+                Pattern(
+                    re.compile(folder_pattern(folder, prefix, str(etd.get("location") or ""))),
+                    f"entity folder '{folder}'",
+                    FROZEN,
+                )
             )
         for key in ("name", "plural_name"):
             term = str(etd.get(key) or "")

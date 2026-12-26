@@ -90,7 +90,7 @@ FORMAT_3 = (
     "format: 3\n"
     "entities:\n"
     "  ITEM:\n"
-    "    name: \"Item\"\n"
+    '    name: "Item"\n'
     "    folder: items\n"
     "    location: work\n"
 )
