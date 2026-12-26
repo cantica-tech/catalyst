@@ -482,8 +482,14 @@ def via(environ=None) -> str:
 
 def write(dep: Deployment, entry: dict) -> str:
     """Append one entry to its shard (call with the journal lock held);
-    returns the shard, criterion-relative."""
+    returns the shard, criterion-relative. Every entry goes through here, so
+    here it gets how it was made (`via`) and its signer's roles (`role_ids`)."""
+    from catalyst import provider
+
     entry.setdefault("via", via())
+    held = provider.recorded_roles(dep, str(entry.get("actor"))) if entry["via"] != "server" else None
+    if held is not None:
+        entry.setdefault("role_ids", held)
     rel = shard(entry, dep)
     store_for(dep).append(rel, json.dumps(entry, ensure_ascii=False))
     with contextlib.suppress(OSError):  # an archive that cannot be written leaves the shard, to be zipped next time
@@ -714,8 +720,23 @@ class AppendRequest:
 
 
 def head_blob(repo: Path, rel: str) -> str | None:
+    """The file's committed state: what it was before its first journal entry. A criterion joined through a server
+    has no commit: there it is the version last shared (REQ-000144)."""
     # ./ makes the path relative to `repo`, not the repository's top level
-    return git(repo, "rev-parse", "-q", "--verify", f"HEAD:./{rel}", check=False) or None
+    committed = git(repo, "rev-parse", "-q", "--verify", f"HEAD:./{rel}", check=False)
+    return committed or _shared_blob(repo, rel)
+
+
+def _shared_blob(repo: Path, rel: str) -> str | None:
+    """The version of `rel` this criterion last had from, or gave to, its server (`serve.ServeShare`'s record)."""
+    from catalyst.lock import state_dir
+
+    try:
+        files = json.loads((state_dir(repo) / "serve.json").read_text(encoding="utf-8")).get("files")
+    except (OSError, ValueError, AttributeError):
+        return None
+    sha = files.get(rel) if isinstance(files, dict) else None
+    return sha if isinstance(sha, str) and blob_exists(repo, sha) else None
 
 
 def restore_journaled(dep: Deployment, raws: list[str]) -> None:
@@ -896,6 +917,9 @@ def redact(dep: Deployment, shas: list[str], intent: list[str], actor: str, tier
                 for sha in (f.get("before"), f.get("after")):
                     if sha:
                         named.setdefault(sha, set()).add(str(f.get("path")))
+        for path, sides in ((entry or {}).get("versions") or {}).items():  # a merge's versions (REQ-000145)
+            for sha in filter(None, sides.values()):
+                named.setdefault(sha, set()).add(str(path))
     wanted = list(dict.fromkeys(shas))
     unknown = [s for s in wanted if s not in named]
     if unknown:
@@ -957,6 +981,7 @@ def verify(dep: Deployment) -> list[Issue]:
     issues: list[Issue] = []
     last: dict[str, tuple[str | None, str, bool]] = {}  # path -> (after, where, cli-written)
     seen: dict[str, set] = {}  # path -> every after recorded
+    first: dict[str, str | None] = {}  # path -> its state before its first entry
     prev_t: datetime.datetime | None = None
     pins: dict[Path, set[str]] = {}
 
@@ -1006,8 +1031,13 @@ def verify(dep: Deployment) -> list[Issue]:
             before, after = f.get("before"), f.get("after")
             path = entry_path(dep, entry, f)
             superseded = bool(f.get("superseded"))  # adopted history, outside the chain
+            if not superseded:
+                first.setdefault(path, before)
             if not superseded and path in last and last[path][0] != before:
-                if before is not None and before in seen[path]:
+                # the state before the first entry was never an `after`: two people who both started from it, each
+                # in a shard of their own, forked there (REQ-000144)
+                started = before == first[path] and last[path][1].rsplit(":", 1)[0] != n.rsplit(":", 1)[0]
+                if (before is not None and before in seen[path]) or started:
                     # both sides of a merge edited this file from the same
                     # earlier state: a fork, resolved by a later entry
                     issues.append(

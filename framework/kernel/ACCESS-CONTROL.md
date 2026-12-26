@@ -56,7 +56,7 @@ which `catalyst criterion protect` turns on (§4).
 | Contributor | everything | create and change the active modules' artifacts, `/create`, `/status`, `/adopt`, `/journal`, `/run-analysis` | `propose` |
 | Rule Steward | everything | approve rule changes and new domains, `/rule`, `/freeze`, `/migrate-definition`, `/run-analysis`, `/reconcile`, `/create`, `/status`, `/adopt`, `/journal` | `full` |
 | Release Manager | everything | `/sync-framework`, `/share`, `/reconcile`, `/status`, `/journal` | `full` |
-| Observer | everything | read the criterion, propose changes for others to make | `none` |
+| Observer | everything | read the criterion | `none` |
 | Admin | everything | `*` | `full` |
 | Criterion Admin | everything, in its criterion | `*`, in its criterion | `full` |
 
@@ -148,8 +148,10 @@ In a shared deployment (`rr-META-013`):
   decision beyond the signer's reconciliation level. Who holds a token is
   the server host's control (`catalyst serve token`); started with
   `--identity-issuer`, the server also accepts the provider's tokens, by
-  introspection, and lets a push add ledger lines for its own identity only.
-- **The AI never applies a merge.** A conflict stops `/share push`; a
+  introspection, lets a push add ledger lines for its own identity only, and
+  refuses an entry whose command none of the signer's grants allows.
+- **The AI never applies a merge.** Only content catalyst generates merges on
+  its own. A conflict in what people wrote stops `/share push`; a
   resolution the agent proposes waits as a `RECON-` case, and resolving it
   stays gated by the reconciliation level (§1, `catalyst reconcile`).
 

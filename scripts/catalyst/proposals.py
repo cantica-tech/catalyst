@@ -19,6 +19,7 @@ from catalyst.corpus import Artifact, Corpus
 from catalyst.deployment import Deployment
 
 TRIGGER = "proposal"
+CONFLICT = "merge-conflict"  # a case opened for a landing the shared branch conflicts with
 SUFFIX = ".proposed"
 RECONCILIATION = "RECON"
 OPEN = ("Open", "Under Review")
@@ -94,6 +95,70 @@ def _signer_label(dep: Deployment, signer: dict) -> tuple[str, str]:
     return f"{signer.get('name')} ({role or 'no role'})", level
 
 
+def case_text(
+    dep: Deployment, case_id: str, title: str, filename: str, fields: dict[str, str], description: str, revision: str
+) -> str:
+    """A new, open case from the latest template: its fields, its description and its first revision's row."""
+    from catalyst.edit import latest_template, set_field, set_or_add_field, slug
+
+    text = latest_template(dep, dep.etds[RECONCILIATION]).read_text(encoding="utf-8")
+    text = re.sub(r"^#\s+.*$", lambda _m: f"# `{case_id}` — {title}", text, count=1, flags=re.M)
+    text = set_field(text, "ID", f"`{case_id}`")
+    for name, value in {
+        "Name": f"`{slug(title)}`",
+        "Filename": f"`{filename}`",
+        "Workflow": "",
+        "Status": "Open",
+        "Opened": datetime.date.today().isoformat(),
+        "Resolved": "",
+        "Resolver": "",
+        **fields,
+    }.items():
+        text = set_or_add_field(text, name, value)
+    text = _section(text, "Description", description)
+    return re.sub(r"^\|\s*1\s*\|\s*\{\{proposer\}\}.*$", lambda _m: revision, text, count=1, flags=re.M)
+
+
+def conflict_case(
+    dep: Deployment, corpus: Corpus, rel: str, versions: tuple[str, str], signer: dict, proposer: str, why: str
+) -> tuple[str, dict[str, str]] | None:
+    """An open case for the criterion file `rel`, changed on the shared branch and in a landing (`versions`, their
+    blobs): its ID and the files to write (the case, its index), nothing written here. None when an open case for a
+    merge conflict already names it."""
+    from catalyst import indexes
+    from catalyst.edit import slug
+    from catalyst.ids import next_entity_id
+
+    etd = dep.etds[RECONCILIATION]
+    folder = dep.folder(etd)
+    if folder is None:
+        raise ProposalError("this deployment has no reconciliations folder")
+    entity = next((a.id for defs in corpus.artifacts.values() for a in defs if a.file == dep.root / rel), rel)
+    cases = corpus.by_prefix.get(RECONCILIATION, [])
+    for art in cases:
+        if is_open(art) and _clean(art.get("Trigger")) == CONFLICT and _clean(art.get("Entity")) == entity:
+            return None
+    case_id = next_entity_id(dep, corpus, RECONCILIATION, signer)
+    title = f"Two versions of {entity} to settle"
+    path = folder / f"{RECONCILIATION}-{case_id.split('-')[1]}-{slug(title)}.md"
+    who = str(signer.get("name"))
+    fields = {
+        "Entity": f"`{entity}`",
+        "Trigger": f"`{CONFLICT}`",
+        "Proposer": proposer,
+        "Baseline": f"`{versions[0]}` — `{rel}` on the shared branch",
+        "Proposed": f"`{versions[1]}` — `{rel}` as accepted by the server",
+        "Signed-off-by": who,
+    }
+    row = f"| 1 | {proposer} | {journal.now()} | `{versions[1]}` | The version waiting to land |"
+    text = case_text(dep, case_id, title, path.name, fields, why, row)
+    index = folder / f"{folder.name}.md"
+    listed = Artifact(case_id, RECONCILIATION, path, title, {"Status": "Open", **fields})
+    old = index.read_text(encoding="utf-8") if index.is_file() else ""
+    rows = indexes.render(old, etd.plural_name, [*cases, listed], etd)
+    return case_id, {path.relative_to(dep.root).as_posix(): text, index.relative_to(dep.root).as_posix(): rows}
+
+
 def propose(
     dep: Deployment,
     corpus: Corpus,
@@ -107,7 +172,7 @@ def propose(
     """Open a proposal: a case naming the entity and the base, the proposed
     content beside it; one journal entry, the entity's own file untouched."""
     from catalyst import views
-    from catalyst.edit import Result, _finish, latest_template, set_field, set_or_add_field, slug
+    from catalyst.edit import Result, _finish, slug
     from catalyst.ids import next_entity_id
 
     found = views.resolve(corpus, item_id)
@@ -145,36 +210,23 @@ def propose(
     proposed.write_text(content, encoding="utf-8")
     blob = _hash(dep, proposed)
     stamp = journal.now()
-    text = latest_template(dep, etd).read_text(encoding="utf-8")
-    text = re.sub(r"^#\s+.*$", f"# `{case_id}` — {what}", text, count=1, flags=re.M)
     who = str(signer.get("name"))
-    for field_name, value in {
-        "ID": f"`{case_id}`",
-        "Name": f"`{name}`",
-        "Filename": f"`{path.name}`",
-        "Entity": f"`{found}`",
-        "Workflow": "",
-        "Trigger": f"`{TRIGGER}`",
-        "Status": "Open",
-        "Proposer": label,
-        "Baseline": f"`{base}` — `{rel}` when the proposal was made",
-        "Proposed": f"`{blob}` — `{proposed.relative_to(dep.root).as_posix()}`",
-        "Opened": datetime.date.today().isoformat(),
-        "Resolved": "",
-        "Resolver": "",
-        "Signed-off-by": who,
-    }.items():
-        text = set_or_add_field(text, field_name, value) if field_name != "ID" else set_field(text, field_name, value)
     why = "; ".join(intent or []) or what
-    text = _section(
-        text, "Description", f"{why}\n\nThe proposed content of `{rel}` is `{proposed.name}`, beside this case."
-    )
-    text = re.sub(
-        r"^\|\s*1\s*\|\s*\{\{proposer\}\}.*$",
+    text = case_text(
+        dep,
+        case_id,
+        what,
+        path.name,
+        {
+            "Entity": f"`{found}`",
+            "Trigger": f"`{TRIGGER}`",
+            "Proposer": label,
+            "Baseline": f"`{base}` — `{rel}` when the proposal was made",
+            "Proposed": f"`{blob}` — `{proposed.relative_to(dep.root).as_posix()}`",
+            "Signed-off-by": who,
+        },
+        f"{why}\n\nThe proposed content of `{rel}` is `{proposed.name}`, beside this case.",
         f"| 1 | {who} | {stamp} | `{blob}` | Initial proposal |",
-        text,
-        count=1,
-        flags=re.M,
     )
     path.write_text(text, encoding="utf-8")
     _finish(

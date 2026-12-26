@@ -127,8 +127,8 @@ two ever disagree. Examples use the fictional module entity type `ITEM`
 - **Ledger.** The agent's written checklist for a long task, in
   the criterion's `.ledger/<task>.todo.md`, read before and ticked after each
   unit of work, so the procedure is not carried in memory (`BOOTSTRAP.md` §3).
-- **Local-only vs shared (repoed).** A *local-only* deployment's criterion
-  exists on one machine, in catalyst's home. A *shared* one (`repoed: true`)
+- **Local-only vs shared.** A *local-only* deployment's criterion
+  exists on one machine, in catalyst's home. A *shared* one
   is also a criterion repository, cloned into each machine's catalyst home,
   and its changes land through pull requests (`catalyst criterion push`), or
   through a `catalyst serve` server (INV-18).

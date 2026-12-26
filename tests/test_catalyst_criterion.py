@@ -6,6 +6,7 @@ and a sync that never loses local work."""
 from __future__ import annotations
 
 import json
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -13,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from catalyst import criterion as cr, journal as j
+from catalyst.__main__ import main
 from catalyst.corpus import load_corpus
 from catalyst.deployment import load
 from catalyst.ids import next_entity_id
@@ -132,7 +134,7 @@ def test_create_publishes_and_makes_a_submodule(world):
     assert cr.is_submodule(ada)
     assert (ada / ".criterion").is_dir() and not (ada / ".criterion").is_symlink()
     pointer = json.loads((ada / "app.catalyst").read_text(encoding="utf-8"))
-    assert pointer["repoed"] is True and pointer["criterion_branch"] == "criterion"
+    assert "repoed" not in pointer and pointer["criterion_branch"] == "criterion"
     attrs = (ada / ".criterion" / ".gitattributes").read_text(encoding="utf-8")
     assert "development/journal.jsonl merge=union" in attrs and "items/items.md merge=union" in attrs
     assert (ada / ".criterion" / cr.CI_WORKFLOW).is_file()
@@ -216,6 +218,58 @@ def test_a_real_conflict_stops_the_push(world):
     assert not (Path(git(wc, "rev-parse", "--git-dir")) / "rebase-merge").exists()
     assert "Done by bob" in git(wc, "show", "HEAD:items/ITEM-000001-first-item.md")
     assert git(wc, "ls-remote", "--heads", "origin", "bob/*") == ""
+
+
+def test_the_documented_way_to_withdraw_an_edit_publishes(world, monkeypatch):
+    """The commands CLI.md gives after a push that stopped, run as they are written there."""
+    kernel = Path(__file__).resolve().parents[1] / "framework" / "kernel"
+    item, item_id = "items/ITEM-000001-first-item.md", f"ITEM-000001-{USERID}"
+    for who in ("ada", "bob"):
+        f = world[who] / ".criterion" / item
+        f.write_text(f.read_text(encoding="utf-8").replace("Text.", f"Text by {who}."), encoding="utf-8")
+        say = ("--command", "chore", "--action", "update", "--artifact", item_id, "--tier", "chore")
+        args = ("journal", "append", *say, "--intent", "an edit by hand", "--file", str(f), "--as", who)
+        assert main(["--project", str(world[who]), *args]) == 0
+    merge_topic(world, push(world, "ada", "hers").branch)
+    with pytest.raises(cr.CriterionConflict):
+        push(world, "bob", "his")
+    text = (kernel / "CLI.md").read_text(encoding="utf-8").split("**To withdraw a conflicting edit**")[1]
+    by_hand, then = (block.split("```")[0].replace("\\\n", " ") for block in text.split("```sh\n")[1:3])
+    names = {
+        "<file>": item,
+        "<copy>": (world["tmp"] / "mine.md").as_posix(),
+        "<shared>": "criterion",
+        "<ID>": item_id,
+        "<why>": "withdrawn for the shared version",
+        "<message>": "withdrawn",
+    }
+
+    def words(line: str) -> list[str]:
+        for name, value in names.items():
+            line = line.replace(name, value)
+        return shlex.split(line, comments=True)
+
+    monkeypatch.setenv("GIT_EDITOR", "true")
+    codes = [subprocess.run(words(line), cwd=world["bob"] / ".criterion").returncode for line in by_hand.splitlines()]
+    assert codes == [0, 1, 0, 0, 0]  # the rebase stops, as said
+    templates = world["bob"] / ".criterion" / "reconciliations" / "templates"
+    write(
+        templates / "TEMPLATE-RECONCILIATION-v1.md",
+        (kernel / "templates" / "reconciliation.template.md").read_text(encoding="utf-8"),
+    )
+    roles = {"roles": [{"name": "Admin", "actions": [], "reconciliation": "full"}]}  # Bob may propose
+    write(world["bob"] / ".criterion" / "IAM" / "roles" / "roles.json", json.dumps(roles))
+    monkeypatch.chdir(world["bob"])
+    journal_it, propose, publish = (words(line)[1:] for line in then.splitlines())
+    assert main([*journal_it, "--as", "bob"]) == 0
+    assert main([*propose, "--as", "bob"]) == 0
+    assert publish[:2] == ["share", "push"]
+    errors = lambda dep: "\n".join(str(i) for i in j.verify(dep) if i.level == "error" and j.WC in i.message)
+    done = push(world, "bob", "withdrawn", checker=errors)
+    root = world["bob"] / ".criterion"
+    assert done.commits and "Text by ada." in (root / item).read_text(encoding="utf-8")
+    (proposed,) = (root / "reconciliations").glob("RECON-*.proposed")
+    assert "Text by bob." in proposed.read_text(encoding="utf-8")
 
 
 def test_failing_check_blocks_the_push(world):
@@ -501,7 +555,7 @@ def test_create_without_a_url_stays_local(solo):
     assert cr.remote_url(agent) is None and not cr.dirty(agent)
     assert (agent / ".gitattributes").is_file() and (agent / cr.CI_WORKFLOW).is_file()
     pointer = json.loads(next(project.glob("*.catalyst")).read_text(encoding="utf-8"))
-    assert pointer["criterion_branch"] == "shared" and not pointer.get("repoed")
+    assert pointer["criterion_branch"] == "shared" and not pointer.get("catalyst_repo_url")
     assert next(project.glob("*.catalyst")).name in git(project, "diff", "--cached", "--name-only")
     st = cr.status(load(project))
     assert (st.mode, st.remote, st.branch) == ("local", None, "shared")
@@ -544,7 +598,7 @@ def test_join_asks_for_the_url_when_the_product_has_no_submodule(solo):
     assert cr.is_submodule(bob)
     assert git(bob / ".criterion", "symbolic-ref", "--short", "HEAD") == "criterion"
     pointer = json.loads(next(bob.glob("*.catalyst")).read_text(encoding="utf-8"))
-    assert pointer["repoed"] is True and pointer["catalyst_repo_url"] == str(solo["remote"])
+    assert "repoed" not in pointer and pointer["catalyst_repo_url"] == str(solo["remote"])
     staged = git(bob, "diff", "--cached", "--name-only").split()
     assert ".gitmodules" in staged and ".criterion" in staged
     assert "/.criterion" not in (bob / ".gitignore").read_text(encoding="utf-8")

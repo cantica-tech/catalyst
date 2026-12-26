@@ -21,7 +21,7 @@ def test_catalyst_toml_round_trips_and_wins_over_a_legacy_pointer(tmp_path):
     data = {
         "project_name": "app",
         "kernel_version": "0.48.0",
-        "repoed": False,
+        "strict_journal": False,
         "targets": ["a", "b"],
         "note": 'quotes " and \\ and é',
     }

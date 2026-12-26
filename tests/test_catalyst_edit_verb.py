@@ -7,12 +7,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from catalyst import edit
 from catalyst.__main__ import main
 from catalyst.corpus import load_corpus
 from catalyst.deployment import load
 from catalyst_fixtures import journal_entries
-from test_catalyst_proposals import ITEM, project  # noqa: F401 (the fixture)
+from test_catalyst_proposals import ITEM, RULE, project  # noqa: F401 (the fixture)
 
 
 def _item_file(project):  # noqa: F811
@@ -87,3 +89,14 @@ def test_an_edit_must_change_something(project, capsys):  # noqa: F811
     capsys.readouterr()
     assert main(["edit", ITEM, "--section", "Description=Same.", "--as", "ada"]) == 1
     assert "already reads so" in capsys.readouterr().err
+
+
+def test_a_rule_is_not_edited_and_the_refusal_says_how_a_rule_changes(project, capsys):  # noqa: F811
+    """BUG-000073: edit's help named rule IDs, then refused them as unknown artifacts."""
+    assert main(["edit", RULE, "--section", "Rule=Stricter.", "--as", "ada"]) == 1
+    err = capsys.readouterr().err
+    assert f"'{RULE}' is a rule, not an entity" in err and "/rule amend" in err
+    with pytest.raises(SystemExit):
+        main(["edit", "--help"])
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "an entity ID" in help_text and "an entity or rule ID" not in help_text

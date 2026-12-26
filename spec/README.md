@@ -26,6 +26,8 @@ against its schema, with the checker in `tests/schema_check.py`.
 | `identity-status.schema.json` | `catalyst identity status --json` | — (a user's own login) |
 | `landing-init.schema.json` | `catalyst landing init --json` | — (an admin's choice) |
 | `landing-show.schema.json` | `catalyst landing show --json` | — |
+| `merge-report.schema.json` | `catalyst merge report --json` | — |
+| `merge-table.schema.json` | `catalyst merge table --json` | — |
 | `try.schema.json` | `catalyst try <verb …> --json` | — (the host runs it, design 27) |
 | `gate.schema.json` | `catalyst gate [<range>] --json` | — (CI runs it as a required check) |
 | `gate-rules.schema.json` | `catalyst gate --rules --json` | — |

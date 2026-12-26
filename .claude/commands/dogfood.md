@@ -19,7 +19,9 @@ verifying catalyst's own rules against catalyst's own actual state.
    guessing a mode.
 2. Run `scripts/check_deployment.py`/`scripts/check_command_parity.py`
    and the pytest suite against catalyst's criterion (`catalyst where`) — the structural half of
-   `/check-rules`. Always runs, regardless of `$ARGUMENTS`.
+   `/check-rules` — and `scripts/check_kernel_purity.py --rules <criterion>`, which checks
+   the kernel's rule documents for a module's names and roles (INV-30, fw-IDENTITY-000020).
+   Always runs, regardless of `$ARGUMENTS`.
 3. **Only when `recreate` was given** — the recreation drift check
    (`docs/dogfood.md`): spawn the isolated agent, get its
    report, then compare it yourself against the criterion's

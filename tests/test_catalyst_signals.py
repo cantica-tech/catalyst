@@ -213,6 +213,62 @@ def test_warnings_and_breaks_wait_for_a_holder_of_the_rule_grant_who_settles_the
     assert "commit-warning" not in kinds(["cmd:rule"])
 
 
+def _journal_then_commit(project, name, text, message):
+    """The ordinary path: the change journaled first, then committed through the hook."""
+    from catalyst import journal
+
+    write(project / name, text)
+    journal.append(
+        load(project),
+        journal.AppendRequest(
+            command="/create",
+            action="update",
+            artifact="work",
+            targets=[],
+            intent=["journaled as it was made"],
+            files=[str(project / name)],
+            actor="ada",
+            tier="chore",
+        ),
+    )
+    return _commit_by_hand(project, name, text, message)
+
+
+def test_the_monitor_records_the_signals_of_a_commit_journaled_before_it_was_made(project, capsys):
+    """BUG-000070: a commit whose changes were journaled first is never onboarded, so its warnings and breaks were
+    message text only: no inbox listed them (fw-STRUCTURE-000036, amended)."""
+    project, _ = project
+    sha, written = _journal_then_commit(project, "src/g.py", "g = 7\n", "Work on ITEM-000999\n")
+    assert "Catalyst-Warning: 0 [ITEM-000999]" in written
+    quiet, _ = _journal_then_commit(project, "src/h.py", "h = 8\n", "Tidy\n")  # a note only: nothing waits
+    adopted = len([e for e in journal_entries(project / ".criterion") if e.get("command") == "/adopt"])
+    assert main(["--project", str(project), "monitor", "--branch", _branch(project), "--json"]) == 0
+    done = json.loads(capsys.readouterr().out)
+    assert schema_check.problems(done, schema_check.load("monitor")) == []
+    assert [(d["commit"], d["entries"]) for d in done] == [(sha, 0)]
+    assert [s["kind"] for s in done[0]["signals"]] == ["warning"]
+    entries = journal_entries(project / ".criterion")
+    assert len([e for e in entries if e.get("command") == "/adopt"]) == adopted  # its files are not onboarded again
+    assert [e["commit"] for e in entries if e.get("action") == "signal"] == [sha]
+    assert quiet not in {w.commit for w in signals.waiting(load(project))}
+    dep = load(project)
+    items = inbox.inbox(dep, load_corpus(dep), ["cmd:rule"])["items"]
+    assert "commit-warning" in [i["kind"] for i in items]
+    assert main(["--project", str(project), "signal", "list"]) == 0
+    assert sha[:10] in capsys.readouterr().out
+    assert main(["--project", str(project), "monitor", "--branch", _branch(project)]) == 0  # recorded once
+    assert "nothing to onboard" in capsys.readouterr().out
+    assert len([e for e in journal_entries(project / ".criterion") if e.get("action") == "signal"]) == 1
+
+
+def test_the_monitor_says_which_commits_it_only_recorded_and_reviews_only_those_it_onboarded(project, capsys):
+    project, _ = project
+    sha, _ = _journal_then_commit(project, "src/i.py", "i = 9\n", "Work on ITEM-000999\n")
+    assert main(["--project", str(project), "monitor", "--branch", _branch(project), "--review"]) == 0
+    out = capsys.readouterr().out
+    assert f"recorded the signals of {sha[:10]}" in out and "reviewed" not in out
+
+
 # --- phase 2: the agent review ----------------------------------------------------------------------------------
 def _journal_with_rule(project, path):
     """A journal entry that changed `path` serving the fixture's rule: the file's history names the rule."""
