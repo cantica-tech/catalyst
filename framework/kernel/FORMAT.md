@@ -58,24 +58,8 @@ codes are listed in `CLI.md`.
 
 `catalyst.toml` at the product repository's root, committed: the only
 catalyst file a project holds (INV-6, law L5). The directory holding it is
-the **project root**. It never holds a path. It has two layouts, which
-read the same; the first is what `catalyst init` writes, flat
-`key = value` lines:
-
-```toml
-project_name = "shop"
-format = "1.0-rc"
-kernel_version = "0.52.0"
-module = "example-process"
-agent = "claude-code"
-created_by = "Ada Lovelace"
-created = "2026-09-28"
-updated = "2026-09-28"
-journal_since = "4f1c2a9e0b7d3c5e8a6f9b2d1c0e7a3b5d8f6c4e"
-```
-
-The second has one section per subject (fw-STRUCTURE-000042). Its
-`[project]` section is what tells it from the first, never `format`:
+the **project root**. It never holds a path. It has one section per
+subject (fw-STRUCTURE-000042):
 
 ```toml
 format = "1.0-rc"
@@ -87,7 +71,7 @@ created_by = "Ada Lovelace"
 updated = "2026-09-28"
 
 [catalyst]
-kernel = "0.52.0"
+kernel = "0.140.0"
 module = "example-process"
 agent = "claude-code"
 
@@ -99,11 +83,25 @@ branch = "criterion"
 since = "4f1c2a9e0b7d3c5e8a6f9b2d1c0e7a3b5d8f6c4e"
 ```
 
+**The flat layout.** A project made before kernel 0.140 has the same values
+as `key = value` lines, and both layouts read the same. The `[project]`
+section is what tells them apart, never `format`:
+
+```toml
+project_name = "shop"
+format = "1.0-rc"
+kernel_version = "0.139.0"
+module = "example-process"
+```
+
+The documents name a key by its flat name; the table below gives its place
+in sections.
+
 A command that changes the file keeps its layout, and every key and table
-it does not know; comments are not kept. A catalyst before this layout
-finds no project in a sectioned file: do not convert one while such a
-catalyst, or another tool that reads only the flat keys, still opens the
-project.
+it does not know; comments are not kept. `catalyst migrate --apply
+--sections` writes a flat file in sections, only when asked. A catalyst
+before 0.139.0, or another tool that reads only the flat keys, finds no
+project in a sectioned file: update every one that opens the project first.
 
 **Legacy.** A deployment made before kernel 0.48 has `<app-name>.catalyst`
 instead — one JSON object with the same keys — read for one minor and

@@ -23,6 +23,7 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from catalyst.deployment import Deployment
@@ -152,9 +153,19 @@ def commit_changes(dep: Deployment, sha: str) -> list[tuple[str, str]]:
     return governed(dep, _name_status(raw))
 
 
-def findings(dep: Deployment, corpus, message: str, changes: list[tuple[str, str]]) -> list[Signal]:
+def findings(
+    dep: Deployment,
+    corpus,
+    message: str,
+    changes: list[tuple[str, str]],
+    moment: datetime | None = None,
+    status_at=None,
+) -> list[Signal]:
     """The deterministic review of a change and its message: the note, a cited ID resolving to nothing (a warning),
-    a cited artifact in a state a block rule of the pull-request gate forbids (a break)."""
+    a cited artifact in a state a block rule of the pull-request gate forbids (a break). A commit made earlier is
+    judged as the gate judges it, by each cited artifact's Status at `moment` (its date, read through `status_at`, a
+    `pr_gates.StatusAt`); without them, by the Status now, as the commit hook does for the commit being made
+    (BUG-000108)."""
     from catalyst import pr_gates
     from catalyst.trace import cited, resolves
 
@@ -168,7 +179,7 @@ def findings(dep: Deployment, corpus, message: str, changes: list[tuple[str, str
         if not resolves(corpus, token, all_ids):
             out.append(Signal("warning", "is cited, but resolves to nothing in this deployment", token))
     blocks = [r for r in pr_gates.rules(dep).block if r.check == "cited-state"]
-    for rule_id, why in pr_gates.breaches(dep, corpus, text, blocks):
+    for rule_id, why in pr_gates.breaches(dep, corpus, text, blocks, moment, status_at):
         out.append(Signal("break", why, rule_id))
     return out
 
@@ -239,6 +250,13 @@ def pending(dep: Deployment, rev: str = "HEAD") -> list:
     return sorted(unrecorded.since_baseline(dep, rev), key=lambda c: c.time)
 
 
+def _committed(dep: Deployment, sha: str) -> datetime | None:
+    """Commit `sha`'s committer date, as `catalyst gate` reads it (`pr_gates._commit_dates`); None when git gives none."""
+    from catalyst.pr_gates import _when
+
+    return _when(_git(dep.project_root, "log", "-1", "--format=%cI", sha).strip() or None)
+
+
 def message_of(dep: Deployment, sha: str) -> str:
     return _git(dep.project_root, "log", "-1", "--format=%B", sha)
 
@@ -257,10 +275,17 @@ def monitor(dep: Deployment, corpus, branch: str, as_user: str | None = None, fe
         raise journal.JournalError(why)
     rev = branch_rev(dep, branch, fetch)
     done = []
+    status_at = None  # read from the journal once, for the first commit that needs it
     for commit in pending(dep, rev):
         message = message_of(dep, commit.sha)
         carried = parse(message)
-        found = findings(dep, corpus, message, commit_changes(dep, commit.sha))
+        # judged as of when it was made, as the pull-request gate judges it: a step done after it is no break (BUG-000108)
+        moment = _committed(dep, commit.sha)
+        if moment is not None and status_at is None:
+            from catalyst.pr_gates import StatusAt
+
+            status_at = StatusAt(dep)
+        found = findings(dep, corpus, message, commit_changes(dep, commit.sha), moment, status_at)
         signals = carried + [f for f in found if f.kind != "note" and f not in carried]
         if not any(s.kind == "note" for s in signals):
             signals.insert(0, Signal("note", "onboarded by the monitor: the commit carried no note"))

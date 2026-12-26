@@ -47,7 +47,8 @@ guide is the judgment it leaves to the agent. Work it from
    policy (design 33): recommend `standard`, run `catalyst landing init
    --policy <chosen>`; its entry is the Admin's assent.
 7. **Landing page.** Extend the root `README.md` stub with the project's
-   rule and workflow structure, linking each folder's `README.md`.
+   rule and workflow structure, linking each folder's `README.md`;
+   journal the edit (`catalyst journal append`).
 8. **First content**, on the path that fits: greenfield (§3) or retrofit
    (§4). The active module's meta-rules say which starter artifacts to
    create; tie each to concrete screens, flows or components. Allocate

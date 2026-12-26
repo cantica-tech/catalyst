@@ -19,7 +19,7 @@ is read or changed. The last section removes it all.
 
 You need:
 
-- `python3` 3.11 or later, [uv](https://docs.astral.sh/uv/), `git` (with
+- `python3` 3.13 or later, [uv](https://docs.astral.sh/uv/), `git` (with
   `git config user.name` and `user.email` set) and Docker;
 - three checkouts: catalyst, with its CLI built into `dist/catalyst.pyz`;
   the process module the trial uses, `catalyst-software-engineering`

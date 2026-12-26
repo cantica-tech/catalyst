@@ -95,6 +95,8 @@ class Team:
     def _share(self, project: Path) -> None:
         """Paul opens the requirements and shares the criterion; the others join it."""
         self.at["paul"] = project
+        for rel in ("IAM/identity.json", RULE_DOC, "rules/domains/domains.md"):  # `_install` wrote them by hand
+            self.journal("paul", load(project).root / rel, "the rehearsal's rules")
         for name in ("a", "b1", "b2", "d", "f"):
             fields = ("--field", f"Targets={RULES[0]}", "--field", "Domain=AUTH")
             fields += ("--command", "/create-req", "--tier", "feature")

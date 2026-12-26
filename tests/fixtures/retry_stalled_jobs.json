@@ -2,7 +2,7 @@
   "total_count": 6,
   "jobs": [
     {
-      "name": "pytest (windows-latest, Python 3.11)",
+      "name": "pytest (windows-latest, Python 3.15)",
       "status": "completed",
       "conclusion": "success",
       "labels": [
@@ -10,7 +10,7 @@
       ]
     },
     {
-      "name": "pytest (macos-latest, Python 3.11)",
+      "name": "pytest (macos-latest, Python 3.15)",
       "status": "completed",
       "conclusion": "cancelled",
       "labels": [
@@ -18,7 +18,7 @@
       ]
     },
     {
-      "name": "pytest (ubuntu-latest, Python 3.11)",
+      "name": "pytest (ubuntu-latest, Python 3.15)",
       "status": "completed",
       "conclusion": "success",
       "labels": [

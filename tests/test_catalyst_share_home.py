@@ -13,7 +13,7 @@ from catalyst.deployment import load
 from catalyst_fixtures import make_project
 from test_catalyst_criterion import allow_file_submodules, git  # noqa: F401  (fixture)
 
-pytestmark = pytest.mark.skipif(sys.version_info < (3, 11), reason="catalyst.toml needs Python 3.11+")
+pytestmark = pytest.mark.skipif(sys.version_info < (3, 13), reason="catalyst.toml needs Python 3.13+")
 
 
 @pytest.fixture

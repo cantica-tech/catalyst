@@ -6,6 +6,33 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.140.0 — 2026-12-26
+
+- Fixed: `catalyst init` journals every file it installs, the install ledger aside, so `catalyst check` reports a hand
+  edit to any of them (BUG-000107, STEP-000228). It journaled five, and an edit to another went unnoticed until a
+  command first wrote that file. Upgrading a criterion installed before this release: run `catalyst migrate --apply`
+  once; its new `journal` step records the first state of the files its journal does not name (STEP-000232). A file
+  changed or added by hand is listed for a person instead.
+- Fixed: `catalyst monitor` judges a cited artifact by its Status when the commit was made, as the pull-request gate
+  does; it judged it as it is when the monitor runs, so a commit made while its step was open got a false
+  `no-finished-artifact` break once the step was done (BUG-000108, STEP-000231, fw-STRUCTURE-000036). The commit hook
+  still judges the commit being made by the Status now.
+- Changed: `catalyst init`, and `catalyst move --to-home`, write `catalyst.toml` in sections (REQ-000143, STEP-000230,
+  fw-STRUCTURE-000042). A catalyst before 0.139.0, and a tool that reads only the flat keys, finds no project in such a
+  file. A flat file still reads the same and is still written flat.
+- New: `catalyst migrate --apply --sections` writes a flat `catalyst.toml` in sections, journaled and not committed.
+  Only when asked: `catalyst migrate` offers it, and a plain `--apply` leaves the file flat. A file that contradicts
+  itself is reported and left as it is (REQ-000143, FR-000614; migration `0.140.0/catalyst-toml-in-sections.md`).
+- New: `catalyst migrate --keep <file>[:<n>,…]` keeps as written a line naming `.criterion` that a person means, such
+  as a pattern a check must match: recorded by its text in `modules/declined.json` (`references`) and journaled, it is
+  no longer listed or rewritten by `--apply` while the line is unchanged; every other path under `.criterion/` is still
+  rewritten (BUG-000106, STEP-000227, fw-STRUCTURE-000037). `--apply` rewrote every one.
+- Changed: catalyst needs Python 3.13 or later (3.11 before); a machine or a criterion's CI on an older one must
+  upgrade first. With `uv`, a criterion's runtime brings its own Python, now always 3.13. 3.15 is optional: allowed,
+  and tested in a CI run of its own that never blocks.
+- Changed: the gate workflow catalyst writes into a criterion's repository runs on Python 3.13. One it already wrote is
+  rewritten by the next `catalyst criterion push`.
+
 ## 0.139.0 — 2026-12-26
 
 - `catalyst.toml` may have one section per subject (REQ-000143, ADR-000052, fw-STRUCTURE-000042), beside the flat

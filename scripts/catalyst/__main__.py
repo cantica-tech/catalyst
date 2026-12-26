@@ -1266,7 +1266,9 @@ def _sync_run(args, dep, src, plan_only: bool) -> int:
         sys.stdout.write(sync.render(p, applied=True))
         if runtime:
             print(f"    update  runtime    .criterion/.venv  (catalyst {runtime})")
-        print("Next: the migrations' judgment steps above, a DEPLOYMENT.md history line, then `catalyst check`.")
+        print(
+            "Next: the migrations' judgment steps above, a DEPLOYMENT.md history line (journaled), then `catalyst check`."
+        )
     if runtime_note:
         print(f"catalyst: {runtime_note}", file=sys.stderr)
     return 0
@@ -1335,7 +1337,7 @@ def _module_command(args, dep) -> int:
         else:
             where = f" from {done['source']}" if done["source"] else ""
             print(f"installed module {done['id']} {done['version']}{where} ({done['files']} file(s), journaled)")
-            print("Next: a DEPLOYMENT.md history line, then `catalyst check`.")
+            print("Next: a DEPLOYMENT.md history line (journaled), then `catalyst check`.")
         return 0
     if args.module_command == "available":
         try:
@@ -2022,8 +2024,11 @@ def cmd_migrate(args) -> int:
     if project is None:
         print(f"catalyst: no catalyst.toml (or legacy *.catalyst pointer) at or above {start}", file=sys.stderr)
         return EXIT_NO_DEPLOYMENT
-    if args.decline and args.apply:
-        print("catalyst: --decline and --apply are separate runs", file=sys.stderr)
+    if sum(bool(x) for x in (args.decline, args.apply, args.keep)) > 1:
+        print("catalyst: --decline, --keep and --apply are separate runs", file=sys.stderr)
+        return 1
+    if args.sections and not args.apply:
+        print("catalyst: --sections goes with --apply", file=sys.stderr)
         return 1
     # no --kernel: this checkout's, else the one this catalyst.pyz carries, as `init` finds it (BUG-000074)
     bundled = tempfile.TemporaryDirectory(prefix="catalyst-kernel-")
@@ -2048,6 +2053,9 @@ def cmd_migrate(args) -> int:
             if args.decline:
                 done = migrate.decline(project, kdir, signer_name(), args.intent or [], set(args.decline))
                 p = migrate.plan(project, kdir, args.since)
+            elif args.keep:
+                done = migrate.keep(project, signer_name(), args.intent or [], set(args.keep))
+                p = migrate.plan(project, kdir, args.since)
             elif not args.apply:
                 p = migrate.plan(project, kdir, args.since)
                 done: list[str] = []
@@ -2061,6 +2069,7 @@ def cmd_migrate(args) -> int:
                     runtime=not args.no_runtime,
                     templates=set(args.template or []),
                     since=args.since,
+                    sections=args.sections,
                 )
     except (migrate.MigrateError, IdError, JournalError, OSError) as exc:
         print(f"catalyst: {exc}", file=sys.stderr)
@@ -3761,7 +3770,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--name",
         required=True,
-        help="the project's name: catalyst.toml's project_name, its criterion $HOME/.catalyst/projects/<name>/criterion",
+        help="the project's name: catalyst.toml's [project] name, its criterion $HOME/.catalyst/projects/<name>/criterion",
     )
     p.add_argument(
         "--module", help="the active process module id (no default: without it, init lists the modules it finds)"
@@ -4648,7 +4657,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "migrate",
         help=(
-            "what this deployment is behind on (legacy layout, templates, .criterion paths, judgment steps); "
+            "what this deployment is behind on (legacy layout, unjournaled files, templates, .criterion paths, "
+            "a flat catalyst.toml, judgment steps); "
             "--apply takes the mechanical part"
         ),
     )
@@ -4666,11 +4676,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="with --apply: also add this module type's new template (its prefix or template name, or `all`)",
     )
     p.add_argument(
+        "--sections",
+        action="store_true",
+        help="with --apply: also write a flat catalyst.toml in sections, not committed; only once every catalyst "
+        "(0.139.0 or later) and tool that opens the project reads them (REQ-000143)",
+    )
+    p.add_argument(
         "--decline",
         action="append",
         metavar="TYPE",
         help="record that you do not want this module type's new template (its prefix or name, or `all`), journaled; "
         "it is no longer offered until the module ships a different one",
+    )
+    p.add_argument(
+        "--keep",
+        action="append",
+        metavar="FILE[:N,...]",
+        help="keep as written the lines of this criterion file (relative to the criterion) that name `.criterion`, "
+        "all or the numbered ones, journaled: no longer listed or rewritten while the line is unchanged (BUG-000106)",
     )
     p.add_argument("--since", metavar="VERSION", help="list the judgment steps of every migration after this kernel")
     p.add_argument("--no-runtime", action="store_true", help="when moving: do not fill the criterion's .venv now")
