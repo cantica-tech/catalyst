@@ -10,8 +10,9 @@ messages.
 
 - Fixed: `catalyst init` journals every file it installs, the install ledger aside, so `catalyst check` reports a hand
   edit to any of them (BUG-000107, STEP-000228). It journaled five, and an edit to another went unnoticed until a
-  command first wrote that file. A criterion installed before this release keeps the gap for the files its journal does
-  not name.
+  command first wrote that file. Upgrading a criterion
+  installed before this release: run `catalyst migrate --apply` once; its new `journal` step records the first state
+  of the files its journal does not name (STEP-000232). A file changed or added by hand is listed for a person instead.
 - Fixed: `catalyst monitor` judges a cited artifact by its Status when the commit was made, as the pull-request gate
   does; it judged it as it is when the monitor runs, so a commit made while its step was open got a false
   `no-finished-artifact` break once the step was done (BUG-000108, STEP-000231, fw-STRUCTURE-000036). The commit hook

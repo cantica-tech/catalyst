@@ -482,6 +482,102 @@ def test_a_path_rewritten_back_to_what_the_journal_holds_is_recorded(tmp_path):
     assert ".criterion/notes/layout.md" not in journal.unjournaled(load(project))
 
 
+OLD_INSTALL = (
+    "catalyst.toml",
+    "CODE-OF-CONDUCT.md",
+    "rules/Rules-of-Rules.md",
+    "IAM/identity.json",
+    "IAM/signers.jsonl",
+)
+
+
+def _installed_before_0_140(tmp_path) -> tuple[Path, Path]:
+    """A deployment whose install journaled five files, as before BUG-000107, all of it committed; and its root."""
+    project = _home(tmp_path)
+    root = load(project).root
+    (shard,) = (root / "development" / "journal").rglob("*.jsonl")
+    entries = [json.loads(line) for line in shard.read_text(encoding="utf-8").splitlines()]
+    entries[0]["files"] = [f for f in entries[0]["files"] if f["path"].removeprefix(".criterion/") in OLD_INSTALL]
+    assert entries[0]["command"] == "catalyst init" and entries[0]["files"]
+    shard.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries), encoding="utf-8")
+    _commit(root, "as an older catalyst left it")
+    return project, root
+
+
+def _commit(root: Path, why: str) -> None:
+    """Commit all of a criterion's working copy."""
+    who = ["-c", "user.name=x", "-c", "user.email=x@example.com"]
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(root), *who, "commit", "-qm", why], check=True)
+
+
+def _about_the_journal(project: Path) -> list[migrate.Step]:
+    return [s for s in migrate.plan(project, None).steps if s.target == "development/journal"]
+
+
+def test_the_files_an_older_install_did_not_journal_are_recorded_once(tmp_path):
+    """BUG-000107: from then on, `check` reports a hand edit to any of them."""
+    project, root = _installed_before_0_140(tmp_path)
+    doc = root / "rules" / "business-rules.md"
+    (step,) = _about_the_journal(project)
+    assert (step.kind, step.auto) == ("journal", True)
+    before, done = migrate.apply(project, None, "ada", [])
+    assert [s.taken for s in before.steps if s.kind == "journal"] == [True]
+    assert any("the journal did not name" in d for d in done)
+    entry = journal_entries(root)[-1]
+    assert (entry["command"], entry["artifact"], entry["tier"]) == ("catalyst migrate", migrate.FIRST_RECORD, "chore")
+    assert all(f["before"] == f["after"] for f in entry["files"])
+    tracked = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True, check=True
+    ).stdout.split("\0")
+    named = {p.removeprefix(".criterion/") for p in journal.last_after(load(project))}
+    assert [p for p in tracked if p and p not in named and not p.startswith((".ledger/", "development/journal/"))] == []
+    count = len(journal_entries(root))
+    assert _about_the_journal(project) == [] and migrate.apply(project, None, "ada", [])[1] == []
+    assert len(journal_entries(root)) == count
+    assert [i for i in journal.verify(load(project)) if i.level == "error"] == []
+    doc.write_text(doc.read_text(encoding="utf-8") + "\nby hand\n", encoding="utf-8")
+    assert journal.unjournaled(load(project)) == [f".criterion/rules/{doc.name}"]
+
+
+def test_a_hand_edit_an_older_install_s_journal_missed_is_left_to_a_person(tmp_path):
+    """Recording an edited, a removed or an added file would hide who made the change."""
+    project, root = _installed_before_0_140(tmp_path)
+    doc = root / "rules" / "business-rules.md"
+    doc.write_text(doc.read_text(encoding="utf-8") + "\nby hand\n", encoding="utf-8")
+    (root / "ANALYSIS-PLAYBOOK.md").unlink()
+    (root / "notes.md").write_text("# Notes\n", encoding="utf-8")
+    by_hand = {f"rules/{doc.name}", "ANALYSIS-PLAYBOOK.md", "notes.md"}
+    auto, left = _about_the_journal(project)
+    assert (auto.kind, left.kind, left.auto, left.checkable) == ("journal", "judgment", False, True)
+    migrate.apply(project, None, "ada", [])
+    assert not by_hand & {f["path"].removeprefix(".criterion/") for f in journal_entries(root)[-1]["files"]}
+    (left,) = _about_the_journal(project)
+    assert left.kind == "judgment" and all(f in left.detail for f in by_hand)
+
+
+def test_a_file_committed_by_hand_after_the_record_is_left_to_a_person(tmp_path):
+    """The step is taken once: a file that appears later was not the install's."""
+    project, root = _installed_before_0_140(tmp_path)
+    migrate.apply(project, None, "ada", [])
+    (root / "notes.md").write_text("# Notes\n", encoding="utf-8")
+    _commit(root, "by hand")
+    (left,) = _about_the_journal(project)
+    assert left.kind == "judgment" and "notes.md" in left.detail
+    assert migrate.apply(project, None, "ada", [])[1] == []
+
+
+def test_a_file_git_changed_since_the_install_is_recorded_and_named(tmp_path):
+    project, root = _installed_before_0_140(tmp_path)
+    doc = root / "rules" / "business-rules.md"
+    doc.write_text(doc.read_text(encoding="utf-8") + "\nby hand\n", encoding="utf-8")
+    _commit(root, "by hand")
+    (step,) = _about_the_journal(project)
+    assert step.kind == "journal" and f"rules/{doc.name}" in step.detail
+    migrate.apply(project, None, "ada", [])
+    assert any(f"rules/{doc.name}" in line for line in journal_entries(root)[-1]["intent"])
+
+
 def test_history_is_left_as_it_was_written(tmp_path):
     project = _home(tmp_path)
     root = load(project).root

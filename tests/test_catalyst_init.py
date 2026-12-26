@@ -573,7 +573,7 @@ def test_a_hand_edit_to_a_fresh_criterion_file_fails_the_check(tmp_path, commit)
     root = project_file.home_criterion(req.name)
     dep = load(req.project)
     assert journal.unjournaled(dep) == []
-    [doc] = list((root / "rules").glob("*-rules.md"))
+    doc = root / "rules" / "business-rules.md"
     doc.write_text(doc.read_text(encoding="utf-8") + "\nby hand\n", encoding="utf-8")
     if commit:
         who = ["-c", "user.name=x", "-c", "user.email=x@example.com"]

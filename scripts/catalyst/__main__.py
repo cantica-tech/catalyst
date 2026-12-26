@@ -4653,7 +4653,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "migrate",
         help=(
-            "what this deployment is behind on (legacy layout, templates, .criterion paths, judgment steps); "
+            "what this deployment is behind on (legacy layout, unjournaled files, templates, .criterion paths, judgment steps); "
             "--apply takes the mechanical part"
         ),
     )

@@ -195,7 +195,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst runtime status` | runtimes, launcher and the criterion's runtime version | `--json` |
 | `catalyst runtime prune` | remove the runtimes no criterion in catalyst's home uses (a dry run without --yes) | `--json`, `--yes` |
 | `catalyst move` | move a legacy deployment into $HOME/.catalyst, or rename a project | `--as`, `--name`, `--no-runtime`, `--to-home` |
-| `catalyst migrate` | what this deployment is behind on (legacy layout, templates, .criterion paths, judgment steps); --apply takes the mechanical part | `--apply`, `--as`, `--decline`, `--intent`, `--json`, `--keep`, `--kernel`, `--no-runtime`, `--since`, `--template` |
+| `catalyst migrate` | what this deployment is behind on (legacy layout, unjournaled files, templates, .criterion paths, judgment steps); --apply takes the mechanical part | `--apply`, `--as`, `--decline`, `--intent`, `--json`, `--keep`, `--kernel`, `--no-runtime`, `--since`, `--template` |
 | `catalyst workspace init <file>` | create the meta criterion and make the folders with a catalyst.toml members | `--catalyst-client`, `--git-username`, `--identity-client`, `--identity-issuer`, `--kernel`, `--user` |
 | `catalyst workspace status <file>` | the workspace's criterion and which folders are members | `--json` |
 | `catalyst workspace upgrade <file>` | record the installed catalyst's release as the workspace criterion's kernel (version.txt), journaled; sync does not touch a workspace criterion (BUG-000096) | `--as` |
@@ -1145,6 +1145,11 @@ nothing and lists, in order:
 
 - `layout`: a legacy deployment (a `*.catalyst` pointer, a `.criterion` in the project, a symlink or a submodule),
   moved to the home store as `move --to-home` does.
+- `journal`: the criterion files no journal entry names, because the catalyst that installed them (0.139.0 or older)
+  journaled only a few: their first recorded state, in one entry, once (BUG-000107). From then on `catalyst check`
+  reports a hand edit to any. Only a file as the last commit has it is recorded; the entry says that who changed it
+  before is not known, and names those git changed after adding. A file changed or removed since, never committed, or
+  found once this was done is a `judgment` step: whoever did it records it (`journal append`) or reverts it.
 - `template`: each templates folder that does not hold the template the kernel or its module ships today, to be
   added as its next version (`TEMPLATE-<T>-v<N+1>`, with a catalog row). A copy the deployment already holds, as any
   version and even copied raw, counts as held, so a team's own later version stays the latest. The kernel's are
@@ -1165,8 +1170,8 @@ nothing and lists, in order:
 - `judgment`: each step the migrations since the kernel before the last sync (or `--since <version>`) leave to a
   person, with its qualifier ("optional", "only if the owner asks") and its migration. Never taken.
 
-`--apply` takes the layout, the kernel's template steps, the module templates asked for and the reference steps,
-journaled as one `catalyst migrate` entry, signed by the verified identity's username (`--as` names only that
+`--apply` takes the layout, the journal step (an entry of its own), then the kernel's template steps, the module
+templates asked for and the reference steps, journaled as one `catalyst migrate` entry, signed by the verified identity's username (`--as` names only that
 identity, as for every writing verb; BUG-000095); a second run finds nothing more to add. `--kernel` is a catalyst checkout's
 `framework/kernel` or a kernel release (directory or zip); from a checkout it defaults to the checkout's own. Without
 one, the kernel's templates and migrations are not compared.
