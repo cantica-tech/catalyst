@@ -1,0 +1,20 @@
+# The same tests on Python 3.15, which is optional: catalyst runs on 3.13 (tests.yml).
+# A run of its own, so nothing here can fail or hold up Tests. A job that gets no runner is cancelled by GitHub
+# after 15 minutes and left at that: retry-stalled.yml watches Tests only.
+name: Tests (optional Python)
+
+on:
+  push:
+    branches:
+      - development
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-3-15:
+    name: optional
+    uses: ./.github/workflows/tests.yml
+    with:
+      python: '3.15'

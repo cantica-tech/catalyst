@@ -56,7 +56,7 @@ def _create_venv(target: Path) -> None:
     uv = shutil.which("uv")
     if uv:
         res = subprocess.run(
-            [uv, "venv", "--quiet", "--relocatable", "--python", f">={MIN_PYTHON[0]}.{MIN_PYTHON[1]}", str(target)],
+            [uv, "venv", "--quiet", "--relocatable", "--python", f"{MIN_PYTHON[0]}.{MIN_PYTHON[1]}", str(target)],
             capture_output=True,
             text=True,
             encoding="utf-8",
