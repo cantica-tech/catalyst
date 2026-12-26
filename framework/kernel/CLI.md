@@ -2588,16 +2588,13 @@ order:
    catalyst generates (a field derived from other entities' references) is
    merged by what each side added and removed. Not when one side changed the
    entity's `Status`: its guard may no longer hold, so a person settles it.
-   Any other conflict aborts the rebase and
-   fails with the conflicting files: nothing is pushed. Resolve by hand,
-   or withdraw your side and record a proposed resolution as a `RECON-`
-   case for a human to accept (`/reconcile`); never apply one
-   automatically. To withdraw a conflicting edit: take the shared version
-   of the file (`git -C .criterion checkout origin/<shared> -- <file>`),
-   journal and commit that, open the `RECON-` case with your proposed
-   content, then `push` again. The conflict is journaled and committed on
-   the topic branch, once per set of versions: `action: "conflict"`, no
-   file, the versions both sides hold (`versions`, REQ-000145).
+   Any other conflict aborts the rebase and fails with the conflicting
+   files: nothing is pushed. Resolve by hand, or withdraw your side and
+   record a proposed resolution as a `RECON-` case for a human to accept
+   (`/reconcile`); never apply one automatically. To withdraw a conflicting
+   edit, see below. The conflict is journaled and committed on the topic
+   branch, once per set of versions: `action: "conflict"`, no file, the
+   versions both sides hold (`versions`, REQ-000145).
 4. Regenerates the indexes (`index regen`) and, when the union merge or
    the regeneration changed an index, appends one journal entry
    (`command: "catalyst criterion push"`, `action: "update"`) recording
@@ -2617,6 +2614,32 @@ order:
    the branch to open a pull request from, and the reason.
 
 Once the pull request is merged, `sync` brings the result back.
+
+**To withdraw a conflicting edit** (step 3) and propose it instead. Which
+version stands is a person's decision: an agent runs this only when told to
+(law L4). In the criterion's working copy (`catalyst where` says where), with
+the edit already committed by the push that stopped:
+
+```sh
+cp <file> <copy>                  # your version, outside the criterion
+git rebase origin/<shared>        # stops at the conflict
+git checkout --ours -- <file>     # while rebasing, `ours` is the shared side
+git add -- <file>
+git rebase --continue             # stops again if a later commit conflicts
+```
+
+Repeat the last three for each stop and each conflicting file; `git rebase
+--abort` undoes it all. Then, from the project:
+
+```sh
+catalyst journal append --command chore --action update --artifact <ID> \
+    --tier chore --intent "<why>" --file .criterion/<file> --allow-unchanged
+catalyst propose <ID> --from <copy>
+catalyst share push -m "<message>"
+```
+
+Taking the shared file in a new commit is not enough: the push replays each
+unpushed commit in turn, and the withdrawn edit conflicts again.
 
 With `"pull_requests": false` in the landing policy (`IAM/landing.json`;
 gate (i) of design 35 §4, a solo project), step 7 lands the batch straight

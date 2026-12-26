@@ -32,6 +32,8 @@ messages.
 - Fixed: whoever wrote a version of a file stays its author when someone else records it again, by settling a conflict
   with it or restoring it, and cannot approve it at a gate (BUG-000103). Only the last to record it counted. Both
   count now: such a version needs its approval from a third person.
+- Fixed: `CLI.md`'s steps for withdrawing an edit that conflicts in `criterion push` led to the same conflict again
+  (BUG-000104). They now rebase by hand, taking the shared version at each stop, and a test runs them as written.
 - Changed: the Observer's description no longer says it proposes changes; no command ever let it (REQ-000145).
 - Fixed: `catalyst monitor` records the warnings and breaks of a commit whose changes were journaled before it was
   made, in a `signal` entry of their own, without onboarding its files again (BUG-000070, STEP-000214,

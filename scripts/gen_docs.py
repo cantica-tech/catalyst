@@ -198,7 +198,16 @@ def json_drift() -> list[str]:
 
 
 # Other tools' flags the prose names (git, uv, an agent's CLI): never catalyst's, so not checked against its parser
-EXTERNAL_FLAGS = {"--no-verify", "--shared", "--output-format", "--scope", "--relocatable"}
+EXTERNAL_FLAGS = {
+    "--no-verify",
+    "--shared",
+    "--output-format",
+    "--scope",
+    "--relocatable",
+    "--ours",
+    "--continue",
+    "--abort",
+}
 
 
 def flag_drift(text: str) -> list[str]:
