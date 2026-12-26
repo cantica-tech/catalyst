@@ -232,7 +232,7 @@
                           "workflow",
                           "unknown"
                         ],
-                        "description": "What the table would have done: one side's change `lands` or is a `proposal`; both made the `same`; `both` apply, a list; one stands by `role`; a `tie`; `proposals` on both sides; both moved a status (`workflow`); `unknown`, roles not recorded."
+                        "description": "What the table would have done: one side's change `lands` or is a `proposal`; both made the `same`; `both` apply, a list; one stands by `role`; a `tie`; `proposals` on both sides; a status, which its `workflow` decides; `unknown`, roles not recorded."
                       },
                       "stands": {
                         "enum": [

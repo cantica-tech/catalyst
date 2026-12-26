@@ -1717,8 +1717,8 @@ not in it. For each part:
 - **One side changed it:** it lands, or is a proposal without standing.
 - **Both did:** a list takes both sides' changes; otherwise the higher
   standing stands and the other is kept as a proposal. Equal standing is a
-  tie, and without any both are proposals. A person settles a `Status` both
-  moved.
+  tie, and without any both are proposals. A `Status` is its workflow's; a
+  person settles one both moved.
 - **A conflict** counts once, however often the push is tried again. It is
   settled once the shared copy holds its entry; "stands now" is that copy's
   version, as last fetched.

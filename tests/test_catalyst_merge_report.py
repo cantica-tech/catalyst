@@ -132,7 +132,7 @@ def test_parts_one_side_changed_land_or_are_proposals(project):
     found = _parts(project)
     assert {k: p["result"] for k, p in found.items()} == {
         "title": "lands",
-        "field:Status": "lands",  # its workflow let it move
+        "field:Status": "workflow",  # the table does not say who may move it
         "field:Domain": "lands",
         "section:Description": "lands",
         "section:Notes": "proposal",
@@ -205,6 +205,15 @@ def test_a_merge_wrote_only_what_neither_side_held(project):
     versions = {PATH: {k: log.blob(v) for k, v in sides.items()}}
     log.entry("ann", [], action="conflict", stopped=[PATH], versions=versions)
     p = _parts(project, "2026-12-05")["section:Description"]
+    assert [w["name"] for w in p["shared"]["by"]] == ["eve"] and p["stands"] == "shared"
+
+
+def test_who_settles_by_taking_the_other_version_did_not_write_it(project):
+    log = Journal(project)
+    ours, theirs = _text(desc="Ann's."), _text(desc="Eve's.")
+    log.met(_text(), [("ann", ours)], [("eve", theirs)])
+    log.entry("ann", [(ours, theirs)])  # she takes Eve's
+    p = _parts(project)["section:Description"]
     assert [w["name"] for w in p["shared"]["by"]] == ["eve"] and p["stands"] == "shared"
 
 

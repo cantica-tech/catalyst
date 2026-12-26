@@ -7,8 +7,9 @@ The rules, for one part both sides may have changed since the version they start
 - A person's standing in a part is the strongest their recorded roles give: `decides`, `writes`, or none. A role that
   administers counts only where the line names it. On the shared side the strongest of all who changed it counts, on
   the incoming side whoever changed it last.
+- A `Status` is its workflow's: the table says nothing of who may move it, and a person settles one both moved.
 - One side changed it: it lands, or is a proposal when they have no standing.
-- Both did, to one value: nothing to decide. A list: both sides' additions and removals. A `Status`: a person's.
+- Both did, to one value: nothing to decide. A list: both sides' additions and removals.
 - Otherwise the higher standing stands and the other is kept as a proposal; equal standing is a tie, a person's; with
   no standing on either side, both are proposals.
 """
@@ -51,15 +52,16 @@ class _Reader:
     dep: Deployment
     entries: list[tuple[str, dict, str]]
     unmerged: list[dict] = field(default_factory=list)  # entries only the shared copy has
-    wrote: dict[tuple[str, str], dict] = field(default_factory=dict)
+    wrote: dict[tuple[str, str | None], list[tuple[int, dict]]] = field(default_factory=dict)
+    met: int = 0  # the place in the journal of the merge being judged
     texts: dict[str, str | None] = field(default_factory=dict)
     split: dict[tuple[str, str], dict[str, tuple[str, str]]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        for entry in [*self.unmerged, *(e for _, e, _ in self.entries)]:
+        for at, entry in [*((-1, e) for e in self.unmerged), *enumerate(e for _, e, _ in self.entries)]:
             for f in entry.get("files") or []:
-                if isinstance(f, dict) and f.get("after") and f.get("before") != f.get("after"):
-                    self.wrote[(str(f.get("path")), str(f["after"]))] = entry
+                if isinstance(f, dict) and f.get("before") != f.get("after"):
+                    self.wrote.setdefault((str(f.get("path")), f.get("after")), []).append((at, entry))
         self.load({s for _, e, _ in self.entries for s in merge_record.shas(e)})
 
     def load(self, shas: set[str]) -> None:
@@ -112,7 +114,7 @@ class _Reader:
         while sha != base and sha not in seen:
             seen.add(sha)
             here = self.value(kind, sha, part)
-            entry = self.wrote.get((path, sha)) if sha else self._removed(path)
+            entry = self._writer(path, sha)
             if entry is None:
                 return [*out, None] if here != self.value(kind, base, part) else out
             held = (entry.get("versions") or {}).get(path)
@@ -128,15 +130,12 @@ class _Reader:
             sha = before
         return out
 
-    def _removed(self, path: str) -> dict | None:
-        """The last entry that deleted the file."""
-        gone = (
-            e
-            for e in [*(e for _, e, _ in reversed(self.entries)), *reversed(self.unmerged)]
-            for f in e.get("files") or []
-            if isinstance(f, dict) and f.get("path") == path and f.get("after") is None
-        )
-        return next(gone, None)
+    def _writer(self, path: str, sha: str | None) -> dict | None:
+        """Who made a version (None: who removed the file): the last to do so before the two sides met. Whoever
+        settles a conflict by taking the other side's version records that very content, and did not write it."""
+        made = self.wrote.get((path, sha)) or []
+        before = [entry for at, entry in made if at < self.met]
+        return before[-1] if before else made[0][1] if made else None
 
 
 def kind_of(dep: Deployment, rel: str) -> str | None:
@@ -211,7 +210,7 @@ def verdict(line: merge_table.Line, sides: dict[str, dict | None], same: bool) -
     if len(changed) == 2 and same:
         return SAME, None
     if line.how == merge_table.WORKFLOW:
-        return (LANDS, next(iter(changed))) if len(changed) == 1 else (WORKFLOW, None)
+        return WORKFLOW, None  # who may move it is the workflow's to say, whichever side did
     levels = {name: side["standing"] for name, side in changed.items()}
     if None in levels.values():
         return UNKNOWN, None
@@ -381,10 +380,12 @@ def build(dep: Deployment, since: str | None = None) -> dict:
     entries = [(where, e, raw) for where, e, raw in journal.read(dep) if e]
     reader, lines, blob_of = _Reader(dep, entries, _unmerged(dep, entries)), merge_table.table(dep), _published(dep)
     meetings, other = [], 0
+    places = {id(e): at for at, (_, e, _) in enumerate(entries)}
     for where, entry, raw, paths in _met(entries):
         time = journal._entry_time(entry)
         if start and (time or datetime.datetime.max.replace(tzinfo=datetime.UTC)) < start:
             continue
+        reader.met = places[id(entry)]
         files, settled = [], []
         for path in paths:
             now = _outcome(dep, where, entry, raw, path, blob_of)
@@ -443,7 +444,7 @@ def _says(p: dict) -> str:
         BOTH: "a list: both sides' changes would apply",
         TIE: f"a tie ({changed[0]['standing']} on both sides): a person settles it",
         PROPOSALS: "both would be proposals: neither may write it",
-        WORKFLOW: "both moved it: a person settles it",
+        WORKFLOW: "both moved it: a person settles it" if len(changed) == 2 else "its workflow decides, not the table",
         UNKNOWN: "cannot tell: roles not recorded",
     }[p["result"]]
 
@@ -480,7 +481,7 @@ def render(report: dict) -> str:
                 changed = "both changed it" if both else f"only {_name(p[SHARED] or p[INCOMING])}"
                 out.append(f"    {_label(p['part']).ljust(width)}  {changed}: {_says(p)}")
                 at = f"{name}: {_label(p['part'])}"
-                if p["result"] in (TIE, WORKFLOW, PROPOSALS):
+                if p["result"] in (TIE, PROPOSALS) or (p["result"] == WORKFLOW and both):
                     ties.append(at)
                 if p["differs"]:
                     kept = {SHARED: "the shared version", INCOMING: "the incoming one"}.get(p["now"], "another text")
@@ -506,7 +507,7 @@ def render(report: dict) -> str:
             TIE: "tied",
             PROPOSAL: "would be proposals",
             PROPOSALS: "would be proposals on both sides",
-            WORKFLOW: "a status both moved",
+            WORKFLOW: "left to the workflow",
             SAME: "the same change twice",
             UNKNOWN: "unknown",
         }
