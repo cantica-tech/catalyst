@@ -128,7 +128,7 @@ def _to_home(project: Path) -> tuple[Path, Path]:
     target.parent.mkdir(parents=True)
     shutil.move(str(project / ".criterion"), target)
     legacy.unlink()
-    pf.write(project / pf.NAME, data)
+    pf.write(project / pf.NAME, data, sectioned=False)
     for repo in (project, target):
         if not (repo / ".git").exists():
             _git(repo, "init", "-q", "-b", "main")
@@ -136,7 +136,7 @@ def _to_home(project: Path) -> tuple[Path, Path]:
 
 
 def _to_sections(toml: Path) -> None:
-    toml.write_text(pf.dumps_toml(pf._in_sections(pf.read(toml))), encoding="utf-8")
+    pf.write(toml, pf.read(toml), sectioned=True)
 
 
 # --- reading (FR-000611) -------------------------------------------------------------------
@@ -144,7 +144,7 @@ def test_every_key_reads_the_same_in_both_layouts(tmp_path):
     assert set(FLAT) == {key for key, *_ in pf.KEYS}  # a new key needs its place, and its line here
     assert set(pf.SECTIONS) == set(FLAT) - {"format"}
     (tmp_path / "flat").mkdir()
-    pf.write(tmp_path / "flat" / pf.NAME, FLAT)
+    pf.write(tmp_path / "flat" / pf.NAME, FLAT, sectioned=False)
     assert pf.read_dir(tmp_path / "flat") == FLAT
     _write(tmp_path, SECTIONED)
     assert pf.read_dir(tmp_path) == FLAT
@@ -207,6 +207,15 @@ def test_a_write_keeps_the_layout_and_what_it_does_not_know(tmp_path, sectioned)
         before.update({"kernel_version": "1.2.3", "criterion_branch": "other"})
     assert after == before
     assert pf.read(toml)["kernel_version"] == "1.2.3"
+
+
+def test_a_new_file_is_written_in_sections(tmp_path):
+    """Its header names the key as the sections do, and it holds the values of the file written out above."""
+    toml = tmp_path / pf.NAME
+    pf.write(toml, FLAT)
+    text = toml.read_text(encoding="utf-8")
+    assert _toml(toml) == tomllib.loads(SECTIONED) and pf.read(toml) == FLAT
+    assert "projects/<name>/criterion" in text and "project_name" not in text
 
 
 @pytest.mark.parametrize("sectioned", [False, True])
@@ -334,3 +343,100 @@ def test_the_ci_workflow_reads_both_layouts(tmp_path):
             _write(tmp_path, layout)
             out = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True, check=True)
             assert out.stdout.split() == ["app", "git@example.com:app/criterion.git", branch]
+
+
+# --- the migration (FR-000614) -------------------------------------------------------------
+def _migrate(project: Path, *args: str) -> int:
+    return main(["--project", str(project), "migrate", *args])
+
+
+def _installed(tmp_path: Path) -> tuple[Path, Path]:
+    """An installed deployment moved to the home store by `migrate`, and its `catalyst.toml`, made flat again."""
+    from catalyst import migrate
+    from test_catalyst_sync import _deployment
+
+    project, _ = _deployment(tmp_path)
+    migrate.apply(project, None, "ada", ["to the home store"], runtime=False)
+    toml = project / pf.NAME
+    assert "project" in _toml(toml)  # a moved legacy pointer gets sections
+    pf.write(toml, pf.read(toml), sectioned=False)
+    return project, toml
+
+
+def test_a_flat_file_is_offered_sections_and_converted_only_when_asked(tmp_path, capsys):
+    project, toml = _installed(tmp_path)
+    flat = toml.read_text(encoding="utf-8")
+    assert _migrate(project) == 0
+    out = capsys.readouterr().out
+    assert "you   sections" in out and "0.139.0 or later" in out and "--apply --sections" in out
+    assert _migrate(project, "--apply", "--as", "ada") == 0
+    assert toml.read_text(encoding="utf-8") == flat
+    capsys.readouterr()
+    assert _migrate(project, "--sections") == 1
+    assert "--sections goes with --apply" in capsys.readouterr().err
+    assert toml.read_text(encoding="utf-8") == flat
+
+
+def test_a_converted_file_reads_the_same_is_journaled_not_committed_and_converted_once(tmp_path, capsys):
+    from catalyst_fixtures import journal_entries
+
+    project, toml = _installed(tmp_path)
+    data = {**FLAT, **pf.read(toml), "embed_origins": "https://a.example,https://b.example"}
+    toml.write_text(
+        "# ours\n" + pf.dumps_toml({**data, "repoed": True, "catalyst_repo": "app/criterion"}) + UNKNOWN,
+        encoding="utf-8",
+    )
+    _git(project, "add", pf.NAME)
+    _git(project, "commit", "-q", "-m", "chore: flat")
+    root = load(project).root
+    before = journal_entries(root)
+    assert _migrate(project) == 0
+    assert "1 comment line(s) are not kept" in capsys.readouterr().out
+    assert _migrate(project, "--apply", "--sections", "--as", "ada", "--json") == 0
+    ran = json.loads(capsys.readouterr().out)
+    assert [s["taken"] for s in ran["steps"] if s["kind"] == "sections"] == [True]
+    unknown = tomllib.loads(UNKNOWN)
+    want = {**data, **unknown, "embed_origins": "https://a.example, https://b.example"}
+    assert "project" in _toml(toml) and pf.read(toml) == want
+    (entry,) = journal_entries(root)[len(before) :]
+    assert entry["command"] == "catalyst migrate" and pf.NAME in json.dumps(entry)
+    status = subprocess.run(
+        ["git", "-C", str(project), "status", "--short"], capture_output=True, text=True, check=True
+    )
+    assert f" M {pf.NAME}" in status.stdout
+
+    text, count = toml.read_text(encoding="utf-8"), len(journal_entries(root))
+    assert _migrate(project, "--apply", "--sections", "--as", "ada") == 0
+    assert toml.read_text(encoding="utf-8") == text and len(journal_entries(root)) == count
+
+
+@pytest.mark.parametrize(
+    ("extra", "said"),
+    [
+        ({"repoed": True}, "no git remote"),
+        (
+            {"catalyst_repo": "app/other", "catalyst_repo_url": "git@example.com:app/criterion.git"},
+            "keep the right one",
+        ),
+        ({"project": "x"}, "`project` would read differently"),
+    ],
+)
+def test_a_file_that_contradicts_itself_is_reported_and_left(tmp_path, capsys, extra, said):
+    project, toml = _installed(tmp_path)
+    data = {k: v for k, v in pf.read(toml).items() if k not in ("catalyst_repo_url", "repoed", "catalyst_repo")}
+    toml.write_text(pf.dumps_toml({**data, **extra}), encoding="utf-8")
+    flat = toml.read_text(encoding="utf-8")
+    assert _migrate(project) == 0
+    assert said in capsys.readouterr().out
+    assert _migrate(project, "--apply", "--sections", "--as", "ada") == 1
+    assert said in capsys.readouterr().err
+    assert toml.read_text(encoding="utf-8") == flat
+
+
+def test_repoed_with_a_git_remote_is_no_contradiction(tmp_path):
+    project, toml = _installed(tmp_path)
+    data = {k: v for k, v in pf.read(toml).items() if k != "catalyst_repo_url"}
+    toml.write_text(pf.dumps_toml({**data, "repoed": True}), encoding="utf-8")
+    _git(load(project).root, "remote", "add", "origin", str(tmp_path / "remote.git"))
+    assert _migrate(project, "--apply", "--sections", "--as", "ada") == 0
+    assert "project" in _toml(toml) and pf.read(toml) == {k: v for k, v in data.items() if k not in pf.REMOVED_KEYS}

@@ -195,7 +195,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst runtime status` | runtimes, launcher and the criterion's runtime version | `--json` |
 | `catalyst runtime prune` | remove the runtimes no criterion in catalyst's home uses (a dry run without --yes) | `--json`, `--yes` |
 | `catalyst move` | move a legacy deployment into $HOME/.catalyst, or rename a project | `--as`, `--name`, `--no-runtime`, `--to-home` |
-| `catalyst migrate` | what this deployment is behind on (legacy layout, templates, .criterion paths, judgment steps); --apply takes the mechanical part | `--apply`, `--as`, `--decline`, `--intent`, `--json`, `--keep`, `--kernel`, `--no-runtime`, `--since`, `--template` |
+| `catalyst migrate` | what this deployment is behind on (legacy layout, templates, .criterion paths, a flat catalyst.toml, judgment steps); --apply takes the mechanical part | `--apply`, `--as`, `--decline`, `--intent`, `--json`, `--keep`, `--kernel`, `--no-runtime`, `--sections`, `--since`, `--template` |
 | `catalyst workspace init <file>` | create the meta criterion and make the folders with a catalyst.toml members | `--catalyst-client`, `--git-username`, `--identity-client`, `--identity-issuer`, `--kernel`, `--user` |
 | `catalyst workspace status <file>` | the workspace's criterion and which folders are members | `--json` |
 | `catalyst workspace upgrade <file>` | record the installed catalyst's release as the workspace criterion's kernel (version.txt), journaled; sync does not touch a workspace criterion (BUG-000096) | `--as` |
@@ -296,7 +296,7 @@ from. The agent shows it to the user and re-runs with `--yes` once they agree
     `IAM/gates.json` `pull_requests.off`. A module installed later brings its
     own rules, on.
 
-- `--name` names the project: `catalyst.toml`'s `project_name`, and its
+- `--name` names the project: `catalyst.toml`'s `[project]` `name`, and its
   criterion's directory in catalyst's home.
 - `--module` is the active module's id; there is no default. Without it,
   `init` installs nothing and lists the modules it finds in sibling
@@ -1138,7 +1138,7 @@ workspace's rules and domains as `unverified` warnings, not dangling
 - `--name <new>` renames a home-store project: its criterion directory and
   `project_name` in `catalyst.toml`.
 
-### `catalyst migrate [--apply] [--template <TYPE>] [--since <version>] [--kernel <dir|zip>] [--json]`
+### `catalyst migrate [--apply] [--template <TYPE>] [--sections] [--since <version>] [--kernel <dir|zip>] [--json]`
 
 What the deployment is behind on, and the mechanical part of catching up (R3.4). Without `--apply` it writes
 nothing and lists, in order:
@@ -1162,11 +1162,17 @@ nothing and lists, in order:
   line of it naming `.criterion`, or the numbered ones), recorded by its text in `modules/declined.json`
   (`references`) and journaled: no step lists it or rewrites it while its text is unchanged (BUG-000106). Like
   `--decline`, it is a run of its own, never with `--apply`.
+- `sections`: a flat `catalyst.toml`, which can be written in sections (`FORMAT.md` §1, REQ-000143). Taken only by
+  `--apply --sections`, once every catalyst (0.139.0 or later) and tool that opens the project reads them: an older
+  one finds no project in the file, and catalyst cannot see which ones open it. The values stay the same, `repoed`
+  and `catalyst_repo` are dropped, comments are not kept, and nothing is committed. A file that contradicts itself
+  (`repoed = true` with no URL, server or git remote; a `catalyst_repo` other than the URL's) is reported, and
+  `--apply --sections` then refuses before taking any step.
 - `judgment`: each step the migrations since the kernel before the last sync (or `--since <version>`) leave to a
   person, with its qualifier ("optional", "only if the owner asks") and its migration. Never taken.
 
-`--apply` takes the layout, the kernel's template steps, the module templates asked for and the reference steps,
-journaled as one `catalyst migrate` entry, signed by the verified identity's username (`--as` names only that
+`--apply` takes the layout, the kernel's template steps, the module templates asked for, the reference steps and, with
+`--sections`, the sections, journaled as one `catalyst migrate` entry, signed by the verified identity's username (`--as` names only that
 identity, as for every writing verb; BUG-000095); a second run finds nothing more to add. `--kernel` is a catalyst checkout's
 `framework/kernel` or a kernel release (directory or zip); from a checkout it defaults to the checkout's own. Without
 one, the kernel's templates and migrations are not compared.
@@ -2482,7 +2488,11 @@ is in the product:
   - env:
       CATALYST_HOME: ${{ runner.temp }}/catalyst
     run: |
-      read -r name url branch < <(python3 -c 'import tomllib; d = tomllib.load(open("catalyst.toml", "rb")); print(d["project_name"], d["catalyst_repo_url"], d.get("criterion_branch") or "criterion")')
+      read -r name url branch < <(python3 -c 'import tomllib
+      d = tomllib.load(open("catalyst.toml", "rb"))  # in sections, or flat (FORMAT.md §1)
+      p, c = d.get("project", {}), d.get("criterion", {})
+      name, url = p.get("name") or d["project_name"], c.get("url") or d["catalyst_repo_url"]
+      print(name, url, c.get("branch") or d.get("criterion_branch") or "criterion")')
       git clone -q -b "$branch" "$url" "$CATALYST_HOME/projects/$name/criterion"
       python3 "$CATALYST_HOME/projects/$name/criterion/bin/catalyst.pyz" trace "$range"
   ```
@@ -2858,7 +2868,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |---|---|---|
 | `catalyst validate` | `--strict` | treat warnings as errors |
 |  | `--json` | machine-readable output |
-| `catalyst init` | `--name` `NAME` | the project's name: catalyst.toml's project_name, its criterion $HOME/.catalyst/projects/<name>/criterion |
+| `catalyst init` | `--name` `NAME` | the project's name: catalyst.toml's [project] name, its criterion $HOME/.catalyst/projects/<name>/criterion |
 |  | `--module` `MODULE` | the active process module id (no default: without it, init lists the modules it finds) |
 |  | `--user` `USER` | the installer's name, as catalyst-users knows them (default: git config user.name) |
 |  | `--git-username` `GIT_USERNAME` | the installer's username (default: --user) |
@@ -3201,6 +3211,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 | `catalyst migrate` | `--kernel` `KERNEL` | framework/kernel of a catalyst checkout, or a kernel release (dir or zip); default: this checkout's, else the one catalyst.pyz carries |
 |  | `--apply` | move a legacy layout and add the templates, journaled |
 |  | `--template` `TYPE` | with --apply: also add this module type's new template (its prefix or template name, or `all`) (repeatable) |
+|  | `--sections` | with --apply: also write a flat catalyst.toml in sections, not committed; only once every catalyst (0.139.0 or later) and tool that opens the project reads them (REQ-000143) |
 |  | `--decline` `TYPE` | record that you do not want this module type's new template (its prefix or name, or `all`), journaled; it is no longer offered until the module ships a different one (repeatable) |
 |  | `--keep` `FILE[:N,...]` | keep as written the lines of this criterion file (relative to the criterion) that name `.criterion`, all or the numbered ones, journaled: no longer listed or rewritten while the line is unchanged (BUG-000106) (repeatable) |
 |  | `--since` `VERSION` | list the judgment steps of every migration after this kernel |

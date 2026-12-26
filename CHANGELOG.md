@@ -16,6 +16,12 @@ messages.
   does; it judged it as it is when the monitor runs, so a commit made while its step was open got a false
   `no-finished-artifact` break once the step was done (BUG-000108, STEP-000231, fw-STRUCTURE-000036). The commit hook
   still judges the commit being made by the Status now.
+- Changed: `catalyst init`, and `catalyst move --to-home`, write `catalyst.toml` in sections (REQ-000143, STEP-000230,
+  fw-STRUCTURE-000042). A catalyst before 0.139.0, and a tool that reads only the flat keys, finds no project in such a
+  file. A flat file still reads the same and is still written flat.
+- New: `catalyst migrate --apply --sections` writes a flat `catalyst.toml` in sections, journaled and not committed.
+  Only when asked: `catalyst migrate` offers it, and a plain `--apply` leaves the file flat. A file that contradicts
+  itself is reported and left as it is (REQ-000143, FR-000614; migration `0.140.0/catalyst-toml-in-sections.md`).
 - New: `catalyst migrate --keep <file>[:<n>,…]` keeps as written a line naming `.criterion` that a person means, such
   as a pattern a check must match: recorded by its text in `modules/declined.json` (`references`) and journaled, it is
   no longer listed or rewritten by `--apply` while the line is unchanged; every other path under `.criterion/` is still

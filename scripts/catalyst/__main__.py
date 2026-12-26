@@ -2027,6 +2027,9 @@ def cmd_migrate(args) -> int:
     if sum(bool(x) for x in (args.decline, args.apply, args.keep)) > 1:
         print("catalyst: --decline, --keep and --apply are separate runs", file=sys.stderr)
         return 1
+    if args.sections and not args.apply:
+        print("catalyst: --sections goes with --apply", file=sys.stderr)
+        return 1
     # no --kernel: this checkout's, else the one this catalyst.pyz carries, as `init` finds it (BUG-000074)
     bundled = tempfile.TemporaryDirectory(prefix="catalyst-kernel-")
     kernel = args.kernel or default_kernel(Path(bundled.name))
@@ -2066,6 +2069,7 @@ def cmd_migrate(args) -> int:
                     runtime=not args.no_runtime,
                     templates=set(args.template or []),
                     since=args.since,
+                    sections=args.sections,
                 )
     except (migrate.MigrateError, IdError, JournalError, OSError) as exc:
         print(f"catalyst: {exc}", file=sys.stderr)
@@ -3766,7 +3770,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--name",
         required=True,
-        help="the project's name: catalyst.toml's project_name, its criterion $HOME/.catalyst/projects/<name>/criterion",
+        help="the project's name: catalyst.toml's [project] name, its criterion $HOME/.catalyst/projects/<name>/criterion",
     )
     p.add_argument(
         "--module", help="the active process module id (no default: without it, init lists the modules it finds)"
@@ -4653,7 +4657,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "migrate",
         help=(
-            "what this deployment is behind on (legacy layout, templates, .criterion paths, judgment steps); "
+            "what this deployment is behind on (legacy layout, templates, .criterion paths, a flat catalyst.toml, "
+            "judgment steps); "
             "--apply takes the mechanical part"
         ),
     )
@@ -4669,6 +4674,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         metavar="TYPE",
         help="with --apply: also add this module type's new template (its prefix or template name, or `all`)",
+    )
+    p.add_argument(
+        "--sections",
+        action="store_true",
+        help="with --apply: also write a flat catalyst.toml in sections, not committed; only once every catalyst "
+        "(0.139.0 or later) and tool that opens the project reads them (REQ-000143)",
     )
     p.add_argument(
         "--decline",
