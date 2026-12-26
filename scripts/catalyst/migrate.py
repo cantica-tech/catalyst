@@ -30,6 +30,11 @@ Three kinds of step, in this order:
   Only a file that is as git has it committed is recorded. One changed since,
   or never committed, and any found once this was done, was made by hand: a
   `judgment` step, since recording it here would hide who made it.
+- `sections`: a flat `catalyst.toml` can be written in sections (REQ-000143).
+  Offered, and taken only by `apply` with `sections`: a catalyst before
+  0.139.0, or a tool that reads only the flat keys, finds no project in a
+  sectioned file, and catalyst cannot see which ones open this project. A file
+  that contradicts itself is reported and left as it is.
 - `judgment`: each step a migration since the previous sync leaves to a
   person, listed, never taken. One whose outcome catalyst can read on disk
   (`checkable`: a definition's version, `IAM/landing.json`, no mention of the
@@ -92,7 +97,7 @@ class MigrateError(Exception):
 
 @dataclass
 class Step:
-    kind: str  # layout, journal, template, identity, reference, judgment
+    kind: str  # layout, journal, template, identity, reference, sections, judgment
     target: str  # what it is about: the project, a templates folder, a migration file
     detail: str
     auto: bool  # whether `apply` takes it
@@ -799,6 +804,32 @@ def _take_journal(dep: Deployment, actor: str) -> list[str]:
     return [f"recorded the first state of {len(found.committed)} file(s) the journal did not name"]
 
 
+def _sections_step(dep: Deployment) -> tuple[Step, Path] | None:
+    """The step that writes a flat `catalyst.toml` in sections, a person's to ask for, and the file; None when it is
+    in sections already, or a legacy pointer (whose move writes sections)."""
+    path = project_file.find(dep.project_root) if not dep.standalone else None
+    if path is None or not project_file.is_flat(path):
+        return None
+    problems = _section_problems(dep, path)
+    if problems:
+        detail = f"{path.name} cannot be written in sections yet: {'; '.join(problems)}"
+    else:
+        lost = project_file.comments(path)
+        detail = (
+            f"write {path.name} in sections, once every catalyst (0.139.0 or later) and tool that opens this project "
+            "reads them (optional: `catalyst migrate --apply --sections`)"
+            + (f"; its {lost} comment line(s) are not kept" if lost else "")
+        )
+    return Step("sections", path.name, detail, False), path
+
+
+def _section_problems(dep: Deployment, path: Path) -> list[str]:
+    """`project_file.section_problems` of `path`, with whether the criterion has a git remote."""
+    from catalyst import proc
+
+    return project_file.section_problems(path, bool(proc.git(dep.root, "remote").stdout.strip()))
+
+
 def _since(dep: Deployment, current: str) -> str | None:
     """The kernel this deployment was at before its last sync, from the
     journal's sync entries; None when the journal names none."""
@@ -927,6 +958,9 @@ def plan(project: Path, kernel: Path | None, since: str | None = None) -> Plan:
         p.steps.append(identity)
     references = [s for s, _ in _reference_steps(dep, name)]
     p.steps += references
+    sections = _sections_step(dep)
+    if sections is not None:
+        p.steps.append(sections[0])
     p.since = since or _since(dep, current)
     p.steps += _judgment_steps(dep, kernel, p.since, current, bool(references))
     return p
@@ -940,10 +974,19 @@ def apply(
     runtime: bool = True,
     templates: set[str] | None = None,
     since: str | None = None,
+    sections: bool = False,
 ) -> tuple[Plan, list[str]]:
     """Take the layout step, the kernel's template steps and the module
     template steps `templates` opts into (type prefixes or template names,
-    or `all`); return the plan as it stood and what was done."""
+    or `all`), and with `sections` write a flat `catalyst.toml` in sections;
+    return the plan as it stood and what was done. A `catalyst.toml` that
+    cannot be converted refuses the whole run, before anything is taken."""
+    if sections and project_file.resolve(project) is not None:
+        dep = load(project)
+        step = _sections_step(dep)
+        problems = _section_problems(dep, step[1]) if step else []
+        if problems:
+            raise MigrateError(f"catalyst.toml is not written in sections: {'; '.join(problems)}")
     chosen = {t.upper() for t in templates or set()}
     from catalyst import move
 
@@ -1005,6 +1048,15 @@ def apply(
         done += said
         for s in before.steps:
             if s.kind == "reference":
+                s.taken = True
+    flat = _sections_step(load(project)) if sections else None
+    if flat is not None:
+        path = flat[1]
+        project_file.write(path, project_file.read(path), sectioned=True)
+        touched.append(path)
+        done.append(f"wrote {path.name} in sections (not committed)")
+        for s in before.steps:
+            if s.kind == "sections":
                 s.taken = True
     if touched:
         journal.append(

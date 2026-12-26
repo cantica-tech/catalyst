@@ -495,6 +495,7 @@ def test_init_signs_as_whoever_the_provider_verifies_unless_a_name_is_given(tmp_
     assert asked == [None]
     pointer = (req.project / "catalyst.toml").read_text(encoding="utf-8")
     assert 'created_by = "Ada Lovelace"' in pointer and "Someone Else" not in pointer
+    assert '[project]\nname = "app"' in pointer and "project_name" not in pointer  # FR-000612
     (tmp_path / "b").mkdir()
     other = request(tmp_path / "b", name="app2", identity=identity, runtime=False, at=None, verify_as="ada")
     init(other)
