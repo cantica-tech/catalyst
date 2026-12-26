@@ -8,6 +8,15 @@ messages.
 
 ## Unreleased
 
+- Fixed: `catalyst monitor` records the warnings and breaks of a commit whose changes were journaled before it was
+  made, in a `signal` entry of their own, without onboarding its files again (BUG-000070, STEP-000214,
+  fw-STRUCTURE-000036, amended). Such a commit was never onboarded, so its signals stayed message text: no inbox and
+  no `catalyst signal list` showed them. `monitor --json` lists it with `entries` 0; `--review` reviews only the
+  commits it onboarded.
+- Fixed: `scripts/check_kernel_purity.py --rules <criterion>` checks the kernel's rule documents, which live in
+  catalyst's criterion, for a module's names and roles, a retired rule and an `**Amended …**` note left out as history
+  (BUG-000070, STEP-000215, fw-IDENTITY-000020). A multi-word role name is now found across a line break and in the
+  plural, by this check and by `catalyst module audit`. `/dogfood` runs it.
 - Concurrent work merges without accidents (REQ-000144, ADR-000053; the first phase of merging by part and role, no
   roles involved yet):
   - Two people who each create an entity of one type no longer block each other on a `catalyst serve` server. Indexes,

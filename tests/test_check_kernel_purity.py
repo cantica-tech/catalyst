@@ -123,3 +123,59 @@ def test_a_modules_role_named_in_the_kernel_is_reported(tmp_path: Path):
     assert any("GUIDE.md:1: names module example-process's role id 'item-keeper'" in e for e in errors)
     assert any("GUIDE.md:2: mentions module example-process's role 'Steward'" in w for w in warnings)
     assert not [e for e in errors if "migrations" in e]
+
+
+def test_a_multi_word_role_broken_across_a_line_is_still_found(tmp_path: Path):
+    """BUG-000070: a line-by-line scan missed "the Item" / "Keeper"; the plural is the same role."""
+    mod = _write_module(tmp_path)
+    (mod / "module.yaml").write_text((mod / "module.yaml").read_text(encoding="utf-8") + ROLES, encoding="utf-8")
+    root = _repo(tmp_path, "Approved by\nthe Item\nKeepers of the board.\n")
+    errors, _ = _run(root)
+    assert any("GUIDE.md:2: names module example-process's role 'Item Keeper'" in e for e in errors)
+
+
+RULES = """# Framework rules
+
+### `fw-STRUCTURE-000001-abcdefgh` A live rule
+
+✅ The Item
+Keeper settles it.
+
+### `fw-STRUCTURE-000002-abcdefgh` Another live rule
+
+✅ Settled by the Rule Steward.
+
+**Amended 2026-12-04** (REQ-1): the grant's holders are the Rule Stewards, no longer the Item Keepers.
+
+### `fw-STRUCTURE-000003-abcdefgh` A retired rule 🗑
+
+🗑 retired: kept as history.
+
+The Item Keeper once settled it.
+
+### `fw-STRUCTURE-000004-abcdefgh` A rule after it
+
+✅ Nothing names a module's role here.
+"""
+
+
+def test_the_kernels_rule_documents_are_checked_except_their_history(tmp_path: Path):
+    """BUG-000070: the kernel's rules live in catalyst's criterion, which nothing checked; an amendment note and a
+    retired rule are history."""
+    mod = _write_module(tmp_path)
+    (mod / "module.yaml").write_text((mod / "module.yaml").read_text(encoding="utf-8") + ROLES, encoding="utf-8")
+    root = _repo(tmp_path, "Generic kernel text.\n")
+    criterion = tmp_path / "criterion"
+    (criterion / "rules" / "framework").mkdir(parents=True)
+    (criterion / "rules" / "domains").mkdir(parents=True)
+    (criterion / "rules" / "framework" / "fw-framework-rules.md").write_text(RULES, encoding="utf-8")
+    (criterion / "rules" / "domains" / "fw-STRUCTURE-tree.md").write_text("Grant `item-keeper`.\n", encoding="utf-8")
+    (criterion / "rules" / "domains" / "br-OTHER.md").write_text("The Item Keeper.\n", encoding="utf-8")  # not fw-
+    ids = ckp.catalog_module_ids(root / "framework" / "modules" / "catalog.md")
+    denylists = [ckp.build_denylist(ckp.find_module_dir(i, root)) for i in ids]
+    errors, _ = ckp.check_rules(criterion, denylists)
+    assert sorted(errors) == [
+        "rules/domains/fw-STRUCTURE-tree.md:1: names module example-process's role id 'item-keeper'",
+        "rules/framework/fw-framework-rules.md:5: names module example-process's role 'Item Keeper'",
+    ]
+    assert ckp.main(["--rules", str(criterion)], root=root) == 1
