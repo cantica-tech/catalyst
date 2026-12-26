@@ -679,6 +679,12 @@ def apply(
         if a.kind == "cli":
             shutil.copyfile(src.cli, root / "bin" / "catalyst.pyz")
             touched.append(root / "bin" / "catalyst.pyz")
+            # the CI gate verifies the vendored checker against its recorded hash: a criterion that has the gate
+            # gets the new CLI's hash with it, so the sync leaves it consistent however it is published (BUG-000071)
+            from catalyst.criterion import GATE_HASH, write_gate_hash
+
+            if (root / GATE_HASH).is_file() and write_gate_hash(dep):
+                touched.append(root / GATE_HASH)
         elif a.kind == "kernel-doc" and a.change in ("add", "update"):
             rel = a.target.removeprefix(".criterion/")
             (root / rel).parent.mkdir(parents=True, exist_ok=True)

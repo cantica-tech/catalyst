@@ -192,3 +192,24 @@ def test_check_reports_a_proposed_file_changed_outside_catalyst(project, tmp_pat
     (project / ".criterion" / found["file"]).write_text("tampered\n", encoding="utf-8")
     errors = [e for e in check.run(load(project)).errors if e.startswith("proposal")]
     assert len(errors) == 1 and "changed outside catalyst" in errors[0]
+
+
+def test_the_propose_level_alone_proposes_revises_and_withdraws(project, tmp_path, capsys):
+    """BUG-000101: where the deployment has a `/reconcile` command, no role below the ones deciding is granted it."""
+    coc = project / ".criterion" / "CODE-OF-CONDUCT.md"
+    write(
+        coc, "# Conduct\n\n## 4. Slash-command entry points\n\n- `/reconcile` — reconciliation cases.\n\n## 5. Next\n"
+    )
+    found, proposed = _offer(project, tmp_path, capsys)
+    revised = write(tmp_path / "r.md", proposed.replace("Better text.", "Best text."))
+    assert main(["reconcile", found["case"], "accept", "--as", "bob"]) == 1
+    assert "may not run /reconcile" in capsys.readouterr().err
+    assert main(["propose", ITEM, "--from", str(revised), "--as", "rev"]) == 1
+    assert "no reconciliation rights" in capsys.readouterr().err
+    assert main(["reconcile", found["case"], "propose", "--from", str(revised), "--as", "bob"]) == 0, (
+        capsys.readouterr().err
+    )
+    assert main(["reconcile", found["case"], "close", "--as", "bob"]) == 0, capsys.readouterr().err
+    assert _case(project, found["case"]).get("Status") == "Closed"
+    commands = [e["command"] for e in journal_entries(project / ".criterion") if e["artifact"] == found["case"]]
+    assert commands == ["catalyst propose"] * 3  # none needs `cmd:reconcile` when a server checks them

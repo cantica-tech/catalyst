@@ -60,6 +60,33 @@ def test_init_creates_the_meta_criterion_and_registers_the_members(tmp_path):
         ws.init(file, KERNEL, "Ada Lovelace")
 
 
+def test_init_journals_each_member_s_catalyst_toml_in_that_member(tmp_path):
+    """BUG-000066: init wrote each member's catalyst.toml and journaled it only in the workspace criterion, so
+    every member's check failed on an unjournaled catalyst.toml."""
+    from catalyst import check, journal
+
+    file, a, b = _workspace(tmp_path)
+    ws.init(file, KERNEL, "Ada Lovelace", "ada")
+    for project in (a, b):
+        dep = load(project)
+        entries = [e for _, e, _ in journal.read(dep) if e and e.get("command") == "catalyst workspace init"]
+        assert len(entries) == 1
+        entry = entries[0]
+        assert entry["actor"] == "ada" and entry["tier"] == "chore" and entry["action"] == "update"
+        assert [f["path"] for f in entry["files"]] == ["catalyst.toml"]
+        assert not [e for e in check.run(dep).errors if "catalyst.toml" in e]
+
+
+def test_init_reports_a_member_whose_journal_it_cannot_write(tmp_path):
+    file, a, b = _workspace(tmp_path)
+    criterion = pf.home_criterion("billing")
+    criterion.rename(criterion.with_name("away"))  # b's criterion is unreachable: its catalyst.toml is not journaled
+    _, steps = ws.init(file, KERNEL, "Ada Lovelace", "ada")
+    assert pf.read(b / "catalyst.toml")["workspace"] == "platform"
+    refused = [s for s in steps if "catalyst.toml not journaled" in s]
+    assert len(refused) == 1 and f"from {b}," in refused[0] and "journal append" in refused[0]  # a's was journaled
+
+
 def test_a_member_sees_the_workspace_rules_and_pointer(tmp_path):
     """A member inherits the workspace's rules, and its pointer to catalyst-users when it has none (design 29)."""
     from catalyst import provider

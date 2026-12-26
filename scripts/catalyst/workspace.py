@@ -19,7 +19,7 @@ from pathlib import Path
 
 import project_file
 from catalyst import journal, proc
-from catalyst.deployment import load_working_copy
+from catalyst.deployment import DeploymentNotFound, load, load_working_copy
 from catalyst.ids import generate_userid
 
 
@@ -198,6 +198,27 @@ def init(
         data["updated"] = datetime.date.today().isoformat()
         project_file.write(toml, data)
         steps.append(f"{project.name}: catalyst.toml names workspace '{name}' (not committed)")
+        # the member's own journal records its catalyst.toml, or its check fails on it (BUG-000066)
+        try:
+            journal.append(
+                load(project),
+                journal.AppendRequest(
+                    command="catalyst workspace init",
+                    action="update",
+                    artifact=f"workspace {name}",
+                    targets=[],
+                    intent=[f"Join the workspace {name}: the member reads the rules its members share."],
+                    files=[str(toml)],
+                    actor=who.username,
+                    allow_unchanged=True,
+                    tier="chore",
+                ),
+            )
+        except (DeploymentNotFound, journal.JournalError) as exc:
+            steps.append(
+                f"{project.name}: catalyst.toml not journaled ({exc}): from {project}, `catalyst journal append "
+                f"--command 'catalyst workspace init' --action update --file catalyst.toml --tier chore`"
+            )
     dep = load_working_copy(root)
     journal.append(
         dep,

@@ -6,6 +6,95 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.139.0 — 2026-12-26
+
+- `catalyst.toml` may have one section per subject (REQ-000143, ADR-000052, fw-STRUCTURE-000042), beside the flat
+  layout: `[project]`, `[catalyst]`, `[criterion]`, `[product]`, `[journal]`, `[policy]` and `[serve]`, recognised by
+  `[project]`; `FORMAT.md` §1 gives each key's place. This release reads both and keeps a file in the layout it has;
+  `catalyst init` still writes the flat one, and no migration converts a file yet. Do not convert one by hand while an
+  older catalyst, or a tool that reads only the flat keys, opens the project.
+- Changed: `repoed` and `catalyst_repo` are no longer written, and are dropped from `catalyst.toml` when a command next
+  writes it. Nothing read them: a criterion is shared when `share`, its URL or its git remote says so.
+- Fixed: a command that writes `catalyst.toml` (or `profile.toml`) keeps the tables it does not know; it dropped them.
+- The merge table (REQ-000145, ADR-000053): a module may declare in `module.yaml` `merge` which of its roles decides
+  each part of its types and which may write it, and a criterion may replace a line in `IAM/merge.json`. `catalyst
+  check` and `catalyst module audit` check it, and the new `catalyst merge table [<TYPE>] [--json]` shows the table in
+  force. It is declared only: no merge changes.
+- The journal records what a report on the merge table will need (REQ-000145):
+  - `role_ids`, on every entry: the ids of the installed roles the signer held, as the identity provider said. **The
+    shared journal keeps people's roles for good.** A `catalyst serve` server refuses a push that records a role its
+    signer does not hold. An older server ignores the field; an older entry has none.
+  - `versions`, on a merge's entry: the three versions of each file both sides changed.
+  - A push, pull or landing that stops on a conflict is journaled, once per set of versions (`action: "conflict"`,
+    `stopped`). `criterion push` commits that entry on the topic branch.
+- New: `catalyst merge report [--since <date>] [--json]` says what the merge table would have decided for each file two
+  sides changed at once, part by part, and where a person decided otherwise (REQ-000145). It only reads.
+- Fixed: whoever wrote a version of a file stays its author when someone else records it again, by settling a conflict
+  with it or restoring it, and cannot approve it at a gate (BUG-000103). Only the last to record it counted. Both
+  count now: such a version needs its approval from a third person.
+- Fixed: `CLI.md`'s steps for withdrawing an edit that conflicts in `criterion push` led to the same conflict again
+  (BUG-000104). They now rebase by hand, taking the shared version at each stop, and a test runs them as written.
+- Fixed: `catalyst signal settle --how rule|dismiss` settles a break that only `catalyst gate` finds, in a commit whose
+  message carries no trailer for it (BUG-000105, fw-STRUCTURE-000031). Such a commit failed its pull request for good.
+  A signal recorded later for the same commit is no longer taken for one already settled.
+- Changed: the Observer's description no longer says it proposes changes; no command ever let it (REQ-000145).
+- Fixed: `catalyst monitor` records the warnings and breaks of a commit whose changes were journaled before it was
+  made, in a `signal` entry of their own, without onboarding its files again (BUG-000070, STEP-000214,
+  fw-STRUCTURE-000036, amended). Such a commit was never onboarded, so its signals stayed message text: no inbox and
+  no `catalyst signal list` showed them. `monitor --json` lists it with `entries` 0; `--review` reviews only the
+  commits it onboarded.
+- Fixed: `scripts/check_kernel_purity.py --rules <criterion>` checks the kernel's rule documents, which live in
+  catalyst's criterion, for a module's names and roles, a retired rule and an `**Amended …**` note left out as history
+  (BUG-000070, STEP-000215, fw-IDENTITY-000020). A multi-word role name is now found across a line break and in the
+  plural, by this check and by `catalyst module audit`. `/dogfood` runs it.
+- Fixed: `scripts/check_kernel_purity.py` reads a format-3 module's entity types (its `entities` map), so it checks
+  entity prefixes, folders and names again; it read only format 2's `entity_types`, and checked none of them since the
+  modules moved to format 3 (BUG-000102, STEP-000222, fw-STRUCTURE-000018). A numbered citation (`PREFIX-000125`) is
+  an ID and passes; a folder counts only in a criterion path (`.criterion/<folder>/`, `<location>/<folder>/`,
+  `<folder>/<PREFIX>-`, `<folder>.md`), not as any `tests/`; `CHANGELOG.md` and the migrations are history for entity
+  names too.
+- Concurrent work merges without accidents (REQ-000144, ADR-000053; the first phase of merging by part and role, no
+  roles involved yet):
+  - Two people who each create an entity of one type no longer block each other on a `catalyst serve` server. Indexes,
+    fields derived from references and the signers ledger merge by what each side added and removed, on `share pull`
+    and `share push`, and on `criterion push`. What people wrote on both sides still stops, and so does a reference
+    added while the other side changed the entity's `Status`.
+  - The entry of a merge names every author of the merged version (`authors`), and none of them can approve it at a
+    gate. Only the person who pushed was recorded.
+  - A landing that shares a file with an open one waits for it. A conflict on a document opens a `RECON-` case, when
+    the server has an identity to sign its own entries.
+  - `catalyst serve` refuses a push with an entry whose command none of the signer's grants allows (identity
+    provider tokens). **Someone whose role lacks a grant they used from an altered or outdated client is now refused.**
+    The server ignores the client's `role_check = "warn"`.
+  - Fixed: on a criterion joined through a server, a file's first journal entry recorded it as new (`before: null`).
+    `journal verify` accepts two people starting from a file's state before its first entry.
+- Fixed: `catalyst sync apply` rewrites a shared criterion's gate hash (`bin/catalyst.pyz.sha256`) when it replaces
+  the vendored CLI, and journals it with the sync (BUG-000071, STEP-000203, fw-STRUCTURE-000011). Only `catalyst
+  criterion push` rewrote it, so a sync published with a plain `git push` failed the criterion's CI gate, on that
+  push and every pull request after it. A criterion without the gate still gets no hash file.
+- Fixed: `catalyst edit`'s help names entity IDs only, as fw-STRUCTURE-000021 defines the verb; it promised rule
+  IDs, then refused them as unknown artifacts (BUG-000073, STEP-000204). Given a rule ID, `edit` (and `rename`,
+  `status set`, `link`, `unlink`) now says it is a rule and that a rule changes in its document (`/rule amend`,
+  `/rule retire`, journaled with `catalyst journal append --command /rule`).
+- Fixed: from an installed catalyst, `catalyst definition migrate ledger|user|role <version>` finds the kernel's
+  own definitions without `--kernel`, as migrations 0.106.0 and 0.128.0 and `catalyst migrate` tell a deployment to
+  run it (BUG-000074, STEP-000205). It looked only in a catalyst checkout, so it knew only the module's types.
+  `catalyst migrate` had the same gap: it planned with no kernel, so it compared no templates and listed no
+  judgment steps. Both now use the kernel the running catalyst.pyz carries, as `catalyst init` does, and ask for
+  `--kernel` when there is none.
+- Fixed: `catalyst workspace init` journals the `catalyst.toml` change it makes in each member's own journal
+  (BUG-000066, STEP-000206, fw-STRUCTURE-000009). It journaled only in the workspace criterion, so every member's
+  `catalyst check` failed on an unjournaled `catalyst.toml`. A member whose criterion it cannot reach is reported
+  with the `catalyst journal append` that settles it.
+- Fixed: `catalyst migrate` lists only the judgment steps left (BUG-000075, STEP-000211, fw-STRUCTURE-000037).
+  One whose outcome is on disk (a `catalyst definition migrate <type> <version>` step and its definition's version,
+  the landing policy and `IAM/landing.json`, the criterion's old place and the documents that still name it) drops
+  once done; the others stay, marked not checkable. `migrate --json`'s steps gain `checkable`.
+- Fixed: a person whose reconciliation level is `propose` can propose a change, revise a proposal and withdraw their
+  own (BUG-000101, fw-IDENTITY-000008). All three also asked for the `cmd:reconcile` grant, which only the roles that
+  decide cases hold, so Contributors and Developers were refused; and `catalyst serve` refused an author's withdrawal.
+  Deciding a case still needs the grant and the level `full`.
+
 ## 0.138.2 — 2026-12-25
 
 - Fixed: `catalyst monitor` (and `catalyst journal adopt`) no longer reorders a file's journal chain when it onboards

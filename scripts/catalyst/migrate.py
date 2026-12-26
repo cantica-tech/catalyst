@@ -25,7 +25,9 @@ Three kinds of step, in this order:
   any in a rule document and any in a deployed definition (frozen, INV-23)
   are a person's: `judgment` steps.
 - `judgment`: each step a migration since the previous sync leaves to a
-  person, listed, never taken.
+  person, listed, never taken. One whose outcome catalyst can read on disk
+  (`checkable`: a definition's version, `IAM/landing.json`, no mention of the
+  criterion's old place left) is listed only until it is done (BUG-000075).
 
 `plan` changes nothing; `apply` takes the layout and template steps,
 journaled, and lists the judgment ones again. `decline` records a module
@@ -51,6 +53,11 @@ from catalyst import compose, journal
 from catalyst.deployment import Deployment, load
 
 # a migration's step that adds a template as the next version: catalyst does it (`template` steps)
+# the judgment steps whose outcome is on disk (BUG-000075): a definition moved, the landing policy chosen, the
+# mentions of the criterion's old place settled
+DEFINITION_MIGRATE = re.compile(r"`catalyst definition migrate ([\w-]+) (\d+)`")
+LANDING_INIT = re.compile(r"`catalyst landing init\b")
+OLD_PLACE = "catalyst: the criterion's old place"
 TEMPLATE_STEP = re.compile(r"templates/[\w.-]+\.template\.md`? as (?:its|the) next version")
 JUDGMENT = re.compile(r"^\d+\.\s+\*\*Judgment(?:,\s*([^*:]*))?:?\*\*:?\s*(.*)$")
 CATALOG_ROW = re.compile(r"^\| v(\d+) \|")
@@ -79,6 +86,7 @@ class Step:
     source: str | None = None  # the migration that asks for it (judgment)
     type: str | None = None  # a module type's prefix (a template step the person opts into)
     taken: bool = False  # `apply` took it
+    checkable: bool = False  # a judgment step whose outcome catalyst reads on disk: listed only until it is done
 
 
 @dataclass
@@ -544,7 +552,8 @@ def _reference_steps(dep: Deployment, name: str | None) -> list[tuple[Step, Path
                     f"{rel} {frozen or 'names `.criterion`'} (line(s) {_lines(bare)}): reword it to the "
                     f"criterion's place, `{new_place(name)}`, or keep it where it describes the old layout"
                 )
-            steps.append((Step("judgment", rel, detail, False, "catalyst: the criterion's old place"), path))
+            # checkable: it is listed while the file names `.criterion` (BUG-000075)
+            steps.append((Step("judgment", rel, detail, False, OLD_PLACE, checkable=True), path))
     return steps
 
 
@@ -593,8 +602,27 @@ def _vt(version: str) -> tuple[int, ...]:
     return tuple(int(n) for n in re.findall(r"\d+", version)[:3])
 
 
-def _judgment_steps(dep: Deployment, kernel: Path | None, since: str | None, current: str) -> list[Step]:
-    """Each step left to a person by a migration in (since, current], kernel's then each module's."""
+def _done(dep: Deployment, text: str, references: bool) -> bool | None:
+    """Whether a judgment step's outcome is on disk: True when done, False when not yet, None when catalyst cannot
+    tell (BUG-000075). `references`: whether a living file still names the criterion's old place."""
+    from catalyst.admin import definition_version
+    from catalyst.landing import LANDING
+
+    wanted = DEFINITION_MIGRATE.findall(text)
+    if wanted:
+        return all(definition_version(dep, entity) >= int(version) for entity, version in wanted)
+    if LANDING_INIT.search(text):
+        return (dep.root / LANDING).is_file()
+    if OLD_PLACE in text:
+        return not references
+    return None
+
+
+def _judgment_steps(
+    dep: Deployment, kernel: Path | None, since: str | None, current: str, references: bool = False
+) -> list[Step]:
+    """Each step left to a person by a migration in (since, current], kernel's then each module's; one whose
+    outcome is on disk and done is left out, the others say whether catalyst can tell (`checkable`)."""
     from catalyst import sync
 
     if since is None:
@@ -635,7 +663,11 @@ def _judgment_steps(dep: Deployment, kernel: Path | None, since: str | None, cur
                     text = f"({j.group(1).strip()}) {text}"
                 if TEMPLATE_STEP.search(text):
                     continue  # catalyst takes it: a `template` step
-                steps.append(Step("judgment", f"{owner} {m['to']}", text, False, f"{owner}: migrations/{m['file']}"))
+                done = _done(dep, text, references)
+                if done:
+                    continue  # taken: its outcome is on disk (BUG-000075)
+                source = f"{owner}: migrations/{m['file']}"
+                steps.append(Step("judgment", f"{owner} {m['to']}", text, False, source, checkable=done is not None))
     return steps
 
 
@@ -677,9 +709,10 @@ def plan(project: Path, kernel: Path | None, since: str | None = None) -> Plan:
     identity = _identity_step(dep)
     if identity is not None:
         p.steps.append(identity)
-    p.steps += [s for s, _ in _reference_steps(dep, name)]
+    references = [s for s, _ in _reference_steps(dep, name)]
+    p.steps += references
     p.since = since or _since(dep, current)
-    p.steps += _judgment_steps(dep, kernel, p.since, current)
+    p.steps += _judgment_steps(dep, kernel, p.since, current, bool(references))
     return p
 
 

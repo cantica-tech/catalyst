@@ -148,6 +148,10 @@ def run(dep: Deployment) -> Report:
 
     report.errors += [f"landing: {p}" for p in landing.problems(dep, corpus)]
     report.warnings += [f"landing: {w}" for w in landing.warnings(dep)]
+    from catalyst import merge_table
+
+    report.errors += [f"merge table: {p}" for p in merge_table.problems(dep)]
+    report.warnings += [f"merge table: {w}" for w in merge_table.warnings(dep)]
     from catalyst import roles
 
     report.warnings += [f"roles: {p}" for p in roles.problems(dep)]  # each role under its owner (fw-IDENTITY-000020)

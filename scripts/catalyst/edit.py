@@ -118,6 +118,11 @@ def _ticked(ids: list[str]) -> str:
 def _artifact(corpus: Corpus, item_id: str) -> Artifact:
     arts = corpus.artifacts.get(item_id)
     if not arts:
+        if corpus.rule_id(item_id):  # the verbs change entities; a rule changes in its document (BUG-000073)
+            raise EditError(
+                f"'{item_id}' is a rule, not an entity: a rule changes in its document (`/rule amend`, `/rule "
+                "retire`), journaled with `catalyst journal append --command /rule`"
+            )
         raise EditError(f"no artifact '{item_id}' in this deployment")
     return arts[0]
 
@@ -128,7 +133,7 @@ def _check_refs(dep: Deployment, corpus: Corpus, fd: FieldDefinition, ids: list[
     else:
         allowed = set((fd.target_type or "").split("|")) - {""}
         known = {i for i, arts in corpus.artifacts.items() if not allowed or arts[0].prefix in allowed}
-        # an entity stored as a table row (a roadmap's `RM-`) is citable like a file's (BUG-000020)
+        # an entity stored as a table row (a roadmap's items) is citable like a file's (BUG-000020)
         known |= {i for prefix, ids in corpus.row_items.items() if not allowed or prefix in allowed for i in ids}
     missing = [i for i in ids if i not in known and not (fd.target_type == "rule" and corpus.rule_id(i))]
     if missing:
@@ -817,6 +822,20 @@ RECON_VERBS = (*RESOLVING, "propose", "close")
 LEVELS = {"none": 0, "propose": 1, "full": 2}
 
 
+PROPOSE = "propose"
+
+
+def reconcile_command(corpus: Corpus, case_id: str, verb: str) -> str:
+    """The command whose grant a `reconcile` verb needs. Deciding a case needs `reconcile`. Proposing, and closing an
+    open proposal, which only its author may do (withdrawn), need no command's grant: the reconciliation level alone
+    allows them (rr-META-016)."""
+    from catalyst import proposals
+
+    found = corpus.artifacts.get(case_id)
+    withdrawing = verb == "close" and found and proposals.is_proposal(found[0]) and proposals.is_open(found[0])
+    return PROPOSE if verb == PROPOSE or withdrawing else "reconcile"
+
+
 def reconciliation_level(dep: Deployment, signer: dict) -> tuple[str, str]:
     """The signer's reconciliation level, from catalyst-users: the highest `reconcile:<level>` grant their token
     carries (fw-IDENTITY-000008), and where it comes from."""
@@ -933,7 +952,8 @@ def reconcile(
     art.file.write_text(body, encoding="utf-8")
     _finish(
         dep,
-        "/reconcile",
+        # what needs no `/reconcile` grant is not journaled as that command: a server checks the grant of each entry
+        "catalyst propose" if verb == PROPOSE or withdrawing else "/reconcile",
         "status-change" if new != status else "update",
         case_id,
         targets,

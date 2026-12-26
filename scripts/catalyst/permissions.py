@@ -110,6 +110,40 @@ def refusal(dep: Deployment, signer: dict, command: str, also: tuple[str, ...] =
     )
 
 
+# The command a writing verb's change is for (rr-META-000011), when the deployment's §4 has no command of the verb's
+# own name: the one whose work the verb does. `role_check = "warn"` warns instead of refusing, as for every verb.
+VERB_COMMANDS = {
+    "id": "create",
+    "rename": "create",
+    "edit": "create",
+    "link": "create",
+    "unlink": "create",
+    "repair": "create",
+    "approve": "status",
+    "landing": "share",
+}
+
+
+def verb_command(dep: Deployment, verb: str) -> str:
+    """The command whose grant `verb` needs: a §4 command of its own name when the deployment composes one, else
+    the command it serves (`VERB_COMMANDS`)."""
+    return verb if required(dep, verb) else VERB_COMMANDS.get(verb, verb)
+
+
+def entry_refusal(dep: Deployment, signer: dict, entry: dict) -> str | None:
+    """Why the signer may not have made the change a journal entry records, or None: what the CLI checks before it
+    writes, checked again where the change arrives (`catalyst serve`, REQ-000144). The entry's command decides, a
+    `catalyst <verb>` by the command that verb serves, `catalyst new` by the type it created. As in the CLI, a tier
+    and a command the deployment does not have are not checked."""
+    command = str(entry.get("command") or "").strip()
+    if command == "catalyst new":
+        return creation_refusal(dep, signer, str(entry.get("artifact") or "").split("-")[0])
+    words = command.split()
+    if len(words) > 1 and words[0] == "catalyst" and words[1] in VERB_COMMANDS:
+        command = verb_command(dep, words[1])
+    return refusal(dep, signer, command)
+
+
 def roles_document(dep: Deployment, kernel_roles: list[dict]) -> tuple[dict, list[str]]:
     """The roles document to give `catalyst-users roles provision` (fw-IDENTITY-000014, fw-IDENTITY-000020): the
     kernel's overarching roles, then each installed module's own roles, in install order, each tagged with its

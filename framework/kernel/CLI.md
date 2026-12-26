@@ -148,6 +148,8 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst approvals <id>` | the gates covering an entity: approvals counted and missing | `--json` |
 | `catalyst landing init` | choose the landing policy: the Admin's assent to the landings it allows | `--as`, `--force`, `--intent`, `--json`, `--policy` |
 | `catalyst landing show` | read-only: the landing policy in force and where it comes from | `--json` |
+| `catalyst merge table <type>` | read-only: which role decides and writes each part, and where each line is from | `--json` |
+| `catalyst merge report` | read-only: what the merge table would have decided for the work that met so far | `--json`, `--since` |
 | `catalyst restore <id>` | write an entity back as it stood at a time: a new journaled change | `--as`, `--command`, `--forewarned`, `--intent`, `--json`, `--preview`, `--tier`, `--to` |
 | `catalyst status set <id> <status>` | set Status, checked against the type's statuses and transitions | `--as`, `--command`, `--force`, `--forewarned`, `--intent`, `--json`, `--preview`, `--through`, `--tier` |
 | `catalyst link <id> <field> <ids>` | cite IDs in a reference field, keeping the back-reference | `--as`, `--command`, `--forewarned`, `--intent`, `--json`, `--preview`, `--tier` |
@@ -164,7 +166,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst guide migrate <name> <version>` | re-render a deployed guide from another template version (L6) | `--as`, `--intent`, `--json` |
 | `catalyst sync plan` | list what a sync would change, and the migrations to run | `--as`, `--base-kernel`, `--cli`, `--commands-dir`, `--intent`, `--json`, `--kernel`, `--module` |
 | `catalyst sync apply` | do the mechanical half of /sync-framework, then journal it | `--as`, `--base-kernel`, `--cli`, `--commands-dir`, `--intent`, `--json`, `--kernel`, `--module` |
-| `catalyst monitor` | onboard the source's new commits with their signals (a Criterion Admin's, an Admin's or the jōshi's) | `--as`, `--branch`, `--json`, `--no-fetch`, `--review` |
+| `catalyst monitor` | onboard the source's new commits with their signals, and record the warnings and breaks of those journaled before they were made (a Criterion Admin's, an Admin's or the jōshi's) | `--as`, `--branch`, `--json`, `--no-fetch`, `--review` |
 | `catalyst review <commit>` | what an agent reviews a source commit with: its diff and the rules it serves | `--json` |
 | `catalyst signal list` | the warnings and breaks nobody settled | `--all`, `--json` |
 | `catalyst signal add <commit>` | record a warning or a break found for a commit after it was made (the review) | `--as`, `--kind`, `--subject`, `--text` |
@@ -215,7 +217,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst open` | make the project ready on this machine (join, runtime) and say where it stands | `--agent`, `--fetch`, `--json` |
 | `catalyst share info` | the driver, where the shared copy is, what it can do | `--json` |
 | `catalyst share status` | this criterion against its shared copy | `--fetch`, `--json` |
-| `catalyst share pull` | bring in what the shared copy has (refuses with unpublished work) | — |
+| `catalyst share pull` | bring in what the shared copy has (git: refuses with unpublished work; server: stops on a conflict) | — |
 | `catalyst share push` | publish this criterion's changes (git: a topic branch and a pull request) | `--as`, `--json`, `--message`, `--no-pr`, `--yes` |
 | `catalyst share create <url>` | publish a local-only criterion for the first time (git, or a server) | `--as`, `--branch`, `--driver`, `--protect`, `--yes` |
 | `catalyst share join <url>` | bring a shared criterion to this machine (a project with catalyst.toml) | — |
@@ -963,7 +965,8 @@ commit through.
 - `catalyst signal settle <commit> --how code|rule|dismiss [--by <commit|rule>] --intent <why>`: settles a commit's
   warnings and breaks, journaled (`settle` entries). `rule` (a rule was amended or created) and `dismiss` (not a real
   break) need the rule grant, and only they clear a break for `catalyst gate`. A commit the monitor never onboarded
-  has the warnings and breaks its own message carries recorded first.
+  has the warnings and breaks its own message carries recorded first. When none waits, `rule` and `dismiss` record and
+  settle the breaks `catalyst gate` finds in the commit; `code` does not, as it clears none for the gate.
 
 The inbox lists them as `commit-warning` and `commit-break`, for holders of the rule grant (the monitor, the Tech
 Leads) only; a commit carrying a note and not yet onboarded is an `unrecorded-commit` settled by `catalyst monitor`.
@@ -1620,9 +1623,10 @@ or value, as an error.
   one journal entry (action `approve`, no file changed) naming the gate and
   the version approved: the blob of the entity's file as it is now. Refused,
   saying why: a gate that does not cover the entity, a signer who is not
-  active or does not hold the gate's role, the author of that version (the
-  actor of the entry that wrote it: an author never approves their own
-  change), or a second approval of the same version by the same person.
+  active or does not hold the gate's role, an author of that version (the
+  actor of any entry that made it, or anyone a merge's `authors` names: an
+  author never approves their own change; whoever settled a conflict by taking
+  that version, or restored it, counts beside who wrote it), or a second approval of the same version by the same person.
 - `catalyst approvals <ID> [--json]`: each gate covering the entity, the
   approvals that count for its current version and how many are missing
   (`spec/approvals.schema.json`). Once the text changes, earlier approvals
@@ -1668,6 +1672,59 @@ nothing lands through it yet.
   or type, as a `landing:` error, and warns when a criterion shared through a
   server names no `target.credential`.
 
+### The merge table: `merge table`, `merge report`
+
+Which role decides each part of an entity, and which may write it
+(ADR-000053). A part is the title, a field or a `##` section. A module
+declares the lines of its own types, by its own roles, in `module.yaml`
+`merge` (`MODULE-SPECIFICATION.md` §6.8). A criterion replaces a line, or
+adds one, in `IAM/merge.json`
+(`framework/kernel/schemas/merge.schema.json`), naming any installed role:
+
+```json
+{
+  "format": 1,
+  "rules": [
+    { "type": "ITEM", "part": "section:Summary",
+      "decides": ["editor"], "writes": ["author"] }
+  ]
+}
+```
+
+The kernel holds the rest: the Rule Steward decides rules and domains, an
+admin `IAM/` (which no line changes), a type's workflow its `Status`, and an
+admin every part no line covers. **The table is declared, checked and shown;
+it settles no merge yet.**
+
+- `catalyst merge table [<TYPE>] [--json]`: the table in force, and where
+  each line is from (`spec/merge-table.schema.json`). It names the roles that
+  cannot edit an entity by themselves: a line grants no command.
+- `catalyst check` reports a malformed line, or one naming an unknown type,
+  field or role, as a `merge table:` error, and leaves it out of the table;
+  it warns of a section the type's template does not have.
+- `catalyst merge report [--since <date>] [--json]`: what the table would
+  have decided for each file two sides changed at once, part by part
+  (`spec/merge-report.schema.json`). It ends with what a person decided
+  otherwise, what is left to a person, and the parts no line covers. Nothing
+  is stored: correct the table, and the whole report follows.
+
+The report reads what the journal records of a merge (`versions`, `stopped`)
+and of its signers (`role_ids`): merges from before those were recorded are
+not in it. For each part:
+
+- **Standing.** The strongest a person's recorded roles give: decides, writes
+  or none. On the shared side, everyone who changed the part counts; on the
+  incoming side, whoever changed it last. A role that administers counts only
+  where the line names it.
+- **One side changed it:** it lands, or is a proposal without standing.
+- **Both did:** a list takes both sides' changes; otherwise the higher
+  standing stands and the other is kept as a proposal. Equal standing is a
+  tie, and without any both are proposals. A `Status` is its workflow's; a
+  person settles one both moved.
+- **A conflict** counts once, however often the push is tried again. It is
+  settled once the shared copy holds its entry; "stands now" is that copy's
+  version, as last fetched.
+
 Every journal entry also says how its change was made, `via`
 (fw-STRUCTURE-000022): `agent` in an agent's session (`catalyst mcp` and
 `catalyst agent run` set `CATALYST_VIA=agent` for what they run; `AI_AGENT`,
@@ -1711,7 +1768,8 @@ reconciliation case with `Trigger: proposal`.
   case as `reconciliations/<RECON-id>.proposed` (`Proposed`, its blob); one
   journal entry, the entity's file untouched. A rule is proposed as its
   rule document, whole. `-` reads the content from standard input. Needs a
-  `propose` or `full` reconciliation level (a `reconcile:<level>` grant).
+  `propose` or `full` reconciliation level (a `reconcile:<level>` grant), and
+  no command's grant: only deciding a case needs `cmd:reconcile`.
 - `catalyst reconcile <case> accept` writes the proposed content to the
   entity (its derived fields recomputed), journaled by the acceptor with
   `proposal` and `proposed_by` (the proposed version's author); refused
@@ -1720,7 +1778,9 @@ reconciliation case with `Trigger: proposal`.
   proposed version are recorded. `accept-with-edits --from <file>` writes
   the acceptor's content instead. `propose --from <file>` revises the
   proposal against the entity as it is now (a new base). Its author may
-  `close` it while it is open (withdrawn); `reject` writes nothing.
+  `close` it while it is open (withdrawn). Both need the level alone, as
+  proposing does, and are journaled as `catalyst propose`. `reject` writes
+  nothing.
 - `catalyst approve <case> --gate <gate>` approves the proposed version of
   the case's entity; once it lands those approvals count for the entity,
   and the proposal's author, not the acceptor, is the version's author.
@@ -2209,8 +2269,10 @@ a change to a file it already has is not journaled, when a new entry is
 signed by anyone but the token's user, when an artifact ID is already
 another file's, or when a `RECON-` case changes beyond the signer's
 `reconciliation` level. `pull` writes what changed on the server, appends
-other people's shards, and stops with nothing written when a file it would
-overwrite changed here too: a human settles it (a `RECON-` case).
+other people's shards, and stops with no file changed when a file it would
+overwrite changed here too: a human settles it (a `RECON-` case), and the
+journal records the versions that met. The server also refuses an entry that
+records a role its signer does not hold (`role_ids`, REQ-000145).
 
 ### `catalyst serve [--db <file>] [--host <addr>] [--port <n>]`
 
@@ -2260,8 +2322,12 @@ introspection says the token is active, issued by that issuer and meant for the
 API client, kept at most 30 seconds. The signer of a push is the line of
 `IAM/signers.jsonl` for the token's issuer and subject; a push may add ledger
 lines for its own identity only (an import, every signer's) and never change
-one. A client sends its provider token when it is logged in, else its
-`share login` token.
+one. Each new entry of such a push is checked against the signer's grants, as
+the CLI checks them where the change is made: an entry for a command none of
+them allows refuses the whole push, naming the grant (REQ-000144). The server
+always enforces it, whatever `role_check` the client's `catalyst.toml` says. A
+`cst_` token carries no grants and is not checked. A client sends its provider
+token when it is logged in, else its `share login` token.
 
 `--criterion <name>` names the criterion the database serves, its
 `project_name`: recorded once (a later start with another name is refused;
@@ -2333,8 +2399,16 @@ says (`IAM/landing.json`, `catalyst landing show`).
   pending, never a pass), or, with the `git` forge, `catalyst check` on the
   merge result. Otherwise the landing waits (`waiting-review`,
   `waiting-admin`, `check-failed`) until it is merged or closed on the host.
-  A file the shared branch changed since a batch is a `conflict`: nothing is
-  pushed, its batches stay held for a human.
+  A group sharing a file with an open landing stays `held` until that one is
+  merged or closed. A file the shared branch changed since a batch is a
+  `conflict`: nothing is pushed, its batches stay held for a human. When the
+  server has an identity to sign its own entries (whoever opened its
+  membership ledger, `serve members open`), an index or the signers ledger
+  both sides changed is merged instead and journaled as the server's, and a
+  conflict on a document opens a `RECON-` case (`merge-conflict`) naming both
+  versions, once per document while that case is open (REQ-000144). The
+  journal keeps the versions that met, on the case's entry or on one of its
+  own (REQ-000145).
 - `serve landing list [--json]`: each landing, its state, batches and pull
   request, and the batches still held.
 - `serve landing retry <n>`: holds a conflicted, failed or closed landing's
@@ -2388,7 +2462,7 @@ repository has a **shared branch** (`criterion_branch`, default
 own repository at `$CATALYST_HOME/projects/<name>/criterion`; nothing of it
 is in the product:
 
-- `create <url>` pushes the criterion there and records `repoed`,
+- `create <url>` pushes the criterion there and records
   `catalyst_repo_url` and `criterion_branch` in `catalyst.toml` (staged,
   journaled). No submodule, no `.gitignore` change.
 - `join [<url>]` clones the criterion repository named in `catalyst.toml`
@@ -2452,7 +2526,7 @@ With `<url>`, in order:
    branch.
 5. Replaces the `.criterion` symlink with a submodule on that branch,
    drops `/.criterion` from the product's `.gitignore`, and records
-   `repoed: true`, `catalyst_repo_url` and `criterion_branch` in
+   `catalyst_repo_url` and `criterion_branch` in
    `<app-name>.catalyst`.
 6. Stages `.gitmodules`, the gitlink, the pointer and `.gitignore` in the
    product repository. It commits nothing: commit them when ready.
@@ -2474,7 +2548,7 @@ repository (`--url`, or asked for on an interactive terminal). Where this
 machine holds the local working copy (the symlink), it is published there
 as by `create <url>`. Otherwise the repository — which must already have
 the shared branch — is added as the submodule, `/.criterion` leaves
-`.gitignore`, the pointer records `repoed`, `catalyst_repo_url` and
+`.gitignore`, the pointer records `catalyst_repo_url` and
 `criterion_branch`, and those product files are staged and journaled in
 the working copy (land the entry with the next `push`). A local working
 copy that already has a remote is not converted: `create <url>` does
@@ -2511,18 +2585,23 @@ order:
    first. Rewrites `.gitattributes`; commits every change with
    `<message>`.
 3. Rebases onto the shared branch (after fetching the other contributors'
-   journal pins, so their entries verify). A conflict aborts the rebase and
-   fails with the conflicting files: nothing is pushed. Resolve by hand,
-   or withdraw your side and record a proposed resolution as a `RECON-`
-   case for a human to accept (`/reconcile`); never apply one
-   automatically. To withdraw a conflicting edit: take the shared version
-   of the file (`git -C .criterion checkout origin/<shared> -- <file>`),
-   journal and commit that, open the `RECON-` case with your proposed
-   content, then `push` again.
+   journal pins, so their entries verify). A file that conflicts only in what
+   catalyst generates (a field derived from other entities' references) is
+   merged by what each side added and removed. Not when one side changed the
+   entity's `Status`: its guard may no longer hold, so a person settles it.
+   Any other conflict aborts the rebase and fails with the conflicting
+   files: nothing is pushed. Resolve by hand, or withdraw your side and
+   record a proposed resolution as a `RECON-` case for a human to accept
+   (`/reconcile`); never apply one automatically. To withdraw a conflicting
+   edit, see below. The conflict is journaled and committed on the topic
+   branch, once per set of versions: `action: "conflict"`, no file, the
+   versions both sides hold (`versions`, REQ-000145).
 4. Regenerates the indexes (`index regen`) and, when the union merge or
    the regeneration changed an index, appends one journal entry
    (`command: "catalyst criterion push"`, `action: "update"`) recording
-   their merged state, and commits it.
+   their merged state, and commits it. The entry's `authors` name everyone
+   whose version a merged file holds; none of them can approve it at a gate.
+   Its `versions` name the three versions of each file both sides changed.
 5. Runs `catalyst check`, then `integrity` against the shared branch
    (nothing it records may be missing). Either failing pushes nothing.
 6. With no commit ahead of the shared branch, prints `nothing to push`
@@ -2536,6 +2615,32 @@ order:
    the branch to open a pull request from, and the reason.
 
 Once the pull request is merged, `sync` brings the result back.
+
+**To withdraw a conflicting edit** (step 3) and propose it instead. Which
+version stands is a person's decision: an agent runs this only when told to
+(law L4). In the criterion's working copy (`catalyst where` says where), with
+the edit already committed by the push that stopped:
+
+```sh
+cp <file> <copy>                  # your version, outside the criterion
+git rebase origin/<shared>        # stops at the conflict
+git checkout --ours -- <file>     # while rebasing, `ours` is the shared side
+git add -- <file>
+git rebase --continue             # stops again if a later commit conflicts
+```
+
+Repeat the last three for each stop and each conflicting file; `git rebase
+--abort` undoes it all. Then, from the project:
+
+```sh
+catalyst journal append --command chore --action update --artifact <ID> \
+    --tier chore --intent "<why>" --file .criterion/<file> --allow-unchanged
+catalyst propose <ID> --from <copy>
+catalyst share push -m "<message>"
+```
+
+Taking the shared file in a new commit is not enough: the push replays each
+unpushed commit in turn, and the withdrawn edit conflicts again.
 
 With `"pull_requests": false` in the landing policy (`IAM/landing.json`;
 gate (i) of design 35 §4, a solo project), step 7 lands the batch straight
@@ -2675,6 +2780,8 @@ What each command prints with `--json`, and the JSON Schema in `spec/` that desc
 | `catalyst approvals` | `spec/approvals.schema.json` |
 | `catalyst landing init` | `spec/landing-init.schema.json` |
 | `catalyst landing show` | `spec/landing-show.schema.json` |
+| `catalyst merge table` | `spec/merge-table.schema.json` |
+| `catalyst merge report` | `spec/merge-report.schema.json` |
 | `catalyst restore` | `spec/change.schema.json` |
 | `catalyst status set` | `spec/change.schema.json` |
 | `catalyst link` | `spec/change.schema.json` |
@@ -2891,7 +2998,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--json` | machine-readable output (JSON on stdout) |
 |  | `--preview` | say what the change would do (its `try`); keep nothing |
 |  | `--forewarned` | try it first, then make it anyway, recording in its journal entry what it adds to `check` |
-| `catalyst edit` | `<id>` | an entity or rule ID |
+| `catalyst edit` | `<id>` | an entity ID (a rule's text changes in its document: /rule amend) |
 |  | `--field` `FIELD` | NAME=VALUE: a plain field (repeatable; references: `link`) |
 |  | `--section` `SECTION` | HEADING=TEXT: a section's new text (repeatable) |
 |  | `--section-file` `SECTION_FILE` | HEADING=FILE: a section's new text from a file (repeatable) |
@@ -2918,6 +3025,10 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--intent` `INTENT` | why (repeatable; journaled) |
 |  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst landing show` | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst merge table` | `<type>` | an entity type's prefix, or rule, domain or IAM (default: all) |
+|  | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst merge report` | `--since` `SINCE` | only merges from this date/time on (ISO 8601) |
+|  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst restore` | `<id>` | an entity or rule ID |
 |  | `--to` `TO` | a journal timestamp (ISO; the version after the last entry at or before it), or #N (after its Nth change) |
 |  | `--as` `AS_USER` | you, as logged in: names only the verified identity, never another person (fw-IDENTITY-000002) |
@@ -2971,7 +3082,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 | `catalyst definition list` | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst definition migrate` | `<entity>` | the entity type's definitions folder name, e.g. role |
 |  | `<version>` | the definition version to migrate the type's artifacts to |
-|  | `--kernel` `KERNEL` | framework/kernel of the catalyst release (default: this checkout's) |
+|  | `--kernel` `KERNEL` | framework/kernel of the catalyst release (default: this checkout's, else the one catalyst.pyz carries) |
 |  | `--as` `AS_USER` | you, as logged in: names only the verified identity, never another person (fw-IDENTITY-000002) |
 |  | `--intent` `INTENT` | why (repeatable; journaled) |
 |  | `--json` | machine-readable output (JSON on stdout) |
@@ -3082,7 +3193,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--name` `NAME` | rename a home-store project |
 |  | `--no-runtime` | do not fill the criterion's .venv now |
 |  | `--as` `AS_USER` | you, as logged in, recorded in the journal (fw-IDENTITY-000002) |
-| `catalyst migrate` | `--kernel` `KERNEL` | framework/kernel of a catalyst checkout, or a kernel release (dir or zip) |
+| `catalyst migrate` | `--kernel` `KERNEL` | framework/kernel of a catalyst checkout, or a kernel release (dir or zip); default: this checkout's, else the one catalyst.pyz carries |
 |  | `--apply` | move a legacy layout and add the templates, journaled |
 |  | `--template` `TYPE` | with --apply: also add this module type's new template (its prefix or template name, or `all`) (repeatable) |
 |  | `--decline` `TYPE` | record that you do not want this module type's new template (its prefix or name, or `all`), journaled; it is no longer offered until the module ships a different one (repeatable) |
@@ -3284,6 +3395,10 @@ These apply to every entry the CLI writes (`Rules-of-Rules.md` §12).
 - **Writer.** Every CLI-written entry carries
   `"writer": "catalyst/<version>"`. `verify` holds such entries to its
   errors; entries without it are legacy and only warned about.
+- **Roles.** An entry records the ids of the installed roles its signer held
+  (`role_ids`), as the identity provider said when they signed. The shared
+  journal keeps them for good, and shows them to everyone who reads the
+  criterion.
 - **Pinning.** Every journaled blob is kept reachable under
   `refs/catalyst/journal`: a commit chain whose tree holds each blob
   under its own hash. Unreachable blobs are otherwise pruned by `git gc`,

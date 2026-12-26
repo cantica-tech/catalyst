@@ -746,8 +746,6 @@ def _install(req: InitRequest, created: list[Path]) -> list[str]:
         "kernel_version": version,
         "module": manifest.id if manifest else None,
         "agent": req.agent,
-        "repoed": False,
-        "catalyst_repo": None,
         "catalyst_repo_url": None,
         "created_by": installer.name or installer.username,
         "criterion_branch": None,

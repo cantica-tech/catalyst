@@ -132,6 +132,22 @@ def test_a_providers_token_is_accepted_only_when_introspection_says_so(seeded):
     assert app.user_for("tok-other-audience") is None and app.user_for("tok-other-issuer") is None
 
 
+def test_a_push_is_checked_against_the_signers_grants(seeded, monkeypatch):
+    """REQ-000144: a provider's signer pushes only what their grants allow, checked before anything is applied."""
+    app, _ = seeded
+    seen = []
+
+    def refuse(user, entries):
+        seen.append((user["name"], sorted(user["grants"]), [e["command"] for e in entries]))
+        raise serve.ServeError(403, "none of their grants allows it")
+
+    monkeypatch.setattr(app, "_check_grants", refuse)
+    claims = _claims("sub-dan", resource_access={"catalyst": {"roles": ["cmd:status"]}})
+    with pytest.raises(serve.ServeError, match="none of their grants"):
+        _push(app, claims, "dan", None, _line("sub-dan", "Dd12Ee34", "dan"))
+    assert seen == [("Dan", ["cmd:status"], ["/x"])] and app.head()["seq"] == 1
+
+
 def test_an_unreachable_provider_is_503(seeded):
     app, provider = seeded
     provider.down = True

@@ -105,7 +105,8 @@ def test_warn_mode_writes_and_says_why(team, capsys):
     assert "may not run /create" in capsys.readouterr().err
 
 
-# BUG-000050 (rr-META-000011): every writing verb checks the grant of the command its change is for.
+# BUG-000050 (rr-META-000011): every writing verb checks the grant of the command its change is for; `propose` alone
+# needs none, only the reconciliation level (BUG-000101, tests/test_catalyst_proposals.py).
 VERBS = [
     (["id", "next", "ITEM"], "create"),
     (["rename", ITEM, "--title", "Renamed"], "create"),
@@ -115,7 +116,6 @@ VERBS = [
     (["repair", "derived"], "create"),
     (["approve", ITEM, "--gate", "any"], "status"),
     (["landing", "init", "--policy", "open"], "share"),
-    (["propose", ITEM, "--from", "-"], "reconcile"),
     (["reconcile", "RECON-000001-x", "close"], "reconcile"),
 ]
 
@@ -255,3 +255,20 @@ def test_role_document_prints_the_kernels_roles_and_other_role_verbs_refuse(team
     assert "/reconcile" in roles["rule-steward"]["actions"] and roles["rule-steward"]["owner"] == "kernel"
     assert main(["role", "add", "Planner"]) == 1
     assert "catalyst role document" in capsys.readouterr().err
+
+
+def test_an_entrys_command_needs_the_grant_the_cli_needs(team):
+    """REQ-000144: what `catalyst serve` checks of each entry a push brings."""
+    dep = load(team)
+
+    def why(command: str, *grants: str) -> str | None:
+        entry = {"command": command, "artifact": ITEM}
+        return permissions.entry_refusal(dep, _user("Bob", ["Developer"], list(grants)), entry)
+
+    assert "cmd:status" in (why("/status") or "") and why("/status", "cmd:status") is None
+    assert why("/status", "cmd:*") is None
+    assert why("/create-item", "cmd:create-item") is None and why("/create-item", "cmd:status")
+    assert why("catalyst approve", "cmd:status") is None and why("catalyst approve")  # the command it serves
+    assert why("catalyst edit", "cmd:create") is None and why("catalyst edit", "cmd:status")
+    assert why("chore") is None and why("/no-such-command") is None  # as in the CLI
+    assert why("catalyst new", "create:ITEM") is None and "may not create ITEM" in (why("catalyst new") or "")

@@ -48,7 +48,7 @@ def test_create_publishes_the_home_criterion_without_a_submodule(shared):
     assert git(criterion, "remote", "get-url", "origin") == str(shared["remote"])
     assert git(shared["remote"], "rev-parse", "criterion") == git(criterion, "rev-parse", "HEAD")
     data = pf.read(ada / "catalyst.toml")
-    assert data["repoed"] is True and data["catalyst_repo_url"] == str(shared["remote"])
+    assert "repoed" not in data and data["catalyst_repo_url"] == str(shared["remote"])
     assert not (ada / ".gitmodules").exists() and not (ada / ".criterion").exists()
     assert cr.status(load(ada)).mode == "home"
 

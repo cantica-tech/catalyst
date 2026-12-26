@@ -58,7 +58,9 @@ codes are listed in `CLI.md`.
 
 `catalyst.toml` at the product repository's root, committed: the only
 catalyst file a project holds (INV-6, law L5). The directory holding it is
-the **project root**. Flat `key = value` lines, no tables, never a path:
+the **project root**. It never holds a path. It has two layouts, which
+read the same; the first is what `catalyst init` writes, flat
+`key = value` lines:
 
 ```toml
 project_name = "shop"
@@ -66,12 +68,42 @@ format = "1.0-rc"
 kernel_version = "0.52.0"
 module = "example-process"
 agent = "claude-code"
-repoed = false
 created_by = "Ada Lovelace"
 created = "2026-09-28"
 updated = "2026-09-28"
 journal_since = "4f1c2a9e0b7d3c5e8a6f9b2d1c0e7a3b5d8f6c4e"
 ```
+
+The second has one section per subject (fw-STRUCTURE-000042). Its
+`[project]` section is what tells it from the first, never `format`:
+
+```toml
+format = "1.0-rc"
+
+[project]
+name = "shop"
+created = "2026-09-28"
+created_by = "Ada Lovelace"
+updated = "2026-09-28"
+
+[catalyst]
+kernel = "0.52.0"
+module = "example-process"
+agent = "claude-code"
+
+[criterion]
+url = "git@example.com:shop/shop-criterion.git"
+branch = "criterion"
+
+[journal]
+since = "4f1c2a9e0b7d3c5e8a6f9b2d1c0e7a3b5d8f6c4e"
+```
+
+A command that changes the file keeps its layout, and every key and table
+it does not know; comments are not kept. A catalyst before this layout
+finds no project in a sectioned file: do not convert one while such a
+catalyst, or another tool that reads only the flat keys, still opens the
+project.
 
 **Legacy.** A deployment made before kernel 0.48 has `<app-name>.catalyst`
 instead — one JSON object with the same keys — read for one minor and
@@ -80,36 +112,36 @@ the first, in name order, that parses as a JSON object is read.
 
 <!-- generated: project-keys (scripts/gen_docs.py; do not edit by hand) -->
 
-| Field | Type | Meaning | Checked |
-|---|---|---|---|
-| `project_name` | string | The project's name: its criterion is `$CATALYST_HOME/projects/<project_name>/criterion`. | — |
-| `format` | string | The format version this deployment is written in: `1.0-rc` today, `1.0` read ahead of the release. | `check`: warning if absent, error if not supported. |
-| `kernel_version` | string | The kernel version the deployment is at. | Structure: must equal the criterion's `version.txt` (`version drift`). |
-| `module` | string | The first installed module's id; `modules/modules.json` records every one. | A module that cannot be found leaves the checks kernel-only (the check's scope line says so). |
-| `agent` | string | The project's default agent, e.g. `claude-code` (`unknown` if none was given). Each user's own choice wins: `catalyst open --agent <id>` records it in `$CATALYST_HOME/projects/<name>/agent`, never here. | — |
-| `workspace` | string | Optional: the VS Code workspace this project is a member of; it inherits that workspace criterion's rules, domains, roles template and, when it has none, its pointer to catalyst-users (R3.1b, design 29). | — |
-| `role_check` | string | Optional: `enforce` (the default) or `warn`. A writing verb refuses a signer whose grants from catalyst-users do not allow its command, or warns with `warn` (decision D5, design 29). | — |
-| `embed_origins` | string | Optional: the origins, comma-separated (`https://wiki.example.com, http://localhost:3000`), whose pages may read this criterion through `catalyst serve --local` (decision B8): their reads get CORS headers, each with its reader's token; nothing is written. Absent: no other origin. | `serve` refuses an origin that is not `scheme://host[:port]`. |
-| `analysis_passes` | integer | Optional: the default number of independent passes of an analysis, `2` (four-eyes, the default) or `1`; `catalyst analysis start --passes` overrides it for one analysis. | `catalyst analysis start` refuses another value. |
-| `governance` | string | Optional. `suspended`: the owner suspended enforcement — `catalyst hook stop` reports it and never blocks; `catalyst check` still reports everything. | — |
-| `share` | string | Optional: the criterion's sharing driver, `git`, `serve` or `local` (`catalyst share`). Absent: `git` when the criterion has a remote or `catalyst_repo_url` is set, else `local`. | An unknown driver is refused by `catalyst share`. |
-| `share_url` | string | With `share = "serve"`: the server's URL (`catalyst serve`). Each user's token for it is in `$CATALYST_HOME/credentials` (`catalyst share login`), never here. | `catalyst share` refuses `serve` without it. |
-| `product_provider` | string | Optional: the product repository's provider, `github`, `gitlab`, `forgejo` or `git` (design 35 §3, fw-STRUCTURE-000030), chosen at `catalyst init`. Absent: read from `origin`'s URL (a public host), else plain git. A self-hosted server is never guessed from its URL: it is named here. | An unknown provider is refused where catalyst reaches the provider. |
-| `product_provider_api` | string | Optional: a self-hosted product provider's REST root, e.g. `http://localhost:3000/api/v1` for the local Forgejo `catalyst setup` starts. Absent: the public host's. | — |
-| `criterion_provider` | string | Optional: the criterion repository's provider, as `product_provider`; the two may differ. Absent: read from `catalyst_repo_url`. | An unknown provider is refused where catalyst reaches the provider. |
-| `criterion_provider_api` | string | Optional: a self-hosted criterion provider's REST root, as `product_provider_api`. | — |
-| `repoed` | boolean | `true` once the deployment is shared (INV-18). | — |
-| `catalyst_repo` | string or null | Informational name of the criterion repository. | — |
-| `catalyst_repo_url` | string or null | The criterion repository's URL, when shared. | — |
-| `criterion_branch` | string or null | The shared branch; `null` means `criterion`. | — |
-| `created_by` | string or null | The installing user's name (`ACCESS-CONTROL.md`). Informational. | — |
-| `created` | date | When the project file was written. | — |
-| `updated` | date | When it last changed. | — |
-| `journal_since` | string | The baseline for changes made outside catalyst: the product commit after which every commit's changes must be in the journal (`catalyst init` writes `HEAD`); `""` checks the whole history. | `check`: warning if absent (history not checked); unrecorded changes after it reported (§7). |
-| `strict_journal` | boolean | Optional, default `false`: `true` makes unrecorded changes errors before format `1.0`. | — |
+| Field | In sections | Type | Meaning | Checked |
+|---|---|---|---|---|
+| `project_name` | `[project]` `name` | string | The project's name: its criterion is `$CATALYST_HOME/projects/<project_name>/criterion`. | — |
+| `format` | `format`, at the top level | string | The format version this deployment is written in: `1.0-rc` today, `1.0` read ahead of the release. | `check`: warning if absent, error if not supported. |
+| `kernel_version` | `[catalyst]` `kernel` | string | The kernel version the deployment is at. | Structure: must equal the criterion's `version.txt` (`version drift`). |
+| `module` | `[catalyst]` `module` | string | The first installed module's id; `modules/modules.json` records every one. | A module that cannot be found leaves the checks kernel-only (the check's scope line says so). |
+| `agent` | `[catalyst]` `agent` | string | The project's default agent, e.g. `claude-code` (`unknown` if none was given). Each user's own choice wins: `catalyst open --agent <id>` records it in `$CATALYST_HOME/projects/<name>/agent`, never here. | — |
+| `workspace` | `[project]` `workspace` | string | Optional: the VS Code workspace this project is a member of; it inherits that workspace criterion's rules, domains, roles template and, when it has none, its pointer to catalyst-users (R3.1b, design 29). | — |
+| `role_check` | `[policy]` `role_check` | string | Optional: `enforce` (the default) or `warn`. A writing verb refuses a signer whose grants from catalyst-users do not allow its command, or warns with `warn` (decision D5, design 29). | — |
+| `embed_origins` | `[serve]` `embed_origins` | string | Optional: the origins, comma-separated (`https://wiki.example.com, http://localhost:3000`), whose pages may read this criterion through `catalyst serve --local` (decision B8): their reads get CORS headers, each with its reader's token; nothing is written. Absent: no other origin. | `serve` refuses an origin that is not `scheme://host[:port]`. |
+| `analysis_passes` | `[policy]` `analysis_passes` | integer | Optional: the default number of independent passes of an analysis, `2` (four-eyes, the default) or `1`; `catalyst analysis start --passes` overrides it for one analysis. | `catalyst analysis start` refuses another value. |
+| `governance` | `[policy]` `enforcement` | string | Optional. `suspended`: the owner suspended enforcement — `catalyst hook stop` reports it and never blocks; `catalyst check` still reports everything. | — |
+| `share` | `[criterion]` `share` | string | Optional: the criterion's sharing driver, `git`, `serve` or `local` (`catalyst share`). Absent: `git` when the criterion has a remote or `catalyst_repo_url` is set, else `local`. | An unknown driver is refused by `catalyst share`. |
+| `share_url` | `[criterion]` `server` | string | With `share = "serve"`: the server's URL (`catalyst serve`). Each user's token for it is in `$CATALYST_HOME/credentials` (`catalyst share login`), never here. | `catalyst share` refuses `serve` without it. |
+| `product_provider` | `[product]` `provider` | string | Optional: the product repository's provider, `github`, `gitlab`, `forgejo` or `git` (design 35 §3, fw-STRUCTURE-000030), chosen at `catalyst init`. Absent: read from `origin`'s URL (a public host), else plain git. A self-hosted server is never guessed from its URL: it is named here. | An unknown provider is refused where catalyst reaches the provider. |
+| `product_provider_api` | `[product]` `provider_api` | string | Optional: a self-hosted product provider's REST root, e.g. `http://localhost:3000/api/v1` for the local Forgejo `catalyst setup` starts. Absent: the public host's. | — |
+| `criterion_provider` | `[criterion]` `provider` | string | Optional: the criterion repository's provider, as `product_provider`; the two may differ. Absent: read from `catalyst_repo_url`. | An unknown provider is refused where catalyst reaches the provider. |
+| `criterion_provider_api` | `[criterion]` `provider_api` | string | Optional: a self-hosted criterion provider's REST root, as `product_provider_api`. | — |
+| `catalyst_repo_url` | `[criterion]` `url` | string or null | The criterion repository's URL, when shared through git (INV-18). | — |
+| `criterion_branch` | `[criterion]` `branch` | string or null | The shared branch; `null` means `criterion`. | — |
+| `created_by` | `[project]` `created_by` | string or null | The installing user's name (`ACCESS-CONTROL.md`). Informational. | — |
+| `created` | `[project]` `created` | date | When the project file was written. | — |
+| `updated` | `[project]` `updated` | date | When it last changed. | — |
+| `journal_since` | `[journal]` `since` | string | The baseline for changes made outside catalyst: the product commit after which every commit's changes must be in the journal (`catalyst init` writes `HEAD`); `""` checks the whole history. | `check`: warning if absent (history not checked); unrecorded changes after it reported (§7). |
+| `strict_journal` | `[journal]` `strict` | boolean | Optional, default `false`: `true` makes unrecorded changes errors before format `1.0`. | — |
 
 Read from an older project file, never written:
 
+- `repoed`: Whether the deployment is shared, before `share`, `catalyst_repo_url` and the criterion's git remote alone told it; ignored, and dropped when the file is next written.
+- `catalyst_repo`: The criterion repository's name, which its URL holds; ignored, and dropped when the file is next written.
 - `name`: `project_name` before it had that name.
 - `framework_version`: `kernel_version` before 0.35.0.
 - `agent-source`: A path to the criterion, written by kernels before 0.37.0; honoured when present.
@@ -436,7 +468,8 @@ userid of the line it names, as when a jōshi moves to catalyst-users.
 **Commit signals** (fw-STRUCTURE-000036): a source commit's message may carry `Catalyst-Note: -1 …`,
 `Catalyst-Warning: 0 [<subject>] …` and `Catalyst-Break: 1 [<subject>] …` trailers, and a person's `Catalyst-Ack: …`.
 The journal records them in `signal` entries (`commit`, `signals`: each `kind`, `level`, `subject`, `text`) and their
-settlement in `settle` entries (`settles`: each `commit`, `index`, `how`, `by`).
+settlement in `settle` entries (`settles`: each `commit`, `index`, `how`, `by`). A signal's index is its place in its
+entry, from 0; in a later entry for the same commit each signal carries its own `index`, which follows the earlier ones.
 
 Grants come from the provider's token, never from the criterion:
 `cmd:<command>` allows that command, `cmd:*` every one, and
@@ -507,7 +540,7 @@ development/journal.jsonl            # before 0.50 only: read, never written
 | `timestamp` | string | UTC, `YYYY-MM-DDTHH:MM:SSZ`; non-decreasing down a shard. |
 | `actor` | string | The signer: its `username` in the signers ledger (§6); before kernel 0.106, a registered user's `git_username`, else `name`. |
 | `command` | string | The command, e.g. `/create-item`; for a tiered change outside any command, the tier (`chore`). |
-| `action` | string | `create`, `update`, `close`, `retire`, `status-change` or `sync`. |
+| `action` | string | `create`, `update`, `close`, `retire`, `status-change` or `sync`; `conflict` on the entry of a merge that stopped. |
 | `artifact` | string | The artifact or rule ID, or a short description when there is none. |
 | `targets` | list of strings | Rule or artifact IDs the change serves; `[]` states that it serves none. |
 | `intent` | list of strings | One or more statements of the goal (at least one, non-empty). |
@@ -517,6 +550,10 @@ development/journal.jsonl            # before 0.50 only: read, never written
 | `writer` | string | `catalyst/<version>` on every CLI-written entry. |
 | `tier` | string | Optional: one of the active module's tiers (`module.yaml` `tiers:`; by default `chore`, `fix` or `feature`). |
 | `via` | string | Optional (from kernel 0.116.0, on every entry): how the change was made: `agent` (in an agent's session), `person`, or `server` (a server's own entry); fw-STRUCTURE-000022. An earlier entry has none. |
+| `authors` | object | Optional, on the entry of a merge catalyst made: for each path whose merged versions had several authors, their names. None of them approves that version (REQ-000144). |
+| `role_ids` | list of strings | Optional (REQ-000145): the ids of the installed roles the signer held when signing, as the identity provider said; `criterion-admin` only for who administers this criterion. `[]`: verified, none held. Absent: nobody verified, a server's own entry, or an earlier entry. A `catalyst serve` server refuses a push that records a role its signer does not hold; without one it is only the signer's claim. An approval also has `roles`, the display names a gate counts. |
+| `versions` | object | Optional, on the entry of a merge, made or stopped (REQ-000145): for each criterion file both sides changed, the blobs `base` (what both started from), `shared` (the shared copy's) and `incoming` (not shared yet), `null` where the file was absent. Pinned and shared like the blobs of `files`. |
+| `stopped` | list of strings | Optional, on the entry of a push, pull or landing that stopped on a conflict (REQ-000145): the files a person settles. `files` is empty and `action` is `conflict`, except on the entry of the `RECON-` case a landing opened. Written once per set of `versions`. |
 | `origin` | string | Optional: `manual` on an entry `catalyst journal adopt` wrote for a commit made outside catalyst. |
 | `commit` | string | With `origin`: the adopted product commit's full sha. |
 | `files[].superseded` | bool | Optional, on an adopted entry: the file was journaled again after the commit, so this records history only — excluded from the hash chain, the file's last state and restore. |

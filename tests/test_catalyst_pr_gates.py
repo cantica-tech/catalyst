@@ -11,7 +11,7 @@ from datetime import datetime
 import pytest
 
 import schema_check
-from catalyst import check, gates, pr_gates
+from catalyst import check, gates, journal, pr_gates, signals
 from catalyst.__main__ import main
 from catalyst.corpus import load_corpus
 from catalyst.deployment import load
@@ -195,6 +195,76 @@ def test_a_break_settled_by_code_still_fails_the_gate(lived, capsys):
     capsys.readouterr()
     assert main(["--project", str(project), "gate", "HEAD~1..HEAD"]) == 1
     assert "1 breach(es)" in capsys.readouterr().out
+
+
+def _signal_entries(project):
+    return [e for _, e, _ in journal.read(load(project)) if e and e.get("action") in ("signal", "settle")]
+
+
+def test_a_break_only_the_gate_finds_is_settled_by_a_holder_of_the_rule_grant(lived, capsys):
+    """BUG-000105: a commit that breaks a gate rule and carries no trailer (no hook ran) could not be settled, so
+    its pull request failed for good. `code` never clears a break for the gate, so it records nothing."""
+    project, item = lived
+    _commit(project, f"feat({item}): after it was closed", "h.txt", when="2099-01-01T00:00:00Z")
+    assert main(["--project", str(project), "gate", "HEAD~1..HEAD"]) == 1
+    settle = ["--project", str(project), "signal", "settle", "HEAD", "--as", "ada", "--intent", "closed first"]
+    before = _signal_entries(project)
+    assert main([*settle, "--how", "code", "--by", "abc1234"]) == 1
+    assert "no warning or break waits" in capsys.readouterr().err
+    assert _signal_entries(project) == before
+
+    assert main([*settle, "--how", "dismiss"]) == 0
+    assert "1 signal(s)" in capsys.readouterr().out
+    assert main(["--project", str(project), "gate", "HEAD~1..HEAD"]) == 0
+    assert "0 breach(es), 1 settled" in capsys.readouterr().out
+    assert signals.waiting(load(project)) == []
+    assert main([*settle, "--how", "dismiss"]) == 1  # settled once: nothing is recorded again
+    assert len(_signal_entries(project)) == len(before) + 2
+
+
+def test_a_commit_the_gate_passes_has_nothing_to_settle(lived, capsys):
+    project, _ = lived
+    _commit(project, f"feat({RULE}): fine", "h.txt")
+    before = _signal_entries(project)
+    settle = ["--project", str(project), "signal", "settle", "HEAD", "--as", "ada", "--intent", "none"]
+    assert main([*settle, "--how", "dismiss"]) == 1
+    assert "no warning or break waits" in capsys.readouterr().err
+    assert _signal_entries(project) == before
+
+
+def test_whoever_lacks_the_rule_grant_records_and_settles_nothing(lived, monkeypatch, capsys):
+    project, item = lived
+    _commit(project, f"feat({item}): after it was closed", "h.txt", when="2099-01-01T00:00:00Z")
+    before = _signal_entries(project)
+    monkeypatch.setattr(signals, "holds_rule_grant", lambda user: False)
+    settle = ["--project", str(project), "signal", "settle", "HEAD", "--as", "ada", "--intent", "mine"]
+    assert main([*settle, "--how", "dismiss"]) == 1
+    assert "does not hold the rule grant" in capsys.readouterr().err
+    assert _signal_entries(project) == before
+
+
+def test_a_break_found_after_a_warning_was_settled_waits_for_its_own_decision(lived, capsys):
+    """A signal is settled by its commit and index: a later record of the same commit starts after the earlier one,
+    so settling the warning never settles the break (BUG-000105)."""
+    project, item = lived
+    message = f"feat({item}): after it was closed\n\nCatalyst-Warning: 0 [X] looks odd\n"
+    _commit(project, message, "h.txt", when="2099-01-01T00:00:00Z")
+    settle = ["--project", str(project), "signal", "settle", "HEAD", "--as", "ada", "--how", "dismiss"]
+    assert main([*settle, "--intent", "the warning is fine"]) == 0
+    assert main(["--project", str(project), "gate", "HEAD~1..HEAD"]) == 1  # the break is not the warning
+
+    sha = signals.recorded(load(project))[-1].commit
+    signals.add(load(project), load_corpus(load(project)), sha, "warning", "a review's", "Y", "ada")
+    assert [(w.index, w.signal.subject) for w in signals.waiting(load(project))] == [(1, "Y")]
+    assert main([*settle, "--intent", "the review's is fine too"]) == 0
+    assert main([*settle, "--intent", "closed before its commit"]) == 0
+    assert [(w.index, w.signal.subject) for w in signals.recorded(load(project))] == [
+        (0, "X"),
+        (1, "Y"),
+        (2, "no-finished-item"),
+    ]
+    capsys.readouterr()
+    assert main(["--project", str(project), "gate", "HEAD~1..HEAD"]) == 0
 
 
 def test_an_artifact_is_judged_by_its_status_when_the_commit_was_made(project, monkeypatch):

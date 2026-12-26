@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import subprocess
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -124,7 +125,7 @@ class Share(Protocol):
     def status(self, fetch: bool = False) -> ShareStatus: ...
     def head(self) -> str | None: ...
     def preview(self, fetch: bool = True) -> Preview | ServePreview: ...  # what push would publish
-    def pull(self) -> str: ...
+    def pull(self, signer: Callable[[], dict] | None = None) -> str: ...  # who signs what the pull merges
     def push(self, signer: dict, message: str, open_pr: bool = True) -> dict: ...
 
 
@@ -150,7 +151,7 @@ class LocalShare:
     def preview(self, fetch: bool = True) -> Preview:
         raise ShareError(NOT_SHARED)
 
-    def pull(self) -> str:
+    def pull(self, signer: Callable[[], dict] | None = None) -> str:
         raise ShareError(NOT_SHARED)
 
     def push(self, signer: dict, message: str, open_pr: bool = True) -> dict:
@@ -202,7 +203,7 @@ class GitShare:
             raise ShareError(NOT_SHARED)
         return cr.preview(self.dep, fetch=fetch)
 
-    def pull(self) -> str:
+    def pull(self, signer: Callable[[], dict] | None = None) -> str:
         from catalyst import criterion as cr
 
         try:

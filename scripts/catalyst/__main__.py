@@ -876,6 +876,50 @@ def cmd_landing(args) -> int:
     return 0
 
 
+def cmd_merge(args) -> int:
+    """`catalyst merge table [<TYPE>]` and `merge report` (ADR-000053, REQ-000145): who decides each part of an
+    entity, and what that would have decided so far. Read-only."""
+    from catalyst import merge_table
+
+    dep = open_deployment(args)
+    if args.merge_command == "report":
+        from catalyst import journal, merge_report
+
+        try:
+            report = merge_report.build(dep, args.since)
+        except journal.JournalError as exc:
+            print(f"catalyst: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else merge_report.render(report).rstrip())
+        return 0
+    try:
+        found = merge_table.show(dep, args.type)
+    except merge_table.MergeTableError as exc:
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(found, indent=2, ensure_ascii=False))
+        return 0
+    rows = [("TYPE", "PART", "DECIDES", "WRITES", "COMBINES AS", "FROM")]
+    for line in found["lines"]:
+        part = "every other part" if line["part"] == merge_table.REST else line["part"].removeprefix("field:")
+        if line["type"] not in dep.etds:
+            part = "all of it"
+        decides = ", ".join(line["decides"]) or "its workflow"
+        rows.append((line["type"], part, decides, ", ".join(line["writes"]) or "-", line["how"], line["source"]))
+    widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
+    for row in rows:
+        print("  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip())
+    print("\nThe table is declared and checked only: it settles no merge yet.")
+    if found["undeclared"]:
+        print(f"Decided by an admin whole, no line declared: {', '.join(found['undeclared'])}")
+    if found["cannot_edit"]:
+        print(f"Cannot edit with this role alone (no /create): {', '.join(found['cannot_edit'])}")
+    for p in found["problems"]:
+        print(f"problem: {p}")
+    return 0
+
+
 def cmd_approvals(args) -> int:
     """`catalyst approvals <ID>`: each gate covering the entity, what counts and what is missing."""
     from catalyst import gates
@@ -919,26 +963,11 @@ def _warn_thin(intent: list[str]) -> None:
         )
 
 
-# The command a writing verb's change is for (rr-META-000011), when the deployment's §4 has no command of the verb's
-# own name: the one whose work the verb does. `role_check = "warn"` warns instead of refusing, as for every verb.
-_VERB_COMMANDS = {
-    "id": "create",
-    "rename": "create",
-    "edit": "create",
-    "link": "create",
-    "unlink": "create",
-    "repair": "create",
-    "approve": "status",
-    "landing": "share",
-}
-
-
 def _verb_command(dep, verb: str) -> str:
-    """The command whose grant `verb` needs: a §4 command of its own name when the deployment composes one, else
-    the command it serves (`_VERB_COMMANDS`)."""
+    """The command whose grant `verb` needs (`permissions.verb_command`)."""
     from catalyst import permissions
 
-    return verb if permissions.required(dep, verb) else _VERB_COMMANDS.get(verb, verb)
+    return permissions.verb_command(dep, verb)
 
 
 def _edit_command(dep, args) -> tuple[str, tuple[str, ...]]:
@@ -1127,7 +1156,6 @@ def cmd_admin(args) -> int:
     from catalyst import admin
     from catalyst.corpus import load_corpus
     from catalyst.ids import resolve_signer
-    from module_loader import REPO_ROOT
 
     dep = open_deployment(args)
     intent = args.intent or []
@@ -1141,8 +1169,17 @@ def cmd_admin(args) -> int:
                 )
             }
         else:
-            kernel = args.kernel or (REPO_ROOT / "framework" / "kernel")
-            entity, old = admin.migrate_definition(dep, args.entity, args.version, kernel, signer, intent)
+            import tempfile
+
+            from catalyst.bundle import default_kernel
+
+            with tempfile.TemporaryDirectory(prefix="catalyst-kernel-") as tmp:
+                # no --kernel: this checkout's, else the one this catalyst.pyz carries, as `init` finds it; the
+                # kernel's own types (ledger, user, role) are there, as the migration notes expect (BUG-000074)
+                kernel = args.kernel or default_kernel(Path(tmp))
+                if kernel is None:
+                    raise admin.AdminError("no kernel here to read definitions from: pass --kernel <kernel>")
+                entity, old = admin.migrate_definition(dep, args.entity, args.version, kernel, signer, intent)
             out = {"definition": entity, "from": old, "to": args.version}
     except (admin.AdminError, IdError, JournalError) as exc:
         print(f"catalyst: {exc}", file=sys.stderr)
@@ -1389,13 +1426,16 @@ def cmd_monitor(args) -> int:
         if not done:
             print("nothing to onboard: the journal records every source commit after the baseline")
         for d in done:
-            print(f"onboarded {d.sha[:10]} {d.subject[:60]}")
+            # a commit journaled before it was made is not onboarded: only its warnings and breaks are (BUG-000070)
+            what = "recorded the signals of" if d.recorded_only else "onboarded"
+            print(f"{what} {d.sha[:10]} {d.subject[:60]}")
             for sig in d.signals:
                 print(f"  {sig.trailer()}")
-    if not (args.review and done):
+    onboarded = [d for d in done if not d.recorded_only]
+    if not (args.review and onboarded):
         return 0
     reviewed = 0  # the agent reviews each onboarded commit's meaning (REQ-000129 phase 2), recording its findings
-    for d in done:
+    for d in onboarded:
         review = argparse.Namespace(
             project=args.project,
             working_copy=None,
@@ -1409,7 +1449,7 @@ def cmd_monitor(args) -> int:
         else:
             print(f"catalyst: the review of {d.sha[:10]} did not finish (`catalyst agent runs`)", file=sys.stderr)
     if not args.json:
-        print(f"reviewed {reviewed} of {len(done)} commit(s) with the agent (`catalyst signal list`)")
+        print(f"reviewed {reviewed} of {len(onboarded)} commit(s) with the agent (`catalyst signal list`)")
     return 0
 
 
@@ -1613,7 +1653,7 @@ def cmd_reconcile(args) -> int:
             corpus,
             args.case,
             args.verb,
-            resolve_signer(dep, corpus, args.as_user, "reconcile"),
+            resolve_signer(dep, corpus, args.as_user, edit.reconcile_command(corpus, args.case, args.verb)),
             args.text or "",
             args.intent or [],
             content,
@@ -1634,7 +1674,7 @@ def _read_from(path: str) -> str:
 def cmd_propose(args) -> int:
     """`catalyst propose <ID> --from <file>` (design 26): a change offered for
     review, as a reconciliation case carrying the proposed content."""
-    from catalyst import proposals
+    from catalyst import edit, proposals
     from catalyst.corpus import load_corpus
     from catalyst.edit import EditError
     from catalyst.ids import resolve_signer
@@ -1642,7 +1682,8 @@ def cmd_propose(args) -> int:
     dep = open_deployment(args)
     corpus = load_corpus(dep)
     try:
-        signer = resolve_signer(dep, corpus, args.as_user, "reconcile")
+        # the reconciliation level allows it (`proposals.propose`), not the grant to decide a case
+        signer = resolve_signer(dep, corpus, args.as_user, edit.PROPOSE)
         res = proposals.propose(
             dep, corpus, args.id, _read_from(args.from_file), signer, args.title, args.intent or [], args.tier
         )
@@ -1970,21 +2011,23 @@ def cmd_migrate(args) -> int:
     """`migrate [--apply]` (R3.4, G-43): what this deployment is behind on —
     a legacy layout, the templates its migrations add, the steps left to a
     person — and, with --apply, the mechanical part, journaled."""
+    import tempfile
+
     import project_file
     from catalyst import migrate
-    from module_loader import REPO_ROOT
+    from catalyst.bundle import default_kernel
 
     start = Path(os.path.abspath(args.project)) if args.project else logical_cwd()
     project = project_file.find_up(start)
     if project is None:
         print(f"catalyst: no catalyst.toml (or legacy *.catalyst pointer) at or above {start}", file=sys.stderr)
         return EXIT_NO_DEPLOYMENT
-    kernel = args.kernel
-    if kernel is None and (REPO_ROOT / "framework" / "kernel" / "rules-of-rules.template.md").is_file():
-        kernel = REPO_ROOT / "framework" / "kernel"
     if args.decline and args.apply:
         print("catalyst: --decline and --apply are separate runs", file=sys.stderr)
         return 1
+    # no --kernel: this checkout's, else the one this catalyst.pyz carries, as `init` finds it (BUG-000074)
+    bundled = tempfile.TemporaryDirectory(prefix="catalyst-kernel-")
+    kernel = args.kernel or default_kernel(Path(bundled.name))
 
     def signer_name() -> str:
         """Who signs the migration's journal entries: the verified identity's
@@ -2022,6 +2065,8 @@ def cmd_migrate(args) -> int:
     except (migrate.MigrateError, IdError, JournalError, OSError) as exc:
         print(f"catalyst: {exc}", file=sys.stderr)
         return 1
+    finally:
+        bundled.cleanup()
     if args.json:
         print(json.dumps({**p.as_dict(), "applied": args.apply, "done": done}, indent=2))
         return 0
@@ -2036,7 +2081,13 @@ def cmd_migrate(args) -> int:
         if s.taken:
             continue
         mark = "auto" if s.auto else "you "
-        print(f"  {mark}  {s.kind:<9} {s.detail}" + (f"  ({s.source})" if s.source else ""))
+        # a judgment step catalyst cannot check stays listed once done; a checkable one drops then (BUG-000075)
+        unchecked = s.kind == "judgment" and not s.checkable
+        print(
+            f"  {mark}  {s.kind:<9} {s.detail}"
+            + (f"  ({s.source})" if s.source else "")
+            + ("  [not checkable: stays listed until the next sync]" if unchecked else "")
+        )
     for d in done:
         print(f"  done  {d}")
     left = [s for s in p.steps if not s.auto and not s.taken]
@@ -2948,7 +2999,11 @@ def cmd_share(args) -> int:
             print(f"vs shared: {st.ahead} ahead, {st.behind} behind")
         return 0
     if args.share_command == "pull":
-        print(f"criterion at {share.pull()} ({share.driver})")
+        from catalyst.corpus import load_corpus
+        from catalyst.ids import resolve_signer
+
+        at = share.pull(lambda: resolve_signer(dep, load_corpus(dep), getattr(args, "as_user", None), "share"))
+        print(f"criterion at {at} ({share.driver})")
         return 0
     from catalyst.corpus import load_corpus
     from catalyst.ids import resolve_signer
@@ -3616,6 +3671,7 @@ _HELP_BY_COMMAND: dict[tuple[str, str], str] = {
     ("journal append", "allow_unchanged"): "journal a file that has not changed since its last entry",
     ("new", "title"): "the artifact's title; its file name is made from it",
     ("rename", "title"): "the new title; the file is renamed to match",
+    ("edit", "id"): "an entity ID (a rule's text changes in its document: /rule amend)",
     ("status set", "status"): "the state to set, one the type declares",
     ("link", "field_name"): "the reference field to add to, e.g. Targets",
     ("link", "ids"): "the IDs it cites",
@@ -4168,6 +4224,17 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=cmd_landing)
 
+    p = sub.add_parser("merge", help="how the work of several roles on one entity is to merge (IAM/merge.json)")
+    ms = p.add_subparsers(dest="merge_command", required=True)
+    q = ms.add_parser("table", help="read-only: which role decides and writes each part, and where each line is from")
+    q.add_argument("type", nargs="?", help="an entity type's prefix, or rule, domain or IAM (default: all)")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(func=cmd_merge)
+    q = ms.add_parser("report", help="read-only: what the merge table would have decided for the work that met so far")
+    q.add_argument("--since", help="only merges from this date/time on (ISO 8601)")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(func=cmd_merge)
+
     p = sub.add_parser("restore", help="write an entity back as it stood at a time: a new journaled change")
     p.add_argument("id")
     p.add_argument(
@@ -4275,7 +4342,11 @@ def build_parser() -> argparse.ArgumentParser:
     q = ds.add_parser("migrate", help="move definitions/<type>.md to a version that exists (INV-23)")
     q.add_argument("entity", help="the entity type's definitions folder name, e.g. role")
     q.add_argument("version", type=int)
-    q.add_argument("--kernel", type=Path, help="framework/kernel of the catalyst release (default: this checkout's)")
+    q.add_argument(
+        "--kernel",
+        type=Path,
+        help="framework/kernel of the catalyst release (default: this checkout's, else the one catalyst.pyz carries)",
+    )
     q.add_argument(
         "--as",
         dest="as_user",
@@ -4351,7 +4422,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "monitor",
-        help="onboard the source's new commits with their signals (a Criterion Admin's, an Admin's or the jōshi's)",
+        help="onboard the source's new commits with their signals, and record the warnings and breaks of those "
+        "journaled before they were made (a Criterion Admin's, an Admin's or the jōshi's)",
     )
     p.add_argument(
         "--branch",
@@ -4581,7 +4653,10 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
-        "--kernel", type=Path, help="framework/kernel of a catalyst checkout, or a kernel release (dir or zip)"
+        "--kernel",
+        type=Path,
+        help="framework/kernel of a catalyst checkout, or a kernel release (dir or zip); default: this checkout's, "
+        "else the one catalyst.pyz carries",
     )
     p.add_argument("--apply", action="store_true", help="move a legacy layout and add the templates, journaled")
     p.add_argument(
@@ -4776,7 +4851,10 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--fetch", action="store_true", help="fetch the shared copy first")
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=cmd_share)
-    q = ss.add_parser("pull", help="bring in what the shared copy has (refuses with unpublished work)")
+    q = ss.add_parser(
+        "pull",
+        help="bring in what the shared copy has (git: refuses with unpublished work; server: stops on a conflict)",
+    )
     q.set_defaults(func=cmd_share)
     q = ss.add_parser("push", help="publish this criterion's changes (git: a topic branch and a pull request)")
     q.add_argument("-m", "--message", required=True, help="what the change is (commit message, pull request title)")

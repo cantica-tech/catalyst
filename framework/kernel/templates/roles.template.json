@@ -21,7 +21,7 @@
     {
       "name": "Observer",
       "id": "observer",
-      "actions": ["read the criterion", "propose changes for others to make"],
+      "actions": ["read the criterion"],
       "reconciliation": "none"
     },
     {

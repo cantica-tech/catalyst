@@ -101,6 +101,13 @@ def definition_versions(sources: list[Path], entity: str) -> dict[int, Path]:
     return found
 
 
+def definition_version(dep: Deployment, entity: str) -> int:
+    """The version of `definitions/<entity>.md` the deployment holds; 0 when it holds none."""
+    target = dep.root / "definitions" / f"{entity}.md"
+    found = re.search(r"\*\*Version\*\*\s*\|\s*(\d+)", target.read_text(encoding="utf-8")) if target.is_file() else None
+    return int(found.group(1)) if found else 0
+
+
 def migrate_definition(
     dep: Deployment, entity: str, version: int, kernel: Path, signer: dict, intent: list[str]
 ) -> tuple[str, int]:
@@ -122,8 +129,7 @@ def migrate_definition(
     if version not in versions:
         raise AdminError(f"{entity} has no v{version}; the highest is v{max(versions)}")
     target = dep.root / "definitions" / f"{entity}.md"
-    old = re.search(r"\*\*Version\*\*\s*\|\s*(\d+)", target.read_text(encoding="utf-8")) if target.is_file() else None
-    old_version = int(old.group(1)) if old else 0
+    old_version = definition_version(dep, entity)
     if old_version == version:
         raise AdminError(f"definitions/{entity}.md is already v{version}")
     target.write_text(versions[version].read_text(encoding="utf-8"), encoding="utf-8")

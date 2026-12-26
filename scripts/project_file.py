@@ -2,9 +2,11 @@
 
 `catalyst.toml` at the project root names the project and pins its versions;
 it never holds a path. Deployments made before it carry `<name>.catalyst`
-(JSON) instead, read for one minor (ADR-009). Both are read into the same
-flat dictionary (the legacy pointer's keys), so callers never care which
-file a project has.
+(JSON) instead, read for one minor (ADR-009). `catalyst.toml` has two layouts:
+flat `key = value` lines, and one section per subject (`SECTIONS`, REQ-000143),
+recognised by its `[project]` section. All are read into the same flat
+dictionary (the legacy pointer's keys), so callers never care which file or
+layout a project has; `write` keeps the layout the file has.
 
 Stdlib only. `tomllib` (Python 3.11+) is imported only when a TOML file is
 read, so a legacy JSON pointer still works on an older Python.
@@ -12,6 +14,7 @@ read, so a legacy JSON pointer still works on an older Python.
 
 from __future__ import annotations
 
+import datetime
 import json
 import re
 from pathlib import Path
@@ -118,9 +121,12 @@ KEYS: tuple[tuple[str, str, str, str], ...] = (
         "Optional: a self-hosted criterion provider's REST root, as `product_provider_api`.",
         "—",
     ),
-    ("repoed", "boolean", "`true` once the deployment is shared (INV-18).", "—"),
-    ("catalyst_repo", "string or null", "Informational name of the criterion repository.", "—"),
-    ("catalyst_repo_url", "string or null", "The criterion repository's URL, when shared.", "—"),
+    (
+        "catalyst_repo_url",
+        "string or null",
+        "The criterion repository's URL, when shared through git (INV-18).",
+        "—",
+    ),
     ("criterion_branch", "string or null", "The shared branch; `null` means `criterion`.", "—"),
     ("created_by", "string or null", "The installing user's name (`ACCESS-CONTROL.md`). Informational.", "—"),
     ("created", "date", "When the project file was written.", "—"),
@@ -138,8 +144,45 @@ KEYS: tuple[tuple[str, str, str, str], ...] = (
         "—",
     ),
 )
+# Where each key sits in the sectioned layout: key -> (section, name). A key not listed stays at the top level.
+SECTIONS: dict[str, tuple[str, str]] = {
+    "project_name": ("project", "name"),
+    "workspace": ("project", "workspace"),
+    "created": ("project", "created"),
+    "created_by": ("project", "created_by"),
+    "updated": ("project", "updated"),
+    "kernel_version": ("catalyst", "kernel"),
+    "module": ("catalyst", "module"),
+    "agent": ("catalyst", "agent"),
+    "catalyst_repo_url": ("criterion", "url"),
+    "criterion_branch": ("criterion", "branch"),
+    "criterion_provider": ("criterion", "provider"),
+    "criterion_provider_api": ("criterion", "provider_api"),
+    "share": ("criterion", "share"),
+    "share_url": ("criterion", "server"),
+    "product_provider": ("product", "provider"),
+    "product_provider_api": ("product", "provider_api"),
+    "journal_since": ("journal", "since"),
+    "strict_journal": ("journal", "strict"),
+    "governance": ("policy", "enforcement"),
+    "role_check": ("policy", "role_check"),
+    "analysis_passes": ("policy", "analysis_passes"),
+    "embed_origins": ("serve", "embed_origins"),
+}
+# The section that tells the sectioned layout from the flat one; `format` never does.
+LAYOUT_SECTION = "project"
+# Keys that say what another key already tells: dropped whenever the file is written.
+REMOVED_KEYS = ("repoed", "catalyst_repo")
 # Keys only an older project file carries: read, never written.
 LEGACY_KEYS: tuple[tuple[str, str], ...] = (
+    (
+        "repoed",
+        "Whether the deployment is shared, before `share`, `catalyst_repo_url` and the criterion's git remote alone told it; ignored, and dropped when the file is next written.",
+    ),
+    (
+        "catalyst_repo",
+        "The criterion repository's name, which its URL holds; ignored, and dropped when the file is next written.",
+    ),
     ("name", "`project_name` before it had that name."),
     ("framework_version", "`kernel_version` before 0.35.0."),
     ("agent-source", "A path to the criterion, written by kernels before 0.37.0; honoured when present."),
@@ -196,16 +239,60 @@ def find_up(start: Path) -> Path | None:
     return None
 
 
-def read(path: Path) -> dict[str, Any]:
-    """The project file's fields; {} when it cannot be parsed."""
-    try:
-        text = path.read_text(encoding="utf-8")
-        if path.name == NAME:
-            import tomllib
+def _sectioned(raw: dict[str, Any]) -> bool:
+    """Whether a parsed `catalyst.toml` is in the sectioned layout."""
+    return isinstance(raw.get(LAYOUT_SECTION), dict)
 
-            data = tomllib.loads(text)
-        else:
-            data = json.loads(text)
+
+def _flat(raw: dict[str, Any]) -> dict[str, Any]:
+    """A parsed `catalyst.toml` under its flat keys, whichever its layout. What no key names stays where it was:
+    a table under its own name, an unknown entry of a known section in a table of that section's name."""
+    data = dict(raw)
+    if _sectioned(raw):
+        rest = {name: dict(table) for name, table in raw.items() if isinstance(table, dict)}
+        for key, (section, name) in SECTIONS.items():
+            if name in rest.get(section, {}):
+                data[key] = rest[section].pop(name)
+        for section in {section for section, _ in SECTIONS.values()} & rest.keys():
+            if rest[section]:
+                data[section] = rest[section]
+            else:
+                del data[section]
+    if isinstance(data.get("embed_origins"), list):
+        data["embed_origins"] = ", ".join(str(origin) for origin in data["embed_origins"])
+    return data
+
+
+def _in_sections(data: dict[str, Any]) -> dict[str, Any]:
+    """`_flat`'s inverse: flat keys back in their sections, everything else as it was."""
+    top = {k: v for k, v in data.items() if k not in SECTIONS and not isinstance(v, dict)}
+    sections: dict[str, dict[str, Any]] = {}
+    for key, (section, name) in SECTIONS.items():
+        value = data.get(key)
+        if value is None:
+            continue
+        if key == "embed_origins":
+            value = [origin.strip() for origin in str(value).split(",") if origin.strip()]
+        sections.setdefault(section, {})[name] = value
+    for name, table in data.items():
+        if isinstance(table, dict):
+            sections[name] = {**sections.get(name, {}), **table}
+    return {**top, **sections}
+
+
+def _parse_toml(path: Path) -> dict[str, Any]:
+    """`path` as TOML, in its own layout."""
+    import tomllib
+
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def read(path: Path) -> dict[str, Any]:
+    """The project file's fields, under their flat keys; {} when it cannot be parsed."""
+    try:
+        if path.name == NAME:
+            return _flat(_parse_toml(path))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, ImportError):
         return {}
     return data if isinstance(data, dict) else {}
@@ -216,32 +303,57 @@ def read_dir(directory: Path) -> dict[str, Any]:
     return read(path) if path else {}
 
 
+def _toml_key(key: str) -> str:
+    return key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else _toml_value(key)
+
+
 def _toml_value(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, (int, float)):
         return str(value)
+    if isinstance(value, (datetime.date, datetime.time)):  # a datetime is a date
+        return value.isoformat()
     if isinstance(value, list):
         return "[" + ", ".join(_toml_value(v) for v in value) + "]"
-    return json.dumps(str(value), ensure_ascii=False)  # a TOML basic string
+    if isinstance(value, dict):  # a table inside an array
+        return "{" + ", ".join(f"{_toml_key(k)} = {_toml_value(v)}" for k, v in value.items()) + "}"
+    text = json.dumps(str(value), ensure_ascii=False)  # a TOML basic string,
+    return text.replace("\x7f", "\\u007f")  # where DEL is escaped too
+
+
+def _toml_lines(table: dict[str, Any], path: tuple[str, ...] = ()) -> list[str]:
+    """`table`'s lines: its values, then each table it holds under its own header."""
+    lines = [
+        f"{_toml_key(k)} = {_toml_value(v)}\n" for k, v in table.items() if v is not None and not isinstance(v, dict)
+    ]
+    for name, inner in table.items():
+        if not isinstance(inner, dict):
+            continue
+        at = (*path, name)
+        if not inner or any(not isinstance(v, dict) for v in inner.values()):
+            lines.append(f"\n[{'.'.join(_toml_key(part) for part in at)}]\n")
+        lines += _toml_lines(inner, at)
+    return lines
 
 
 def dumps_toml(data: dict[str, Any]) -> str:
-    """Flat key = value lines (the project file has no tables)."""
-    lines = [HEADER]
-    for key, value in data.items():
-        if value is None or isinstance(value, dict):
-            continue
-        lines.append(f"{key} = {_toml_value(value)}\n")
-    return "".join(lines)
+    """`data` as TOML under the project file's header: its values, then its tables."""
+    return "".join([HEADER, *_toml_lines(data)])
 
 
 def write(path: Path, data: dict[str, Any]) -> None:
-    """Write `data` in the file's own format."""
-    if path.name == NAME:
-        path.write_text(dumps_toml(data), encoding="utf-8")
-    else:
+    """Write `data` (flat keys, as `read` returns them) in the file's own format, and in the layout it has: flat for
+    a new file. `REMOVED_KEYS` are dropped; everything else in `data`, known or not, is kept."""
+    data = {k: v for k, v in data.items() if k not in REMOVED_KEYS}
+    if path.name != NAME:
         path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return
+    try:
+        sectioned = _sectioned(_parse_toml(path))
+    except (OSError, ValueError, ImportError):
+        sectioned = False
+    path.write_text(dumps_toml(_in_sections(data) if sectioned else data), encoding="utf-8")
 
 
 # --- where the criterion is ------------------------------------------------

@@ -27,7 +27,11 @@
           "auto": { "type": "boolean", "description": "Whether `--apply` takes it without being asked: a layout, a kernel template." },
           "source": { "type": ["string", "null"], "description": "A judgment step's migration." },
           "type": { "type": ["string", "null"], "description": "A module template step's type prefix: `--template <it>` takes it." },
-          "taken": { "type": "boolean", "description": "`--apply` took it in this run." }
+          "taken": { "type": "boolean", "description": "`--apply` took it in this run." },
+          "checkable": {
+            "type": "boolean",
+            "description": "A judgment step whose outcome catalyst reads on disk (a definition's version, `IAM/landing.json`, a living file naming the criterion's old place): it is listed only until it is done. A judgment step that is not checkable stays listed until the next sync (catalyst > 0.138.2)."
+          }
         }
       }
     },

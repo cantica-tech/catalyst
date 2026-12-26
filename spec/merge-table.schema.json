@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cantica-tech/catalyst/spec/merge-table.schema.json",
+  "title": "catalyst merge table",
+  "description": "The merge table in force (ADR-000053, REQ-000145): who decides and who may write each part of an entity, and where each line is from. It settles no merge yet.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "lines",
+    "undeclared",
+    "cannot_edit",
+    "problems"
+  ],
+  "properties": {
+    "lines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "part",
+          "decides",
+          "writes",
+          "how",
+          "source"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "An entity type's prefix, or `rule`, `domain` or `IAM`."
+          },
+          "part": {
+            "type": "string",
+            "description": "`title`, `field:<Name>`, `section:<Heading>`, or `*`: every other part."
+          },
+          "decides": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Role ids; empty when the type's workflow decides."
+          },
+          "writes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "how": {
+            "enum": [
+              "one",
+              "list",
+              "workflow"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "description": "`kernel`, `module <id>` or `IAM/merge.json`."
+          }
+        }
+      }
+    },
+    "undeclared": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Types no line covers: an admin decides them whole. Empty when one type is asked for."
+    },
+    "cannot_edit": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Roles named in `lines` whose own commands do not let a person edit an entity."
+    },
+    "problems": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "What `catalyst check` reports about the table; a line at fault is left out of `lines`."
+    }
+  }
+}

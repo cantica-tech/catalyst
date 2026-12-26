@@ -14,7 +14,7 @@
 | **Name** | short descriptive summary summarizing the workflow's purpose — follows Rules of Rules naming conventions |
 | **Status** | `Draft` / `Active` / `Deprecated` (starts `Draft`; `Deprecated` is its closed state) |
 | **Defined** | YYYY-MM-DD |
-| **Governs** | *(optional)* the entity type prefix whose moves this workflow governs while `Active`, e.g. `KBUILD`; one active workflow per type |
+| **Governs** | *(optional)* the entity type prefix whose moves this workflow governs while `Active`, e.g. `ITEM`; one active workflow per type |
 | **Escalates to** | *(optional)* the role an overdue entity of that type is escalated to |
 | **Signed-off-by** | name of the signer (`IAM/signers.jsonl`) who signed this workflow — see `CODE-OF-CONDUCT.md` §2 |
 

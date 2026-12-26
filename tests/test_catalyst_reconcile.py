@@ -75,8 +75,8 @@ def test_full_decides_propose_proposes_none_asks(case, capsys):
     assert _status(project, case_id).get("Status") == "Closed"
     assert main(["reconcile", case_id, "reject", "--as", "ada"]) == 1
     assert "closed case is final" in capsys.readouterr().err
-    entries = [e for e in journal_entries(project / ".criterion") if e["command"] == "/reconcile"]
-    assert len(entries) == 3 and all(e["artifact"] == case_id for e in entries)
+    entries = [e for e in journal_entries(project / ".criterion") if e["artifact"] == case_id]
+    assert [e["command"] for e in entries][-3:] == ["catalyst propose", "/reconcile", "/reconcile"]
     assert main(["check"]) in (0, 1)  # the case still parses: its status is one of the ETD's
 
 

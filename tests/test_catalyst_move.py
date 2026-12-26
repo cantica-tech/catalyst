@@ -60,7 +60,7 @@ def test_a_shared_submodule_becomes_a_standalone_repository_with_its_remote(worl
     assert not (ada / ".criterion").exists() and not (ada / ".git" / "modules" / ".criterion").exists()
     staged = git(ada, "diff", "--cached", "--name-only").splitlines()
     assert ".criterion" in staged and "catalyst.toml" in staged
-    assert pf.read(ada / "catalyst.toml")["repoed"] is True
+    assert "repoed" not in pf.read(ada / "catalyst.toml")
     dep = load(ada)
     assert dep.root == target
     assert [f for f in validate(dep, load_corpus(dep)) if f.level == ERROR] == []

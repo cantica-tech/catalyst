@@ -91,6 +91,7 @@ catalyst-<module-id>/
 | `aliases` | `map` | No | Old ID → the ID it is now (`rr-META-009: rr-SE-001`). An old ID, short or widened and signed, keeps resolving: `validate` and `view` take it as the rule it now is, and `catalyst why <old>` explains the new one. |
 | `tiers` | `list[object]` | No | The module's ceremony tiers (`rr-META-006`), each `id`, `artifact` (the entity type the tier opens, or `none` when it needs no artifact, only its journal entry) and, for a tier with no artifact, `commit` (the commit-subject prefix that marks it, e.g. `chore:`). Every `--tier` and journal entry is checked against them, and `catalyst trace` accepts as ID-less only commits with a no-artifact tier's prefix. Without it: `chore` (no artifact, `chore:`), `fix` and `feature`. |
 | `pull_requests` | `object` | No | The module's default pull-request gate rules (design 35 §4, fw-STRUCTURE-000031), as `IAM/gates.json`'s `pull_requests` section declares rules (`framework/kernel/schemas/gates.schema.json`). Read from the installed module at each use; a project overlays them in its `IAM/gates.json` (a rule with one of these ids replaces it, `off` turns it off). `catalyst check` reports a malformed one. Without it: no default rules. |
+| `merge` | `map` | No | The merge table of the module's own types, by its own roles (ADR-000053), by entity type: `title`, `fields` (by name), `sections` (by heading) or `*` (every other part), each a line with `decides`, `writes` and `how`. A criterion replaces a line in its `IAM/merge.json`. `catalyst check` and `catalyst module audit` report a malformed line, or one naming a type, field or role that is not the module's. It settles no merge yet. Without it: an admin decides every part. |
 | `guides` | `map` | No | The module's guides (fw-STRUCTURE-000039), by name: how to write one kind of file. Each has a `version` (its template `guides/<name>/TEMPLATE-GUIDE-<NAME>-v<version>.md`, placeholders `{{agent}}`, `{{project}}`, `{{guide}}`, `{{version}}`), the `applies_to` globs of the files it governs, and optionally the module's `command` that writes one. Rendered once into the criterion's `guides/<name>.md`; `catalyst guide for <path>` serves it (kernel >= 0.128.0). |
 | `entities` | `map` | Conditional | Format 3: the module's types, by ID prefix, each declared in this file (§3.3): its name, folder, fields, states, guards, `due`, `created_by` (and `created_by_exclusive`), sections and definition. Required unless the module lists `entity_types`. |
 | `entity_types` | `list[object]` | Conditional | The module's ETD files (`id`, `schema`). Format 2; required unless the module declares `entities` (format 3). |
@@ -408,6 +409,38 @@ that writes such a file.
   globs match, and nothing for any other file; the session start and the
   `catalyst mcp` server name each guide's globs, so an agent asks only before
   writing such a file.
+
+### 6.8 The merge table (`merge`)
+
+Which of the module's roles decides each part of its types, and which may
+write it (ADR-000053). When two people change one part at once, the version
+of a role that decides is to stand against one that only writes. The table is
+declared, checked and shown (`catalyst merge table`); it settles no merge
+yet.
+
+```yaml
+merge:
+  ITEM:
+    title: { decides: [editor], writes: [author] }
+    fields:
+      Targets: { decides: [reviewer], how: list }
+    sections:
+      Summary: { decides: [editor], writes: [author] }
+```
+
+- **Its own only.** A line names the module's own types and roles (L9). A
+  criterion's `IAM/merge.json` replaces a line, and is the only place that
+  relates the roles of two modules.
+- **What no line may name:** `ID`, `Status` and the other fields catalyst or
+  the workflow writes, and a field derived from other entities' references.
+- **`how`** is `one` (one value stands) or `list` (both sides' additions and
+  removals apply), the default for a field that holds a list.
+- **`*`** covers every part no other line does; without it, an admin decides
+  them.
+- **A line grants no command.** A role that decides a part still needs a
+  grant to change it.
+- A manifest with `merge` needs a kernel that knows it: raise
+  `kernel_version`.
 
 ---
 

@@ -94,3 +94,68 @@ def test_init_with_neither_a_kernel_nor_a_bundle_asks_for_one(tmp_path, monkeypa
     monkeypatch.setattr(bundle, "running_pyz", lambda: None)
     assert main(["--project", str(tmp_path), "init", "--name", "app", "--no-module"]) == 2
     assert "pass --kernel" in capsys.readouterr().err
+
+
+def _installed(pyz, tmp_path, monkeypatch, bundled: bool = True) -> Path:
+    """A project deployed from the pyz's kernel, run as an installed catalyst: no checkout, the pyz alone."""
+    from catalyst.__main__ import main
+
+    monkeypatch.setattr(bundle, "checkout_kernel", lambda: None)
+    monkeypatch.setattr(bundle, "running_pyz", lambda: pyz)
+    project = tmp_path / "app"
+    project.mkdir()
+    subprocess.run(["git", "init", "-q", str(project)], check=True)
+    subprocess.run(["git", "-C", str(project), "config", "user.name", "Grace Hopper"], check=True)
+    init = ["--project", str(project), "init", "--yes", "--name", "app", "--module", "example-process"]
+    assert main([*init, "--module-dir", str(example_module(tmp_path)), "--no-runtime"]) == 0
+    if not bundled:
+        monkeypatch.setattr(bundle, "running_pyz", lambda: None)
+    return project
+
+
+def test_definition_migrate_of_a_kernel_type_needs_no_kernel_option(pyz, tmp_path, monkeypatch, capsys):
+    """BUG-000074: the migration notes' `catalyst definition migrate ledger 2` knew only the module's types."""
+    from catalyst.__main__ import main
+
+    project = _installed(pyz, tmp_path, monkeypatch)
+    ledger = load(project).root / "definitions" / "ledger.md"
+    ledger.write_text(
+        (REPO / "framework/kernel/definitions/ledger/DEFINITION-LEDGER-v1.md").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )  # a deployment from before ledger v2, journaled as it was
+    journaled = ["journal", "append", "--command", "chore", "--action", "update", "--artifact", "ledger v1",
+                 "--file", str(ledger), "--intent", "a deployment from before ledger v2", "--tier", "chore"]  # fmt: skip
+    assert main(["--project", str(project), *journaled]) == 0
+    # the installed catalyst itself, the pyz alone: in this process, the checkout's kernel is always at hand
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    done = subprocess.run(
+        [sys.executable, str(pyz), "--project", str(project), "definition", "migrate", "ledger", "2", "--json"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8", check=False,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {"definition": "ledger", "from": 1, "to": 2}
+    assert ledger.read_text(encoding="utf-8") == (
+        REPO / "framework/kernel/definitions/ledger/DEFINITION-LEDGER-v2.md"
+    ).read_text(encoding="utf-8")
+
+
+def test_definition_migrate_with_neither_a_kernel_nor_a_bundle_asks_for_one(pyz, tmp_path, monkeypatch, capsys):
+    from catalyst.__main__ import main
+
+    project = _installed(pyz, tmp_path, monkeypatch, bundled=False)
+    capsys.readouterr()
+    assert main(["--project", str(project), "definition", "migrate", "ledger", "2"]) == 1
+    assert "pass --kernel" in capsys.readouterr().err
+
+
+def test_migrate_compares_with_the_bundled_kernel_without_a_kernel_option(pyz, tmp_path, monkeypatch, capsys):
+    """BUG-000074: `catalyst migrate` from an installed catalyst planned with no kernel at all."""
+    from catalyst.__main__ import main
+
+    project = _installed(pyz, tmp_path, monkeypatch)
+    capsys.readouterr()
+    assert main(["--project", str(project), "migrate", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["kernel"] == pr.read_kernel_version(REPO)
+    monkeypatch.setattr(bundle, "running_pyz", lambda: None)
+    assert main(["--project", str(project), "migrate"]) == 0
+    assert "no --kernel" in capsys.readouterr().out

@@ -217,7 +217,7 @@ to the active module keeps a one-line placeholder here
   history rather than flagging violations (continuous auditing, such as
   the optional `catalyst-git` extension's, is not the kernel's).
 - **INV-18 — Shared deployments on git.** A deployment is shared
-  (`repoed: true`) once `catalyst share create <url>` publishes its
+  once `catalyst share create <url>` publishes its
   criterion to a criterion repository; `catalyst.toml` records the remote,
   and a collaborator joins with `catalyst share join` (or `catalyst open`).
   Contributors land changes only through pull requests against the shared

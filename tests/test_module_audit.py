@@ -58,6 +58,12 @@ def test_a_kernel_role_or_another_modules_role_is_reported(tmp_path):
     assert any("README.md:2: mentions the kernel's role 'Admin'" in w for w in found.warnings)
 
 
+def test_a_role_name_broken_across_a_line_is_reported_on_the_line_it_starts(tmp_path):
+    """BUG-000070: the audit read line by line, so "the Rule" / "Stewards" escaped it."""
+    mod = _module(tmp_path, "plans", OWN, "Settled by\nthe Rule\nStewards.\n")
+    assert audit(mod, KERNEL, others=[]).errors == ["README.md:2: names the kernel's role 'Rule Steward'"]
+
+
 def test_the_command_exits_1_on_an_error_and_prints_json(tmp_path, capsys):
     mod = _module(tmp_path, "plans", OWN, "Ask a `rule-steward`.\n")
     assert main(["module", "audit", str(mod), "--kernel", str(KERNEL), "--json"]) == 1
