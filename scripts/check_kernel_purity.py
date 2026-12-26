@@ -24,6 +24,11 @@ Two tiers:
 The kernel's frozen migrations (framework/kernel/migrations/) are history: a
 role the kernel once held is not reported there.
 
+`--rules <criterion>` also checks the kernel's rule documents, which live in
+catalyst's criterion, not its checkout: `rules/framework/fw-*.md` and
+`rules/domains/fw-*.md`, with a retired rule (🗑) and an `**Amended …**` note
+left out as history (BUG-000070). A name is found across a line break.
+
 Exit 0 = clean (warnings allowed), exit 1 = violations found.
 """
 
@@ -170,32 +175,92 @@ def _inside_submodule(path: Path, root: Path) -> bool:
     return False
 
 
+def _scan(posix: str, text: str, denylists: list[Denylist]) -> tuple[list[str], list[str]]:
+    """What `text` (the file at `posix`) names: a match may run across a line break, reported on the line it starts."""
+    from catalyst.roles import lines_matching
+
+    found: list[tuple[int, str, str]] = []
+    for deny in denylists:
+        for how, patterns in (("names", deny.errors), ("mentions", deny.warnings)):
+            for p in patterns:
+                if not posix.startswith(p.skip_under or ("\0",)):
+                    found += [(n, how, p.label) for n in lines_matching(text, p.regex)]
+    errors = [f"{posix}:{n}: {how} {label}" for n, how, label in sorted(found, key=lambda x: x[0]) if how == "names"]
+    warnings = [f"{posix}:{n}: {how} {label}" for n, how, label in sorted(found, key=lambda x: x[0]) if how != "names"]
+    return errors, warnings
+
+
 def check(files: list[Path], denylists: list[Denylist], root: Path = ROOT) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
     for f in files:
-        rel = f.relative_to(root)
-        posix = rel.as_posix()
         try:
-            lines = f.read_text(encoding="utf-8").splitlines()
+            text = f.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        for n, line in enumerate(lines, 1):
-            for deny in denylists:
-                for p in deny.errors:
-                    if p.regex.search(line) and not posix.startswith(p.skip_under or ("\0",)):
-                        errors.append(f"{rel}:{n}: names {p.label}")
-                for p in deny.warnings:
-                    if p.regex.search(line) and not posix.startswith(p.skip_under or ("\0",)):
-                        warnings.append(f"{rel}:{n}: mentions {p.label}")
+        e, w = _scan(f.relative_to(root).as_posix(), text, denylists)
+        errors += e
+        warnings += w
     return errors, warnings
 
 
-def main() -> int:
-    ids = catalog_module_ids()
+RULE_HEADING_RE = re.compile(r"^#{2,3} ")
+
+
+def live_rule_text(text: str) -> str:
+    """A rule document's text with its history blanked, line numbers kept: a retired rule (its heading marked 🗑) up
+    to the next heading, and each `**Amended …**` note up to the blank line that ends it."""
+    out: list[str] = []
+    retired = amended = False
+    for line in text.split("\n"):
+        if RULE_HEADING_RE.match(line):
+            retired, amended = "🗑" in line, False
+        elif line.startswith("**Amended"):
+            amended = True
+        elif not line.strip():
+            amended = False
+        out.append("" if retired or amended else line)
+    return "\n".join(out)
+
+
+def rule_documents(criterion: Path) -> list[Path]:
+    """The kernel's rule documents in catalyst's criterion."""
+    return sorted(
+        f for d in ("rules/framework", "rules/domains") for f in (criterion / d).glob("fw-*.md") if f.is_file()
+    )
+
+
+def check_rules(criterion: Path, denylists: list[Denylist]) -> tuple[list[str], list[str]]:
+    """The kernel's rule documents checked as the kernel's text is, their history left out (BUG-000070)."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    for f in rule_documents(criterion):
+        try:
+            text = live_rule_text(f.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+        e, w = _scan(f.relative_to(criterion).as_posix(), text, denylists)
+        errors += e
+        warnings += w
+    return errors, warnings
+
+
+def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    criterion = None
+    if "--rules" in argv:
+        at = argv.index("--rules")
+        if at + 1 >= len(argv):
+            print("kernel purity: --rules needs catalyst's criterion (a directory)", file=sys.stderr)
+            return 2
+        criterion = Path(argv[at + 1]).expanduser()
+        if not (criterion / "rules").is_dir():
+            print(f"kernel purity: {criterion} holds no rules/: pass catalyst's criterion", file=sys.stderr)
+            return 2
+    ids = catalog_module_ids(root / "framework" / "modules" / "catalog.md")
     denylists: list[Denylist] = []
     for module_id in ids:
-        module_dir = find_module_dir(module_id)
+        module_dir = find_module_dir(module_id, root)
         if module_dir is None:
             print(
                 f"kernel purity: warning: module '{module_id}' is not checked out; its names cannot be checked",
@@ -207,8 +272,12 @@ def main() -> int:
         print("kernel purity: no catalogued module found; nothing to check")
         return 0
 
-    errors, warnings = check(scan_files(), denylists)
-    verbose = "-v" in sys.argv or "--warnings" in sys.argv
+    errors, warnings = check(scan_files(root), denylists, root)
+    if criterion is not None:
+        e, w = check_rules(criterion, denylists)
+        errors += e
+        warnings += w
+    verbose = "-v" in argv or "--warnings" in argv
     if warnings and verbose:
         for w in warnings:
             print(f"  warning: {w}")

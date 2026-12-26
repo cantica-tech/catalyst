@@ -88,15 +88,13 @@ def audit(module_dir: Path, kernel: Path | None = None, others: list[Path] | Non
     for f in _files(module_dir):
         rel = f.relative_to(module_dir).as_posix()
         try:
-            lines = f.read_text(encoding="utf-8").splitlines()
+            text = f.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        for n, line in enumerate(lines, 1):
-            for errors, warnings in patterns:
-                for rx, label in errors:
-                    if rx.search(line):
-                        result.errors.append(f"{rel}:{n}: names {label}")
-                for rx, label in warnings:
-                    if rx.search(line):
-                        result.warnings.append(f"{rel}:{n}: mentions {label}")
+        found: list[tuple[int, str, str]] = []  # (line, how, label): a name may run across a line break
+        for errors, warnings in patterns:
+            found += [(n, "names", label) for rx, label in errors for n in roles.lines_matching(text, rx)]
+            found += [(n, "mentions", label) for rx, label in warnings for n in roles.lines_matching(text, rx)]
+        for n, how, label in sorted(found, key=lambda x: x[0]):
+            (result.errors if how == "names" else result.warnings).append(f"{rel}:{n}: {how} {label}")
     return result

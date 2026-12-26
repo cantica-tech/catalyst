@@ -302,6 +302,27 @@ def test_deciding_a_case_needs_a_full_reconciliation_role(seeded):
     assert _push_change(app, ADA, "ada", "reconciliations/RECON-000001-case.md", proposed, decided)["seq"] == 3
 
 
+@pytest.mark.parametrize(
+    ("author", "trigger", "allowed"),
+    [("Bob", "proposal", True), ("Ada", "proposal", False), ("Bob", "merge-conflict", False)],
+)
+def test_an_author_withdraws_their_own_open_proposal_through_a_server(seeded, author, trigger, allowed):
+    """BUG-000101: with the `propose` level Bob closes an open proposal of his own, not Ada's, and no dispute."""
+    app, case = seeded
+    path = "reconciliations/RECON-000002-case.md"
+    text = (
+        case.replace("RECON-000001", "RECON-000002")
+        + f"\n| **Trigger** | `{trigger}` |\n| **Signed-off-by** | {author} |\n"
+    )
+    _push_change(app, ADA, "ada", path, None, text)
+    closed = text.replace("| Open |", "| Closed |")
+    if allowed:
+        assert _push_change(app, BOB_USER, "bob", path, text, closed)["seq"] == 3
+    else:
+        with pytest.raises(serve.ServeError, match="needs a `full`"):
+            _push_change(app, BOB_USER, "bob", path, text, closed)
+
+
 def test_a_cst_tokens_signer_carries_no_grant_and_touches_no_case(seeded):
     """A `cst_` token resolves through the ledger, with no grant (design 29): only a provider token carries a level."""
     app, case = seeded

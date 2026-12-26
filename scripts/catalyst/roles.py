@@ -167,6 +167,12 @@ def problems(dep: Any, kernel: Path | None = None) -> list[str]:
     return out
 
 
+def lines_matching(text: str, rx: re.Pattern[str]) -> list[int]:
+    """The lines (from 1) where `rx` matches `text`, each once: a match may run across a line break, and is reported
+    on the line it starts (BUG-000070)."""
+    return sorted({text.count("\n", 0, m.start()) + 1 for m in rx.finditer(text)})
+
+
 def name_patterns(
     roles: list[dict], owner: str
 ) -> tuple[list[tuple[re.Pattern[str], str]], list[tuple[re.Pattern[str], str]]]:
@@ -183,8 +189,11 @@ def name_patterns(
             continue
         label = f"{owner}'s role '{name}'"
         errors.append((re.compile(r"[`\"']" + re.escape(name) + r"[`\"']"), label))
-        if " " in name.strip():
-            errors.append((re.compile(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])"), label))
+        words = name.split()
+        if len(words) > 1:
+            # anywhere, its words split by any run of space, a line break included, and its plural (BUG-000070)
+            spaced = r"\s+".join(re.escape(w) for w in words)
+            errors.append((re.compile(r"(?<![\w-])" + spaced + r"s?(?![\w-])"), label))
         else:
             warnings.append((re.compile(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])"), label))
     return errors, warnings

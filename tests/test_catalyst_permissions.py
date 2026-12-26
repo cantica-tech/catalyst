@@ -105,7 +105,8 @@ def test_warn_mode_writes_and_says_why(team, capsys):
     assert "may not run /create" in capsys.readouterr().err
 
 
-# BUG-000050 (rr-META-000011): every writing verb checks the grant of the command its change is for.
+# BUG-000050 (rr-META-000011): every writing verb checks the grant of the command its change is for; `propose` alone
+# needs none, only the reconciliation level (BUG-000101, tests/test_catalyst_proposals.py).
 VERBS = [
     (["id", "next", "ITEM"], "create"),
     (["rename", ITEM, "--title", "Renamed"], "create"),
@@ -115,7 +116,6 @@ VERBS = [
     (["repair", "derived"], "create"),
     (["approve", ITEM, "--gate", "any"], "status"),
     (["landing", "init", "--policy", "open"], "share"),
-    (["propose", ITEM, "--from", "-"], "reconcile"),
     (["reconcile", "RECON-000001-x", "close"], "reconcile"),
 ]
 

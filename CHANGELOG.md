@@ -16,6 +16,15 @@ messages.
 - Changed: `repoed` and `catalyst_repo` are no longer written, and are dropped from `catalyst.toml` when a command next
   writes it. Nothing read them: a criterion is shared when `share`, its URL or its git remote says so.
 - Fixed: a command that writes `catalyst.toml` (or `profile.toml`) keeps the tables it does not know; it dropped them.
+- Fixed: `catalyst monitor` records the warnings and breaks of a commit whose changes were journaled before it was
+  made, in a `signal` entry of their own, without onboarding its files again (BUG-000070, STEP-000214,
+  fw-STRUCTURE-000036, amended). Such a commit was never onboarded, so its signals stayed message text: no inbox and
+  no `catalyst signal list` showed them. `monitor --json` lists it with `entries` 0; `--review` reviews only the
+  commits it onboarded.
+- Fixed: `scripts/check_kernel_purity.py --rules <criterion>` checks the kernel's rule documents, which live in
+  catalyst's criterion, for a module's names and roles, a retired rule and an `**Amended …**` note left out as history
+  (BUG-000070, STEP-000215, fw-IDENTITY-000020). A multi-word role name is now found across a line break and in the
+  plural, by this check and by `catalyst module audit`. `/dogfood` runs it.
 - Concurrent work merges without accidents (REQ-000144, ADR-000053; the first phase of merging by part and role, no
   roles involved yet):
   - Two people who each create an entity of one type no longer block each other on a `catalyst serve` server. Indexes,
@@ -53,6 +62,10 @@ messages.
   One whose outcome is on disk (a `catalyst definition migrate <type> <version>` step and its definition's version,
   the landing policy and `IAM/landing.json`, the criterion's old place and the documents that still name it) drops
   once done; the others stay, marked not checkable. `migrate --json`'s steps gain `checkable`.
+- Fixed: a person whose reconciliation level is `propose` can propose a change, revise a proposal and withdraw their
+  own (BUG-000101, fw-IDENTITY-000008). All three also asked for the `cmd:reconcile` grant, which only the roles that
+  decide cases hold, so Contributors and Developers were refused; and `catalyst serve` refused an author's withdrawal.
+  Deciding a case still needs the grant and the level `full`.
 
 ## 0.138.2 — 2026-12-25
 

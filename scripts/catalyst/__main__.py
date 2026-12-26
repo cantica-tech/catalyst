@@ -1382,13 +1382,16 @@ def cmd_monitor(args) -> int:
         if not done:
             print("nothing to onboard: the journal records every source commit after the baseline")
         for d in done:
-            print(f"onboarded {d.sha[:10]} {d.subject[:60]}")
+            # a commit journaled before it was made is not onboarded: only its warnings and breaks are (BUG-000070)
+            what = "recorded the signals of" if d.recorded_only else "onboarded"
+            print(f"{what} {d.sha[:10]} {d.subject[:60]}")
             for sig in d.signals:
                 print(f"  {sig.trailer()}")
-    if not (args.review and done):
+    onboarded = [d for d in done if not d.recorded_only]
+    if not (args.review and onboarded):
         return 0
     reviewed = 0  # the agent reviews each onboarded commit's meaning (REQ-000129 phase 2), recording its findings
-    for d in done:
+    for d in onboarded:
         review = argparse.Namespace(
             project=args.project,
             working_copy=None,
@@ -1402,7 +1405,7 @@ def cmd_monitor(args) -> int:
         else:
             print(f"catalyst: the review of {d.sha[:10]} did not finish (`catalyst agent runs`)", file=sys.stderr)
     if not args.json:
-        print(f"reviewed {reviewed} of {len(done)} commit(s) with the agent (`catalyst signal list`)")
+        print(f"reviewed {reviewed} of {len(onboarded)} commit(s) with the agent (`catalyst signal list`)")
     return 0
 
 
@@ -1606,7 +1609,7 @@ def cmd_reconcile(args) -> int:
             corpus,
             args.case,
             args.verb,
-            resolve_signer(dep, corpus, args.as_user, "reconcile"),
+            resolve_signer(dep, corpus, args.as_user, edit.reconcile_command(corpus, args.case, args.verb)),
             args.text or "",
             args.intent or [],
             content,
@@ -1627,7 +1630,7 @@ def _read_from(path: str) -> str:
 def cmd_propose(args) -> int:
     """`catalyst propose <ID> --from <file>` (design 26): a change offered for
     review, as a reconciliation case carrying the proposed content."""
-    from catalyst import proposals
+    from catalyst import edit, proposals
     from catalyst.corpus import load_corpus
     from catalyst.edit import EditError
     from catalyst.ids import resolve_signer
@@ -1635,7 +1638,8 @@ def cmd_propose(args) -> int:
     dep = open_deployment(args)
     corpus = load_corpus(dep)
     try:
-        signer = resolve_signer(dep, corpus, args.as_user, "reconcile")
+        # the reconciliation level allows it (`proposals.propose`), not the grant to decide a case
+        signer = resolve_signer(dep, corpus, args.as_user, edit.PROPOSE)
         res = proposals.propose(
             dep, corpus, args.id, _read_from(args.from_file), signer, args.title, args.intent or [], args.tier
         )
@@ -4363,7 +4367,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "monitor",
-        help="onboard the source's new commits with their signals (a Criterion Admin's, an Admin's or the jōshi's)",
+        help="onboard the source's new commits with their signals, and record the warnings and breaks of those "
+        "journaled before they were made (a Criterion Admin's, an Admin's or the jōshi's)",
     )
     p.add_argument(
         "--branch",
