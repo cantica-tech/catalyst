@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## Unreleased
+## 0.139.0 — 2026-12-26
 
 - `catalyst.toml` may have one section per subject (REQ-000143, ADR-000052, fw-STRUCTURE-000042), beside the flat
   layout: `[project]`, `[catalyst]`, `[criterion]`, `[product]`, `[journal]`, `[policy]` and `[serve]`, recognised by
