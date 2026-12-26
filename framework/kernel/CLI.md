@@ -1622,9 +1622,10 @@ or value, as an error.
   one journal entry (action `approve`, no file changed) naming the gate and
   the version approved: the blob of the entity's file as it is now. Refused,
   saying why: a gate that does not cover the entity, a signer who is not
-  active or does not hold the gate's role, the author of that version (the
-  actor of the entry that wrote it, or anyone a merge's `authors` names: an
-  author never approves their own change), or a second approval of the same version by the same person.
+  active or does not hold the gate's role, an author of that version (the
+  actor of any entry that made it, or anyone a merge's `authors` names: an
+  author never approves their own change; whoever settled a conflict by taking
+  that version, or restored it, counts beside who wrote it), or a second approval of the same version by the same person.
 - `catalyst approvals <ID> [--json]`: each gate covering the entity, the
   approvals that count for its current version and how many are missing
   (`spec/approvals.schema.json`). Once the text changes, earlier approvals

@@ -204,9 +204,14 @@ def author(dep: Deployment, path: str, blob: str, entries: list[dict] | None = N
 
 
 def authors(dep: Deployment, path: str, blob: str, entries: list[dict] | None = None) -> list[str]:
-    """Everyone whose text this version holds: its author or, when catalyst merged it from two versions, the authors
-    of both (the entry's `authors`, REQ-000144). None of them approves it."""
-    who: list[str] = []
+    """Everyone whose text this version may hold: whoever an entry records as having made it or, when catalyst merged
+    it from two versions, the authors of both (the entry's `authors`, REQ-000144). None of them approves it.
+
+    Every entry counts, not only the last: who settles a conflict by taking the shared version, or restores an old
+    one, records the very content someone else wrote, who stays its author (BUG-000103). An entry that found the
+    file in this version already made nothing, and counts only when no other says who did."""
+    found: list[str] = []
+    same: list[str] = []
     for entry in _ledger(dep) if entries is None else entries:
         if entry.get("action") == APPROVE:
             continue
@@ -215,7 +220,8 @@ def authors(dep: Deployment, path: str, blob: str, entries: list[dict] | None = 
                 merged = entry.get("authors")
                 names = merged.get(path) if isinstance(merged, dict) else None
                 who = [str(n) for n in names or [entry.get("proposed_by") or entry.get("actor")] if n]
-    return who
+                (found if names or f.get("before") != blob else same).extend(who)
+    return list(dict.fromkeys(found or same))
 
 
 def merged_authors(dep: Deployment, versions: dict[str, list[str]]) -> dict | None:

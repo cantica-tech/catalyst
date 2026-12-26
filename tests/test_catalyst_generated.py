@@ -154,6 +154,23 @@ def test_a_version_git_merged_has_both_authors(world):  # noqa: F811
     assert sorted(gates.authors(dep, path, blob)) == ["ada", "bob"]
 
 
+def test_the_author_of_a_version_taken_to_settle_a_conflict_stays_one(world):  # noqa: F811
+    """BUG-000103, on git: Bob settles by taking Ada's text; she could then approve it as if it were his."""
+    for who in ("ada", "bob"):
+        _rewrite(load(world[who]), "Text.", f"Text by {who}.", who)
+    shared.merge_topic(world, shared.push(world, "ada", "hers").branch)
+    with pytest.raises(cr.CriterionConflict):
+        shared.push(world, "bob", "his")
+    dep = load(world["bob"])
+    shared.git(dep.root, "rebase", "-q", "-X", "ours", "origin/criterion")  # `ours` is the shared side here
+    _rewrite(dep, "Text by ada.", "Text by ada.", "bob")
+    shared.push(world, "bob", "settled")
+    corpus = load_corpus(dep)
+    path, blob = gates.version(dep, corpus, next(i for i in corpus.artifacts if i.startswith("ITEM-000001")))
+    assert "Text by ada." in (dep.root / path.removeprefix(j.WC)).read_text(encoding="utf-8")
+    assert "ada" in gates.authors(dep, path, blob)
+
+
 def _publish(who: str) -> int:
     return main(["share", "push", "-m", f"{who}'s work", "--as", who, "--yes"])
 

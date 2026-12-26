@@ -144,6 +144,26 @@ def test_no_author_of_a_merged_version_approves_it(lived, capsys):  # noqa: F811
     assert main(["approve", item, "--gate", "item-done", "--as", "cy"]) == 0
 
 
+def test_who_wrote_a_version_stays_its_author_when_someone_records_it_again(lived):  # noqa: F811
+    """BUG-000103: taking the shared version of a file to settle a conflict, or restoring one, records what someone
+    else wrote."""
+    dep = load(lived[0])
+    path = ".criterion/items/x.md"
+
+    def made(actor: str, before: str | None, after: str, **more) -> dict:
+        files = [{"path": path, "before": before, "after": after}]
+        return {"actor": actor, "action": "update", "files": files, **more}
+
+    hers, his = made("ada", "0", "a"), made("bob", "0", "b")
+    assert gates.authors(dep, path, "a", [hers, his, made("bob", "b", "a")]) == ["ada", "bob"]
+    assert gates.authors(dep, path, "a", [hers, made("bob", "a", "a")]) == ["ada"]  # he found it so
+    assert gates.authors(dep, path, "a", [made("bob", "a", "a")]) == ["bob"]  # nobody else is known
+    accepted = made("bob", "0", "a", proposed_by="ada")
+    assert gates.authors(dep, path, "a", [accepted]) == ["ada"]  # the acceptor may approve
+    merged = made("bob", "b", "m", authors={path: ["ada", "bob"]})
+    assert gates.authors(dep, path, "m", [merged, made("cyd", "c", "m")]) == ["ada", "bob", "cyd"]
+
+
 def test_a_rule_gate_counts_two_reviewers(lived, capsys):  # noqa: F811
     project, _, _ = lived
     _iam(project)
