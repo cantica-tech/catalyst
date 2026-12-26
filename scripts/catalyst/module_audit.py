@@ -4,7 +4,7 @@ A module declares its own roles and names neither the kernel's roles nor another
 reads a module's checkout and reports, without changing anything:
 
 - errors: a `roles` entry in the old grant form (no `name`), one whose id the kernel holds, one granting a `/command`
-  that is not the module's own; a kernel role or another catalogued module's role named in the module's files;
+  that is not the module's own; a `merge` line that is malformed or names a type or role not the module's; a kernel role or another catalogued module's role named in the module's files;
 - warnings: a one-word role name of another owner written as a capitalised word (ordinary prose uses those too).
 
 The module's frozen history (`migrations/`, `CHANGELOG.md`) is not read. The kernel's own side of the audit is
@@ -59,7 +59,7 @@ def _files(module_dir: Path) -> list[Path]:
 
 def audit(module_dir: Path, kernel: Path | None = None, others: list[Path] | None = None) -> Audit:
     """Audit the module checked out at `module_dir` (see the module docstring)."""
-    from catalyst import roles
+    from catalyst import merge_table, roles
     from module_loader import load_module
 
     manifest = load_module(module_dir=module_dir)
@@ -78,6 +78,7 @@ def audit(module_dir: Path, kernel: Path | None = None, others: list[Path] | Non
         for action in r.actions:
             if action.startswith("/") and action[1:].split()[0] not in own:
                 result.errors.append(f"{where} grants {action}, which is not one of this module's commands")
+    result.errors += [f"module.yaml: {p}" for p in merge_table.module_problems(manifest)]
     patterns = [roles.name_patterns(kernel_roles, "the kernel")]
     others = catalogued_modules(kernel, module_dir) if others is None else others
     for other in others:

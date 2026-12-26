@@ -876,6 +876,39 @@ def cmd_landing(args) -> int:
     return 0
 
 
+def cmd_merge(args) -> int:
+    """`catalyst merge table [<TYPE>]` (ADR-000053, REQ-000145): who decides each part of an entity. Read-only."""
+    from catalyst import merge_table
+
+    dep = open_deployment(args)
+    try:
+        found = merge_table.show(dep, args.type)
+    except merge_table.MergeTableError as exc:
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(found, indent=2, ensure_ascii=False))
+        return 0
+    rows = [("TYPE", "PART", "DECIDES", "WRITES", "COMBINES AS", "FROM")]
+    for line in found["lines"]:
+        part = "every other part" if line["part"] == merge_table.REST else line["part"].removeprefix("field:")
+        if line["type"] not in dep.etds:
+            part = "all of it"
+        decides = ", ".join(line["decides"]) or "its workflow"
+        rows.append((line["type"], part, decides, ", ".join(line["writes"]) or "-", line["how"], line["source"]))
+    widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
+    for row in rows:
+        print("  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip())
+    print("\nThe table is declared and checked only: it settles no merge yet.")
+    if found["undeclared"]:
+        print(f"Decided by an admin whole, no line declared: {', '.join(found['undeclared'])}")
+    if found["cannot_edit"]:
+        print(f"Cannot edit with this role alone (no /create): {', '.join(found['cannot_edit'])}")
+    for p in found["problems"]:
+        print(f"problem: {p}")
+    return 0
+
+
 def cmd_approvals(args) -> int:
     """`catalyst approvals <ID>`: each gate covering the entity, what counts and what is missing."""
     from catalyst import gates
@@ -4179,6 +4212,13 @@ def build_parser() -> argparse.ArgumentParser:
     q = ls.add_parser("show", help="read-only: the landing policy in force and where it comes from")
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=cmd_landing)
+
+    p = sub.add_parser("merge", help="how the work of several roles on one entity is to merge (IAM/merge.json)")
+    ms = p.add_subparsers(dest="merge_command", required=True)
+    q = ms.add_parser("table", help="read-only: which role decides and writes each part, and where each line is from")
+    q.add_argument("type", nargs="?", help="an entity type's prefix, or rule, domain or IAM (default: all)")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(func=cmd_merge)
 
     p = sub.add_parser("restore", help="write an entity back as it stood at a time: a new journaled change")
     p.add_argument("id")
