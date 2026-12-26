@@ -877,10 +877,21 @@ def cmd_landing(args) -> int:
 
 
 def cmd_merge(args) -> int:
-    """`catalyst merge table [<TYPE>]` (ADR-000053, REQ-000145): who decides each part of an entity. Read-only."""
+    """`catalyst merge table [<TYPE>]` and `merge report` (ADR-000053, REQ-000145): who decides each part of an
+    entity, and what that would have decided so far. Read-only."""
     from catalyst import merge_table
 
     dep = open_deployment(args)
+    if args.merge_command == "report":
+        from catalyst import journal, merge_report
+
+        try:
+            report = merge_report.build(dep, args.since)
+        except journal.JournalError as exc:
+            print(f"catalyst: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else merge_report.render(report).rstrip())
+        return 0
     try:
         found = merge_table.show(dep, args.type)
     except merge_table.MergeTableError as exc:
@@ -4217,6 +4228,10 @@ def build_parser() -> argparse.ArgumentParser:
     ms = p.add_subparsers(dest="merge_command", required=True)
     q = ms.add_parser("table", help="read-only: which role decides and writes each part, and where each line is from")
     q.add_argument("type", nargs="?", help="an entity type's prefix, or rule, domain or IAM (default: all)")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(func=cmd_merge)
+    q = ms.add_parser("report", help="read-only: what the merge table would have decided for the work that met so far")
+    q.add_argument("--since", help="only merges from this date/time on (ISO 8601)")
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=cmd_merge)
 

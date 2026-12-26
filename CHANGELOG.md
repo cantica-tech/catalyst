@@ -27,6 +27,8 @@ messages.
   - `versions`, on a merge's entry: the three versions of each file both sides changed.
   - A push, pull or landing that stops on a conflict is journaled, once per set of versions (`action: "conflict"`,
     `stopped`). `criterion push` commits that entry on the topic branch.
+- New: `catalyst merge report [--since <date>] [--json]` says what the merge table would have decided for each file two
+  sides changed at once, part by part, and where a person decided otherwise (REQ-000145). It only reads.
 - Changed: the Observer's description no longer says it proposes changes; no command ever let it (REQ-000145).
 - Fixed: `catalyst monitor` records the warnings and breaks of a commit whose changes were journaled before it was
   made, in a `signal` entry of their own, without onboarding its files again (BUG-000070, STEP-000214,

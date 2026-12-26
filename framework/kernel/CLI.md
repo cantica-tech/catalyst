@@ -149,6 +149,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst landing init` | choose the landing policy: the Admin's assent to the landings it allows | `--as`, `--force`, `--intent`, `--json`, `--policy` |
 | `catalyst landing show` | read-only: the landing policy in force and where it comes from | `--json` |
 | `catalyst merge table <type>` | read-only: which role decides and writes each part, and where each line is from | `--json` |
+| `catalyst merge report` | read-only: what the merge table would have decided for the work that met so far | `--json`, `--since` |
 | `catalyst restore <id>` | write an entity back as it stood at a time: a new journaled change | `--as`, `--command`, `--forewarned`, `--intent`, `--json`, `--preview`, `--tier`, `--to` |
 | `catalyst status set <id> <status>` | set Status, checked against the type's statuses and transitions | `--as`, `--command`, `--force`, `--forewarned`, `--intent`, `--json`, `--preview`, `--through`, `--tier` |
 | `catalyst link <id> <field> <ids>` | cite IDs in a reference field, keeping the back-reference | `--as`, `--command`, `--forewarned`, `--intent`, `--json`, `--preview`, `--tier` |
@@ -1669,7 +1670,7 @@ nothing lands through it yet.
   or type, as a `landing:` error, and warns when a criterion shared through a
   server names no `target.credential`.
 
-### The merge table: `merge table`
+### The merge table: `merge table`, `merge report`
 
 Which role decides each part of an entity, and which may write it
 (ADR-000053). A part is the title, a field or a `##` section. A module
@@ -1699,6 +1700,28 @@ it settles no merge yet.**
 - `catalyst check` reports a malformed line, or one naming an unknown type,
   field or role, as a `merge table:` error, and leaves it out of the table;
   it warns of a section the type's template does not have.
+- `catalyst merge report [--since <date>] [--json]`: what the table would
+  have decided for each file two sides changed at once, part by part
+  (`spec/merge-report.schema.json`). It ends with what a person decided
+  otherwise, what is left to a person, and the parts no line covers. Nothing
+  is stored: correct the table, and the whole report follows.
+
+The report reads what the journal records of a merge (`versions`, `stopped`)
+and of its signers (`role_ids`): merges from before those were recorded are
+not in it. For each part:
+
+- **Standing.** The strongest a person's recorded roles give: decides, writes
+  or none. On the shared side, everyone who changed the part counts; on the
+  incoming side, whoever changed it last. A role that administers counts only
+  where the line names it.
+- **One side changed it:** it lands, or is a proposal without standing.
+- **Both did:** a list takes both sides' changes; otherwise the higher
+  standing stands and the other is kept as a proposal. Equal standing is a
+  tie, and without any both are proposals. A person settles a `Status` both
+  moved.
+- **A conflict** counts once, however often the push is tried again. It is
+  settled once the shared copy holds its entry; "stands now" is that copy's
+  version, as last fetched.
 
 Every journal entry also says how its change was made, `via`
 (fw-STRUCTURE-000022): `agent` in an agent's session (`catalyst mcp` and
@@ -2733,6 +2756,7 @@ What each command prints with `--json`, and the JSON Schema in `spec/` that desc
 | `catalyst landing init` | `spec/landing-init.schema.json` |
 | `catalyst landing show` | `spec/landing-show.schema.json` |
 | `catalyst merge table` | `spec/merge-table.schema.json` |
+| `catalyst merge report` | `spec/merge-report.schema.json` |
 | `catalyst restore` | `spec/change.schema.json` |
 | `catalyst status set` | `spec/change.schema.json` |
 | `catalyst link` | `spec/change.schema.json` |
@@ -2977,6 +3001,8 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst landing show` | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst merge table` | `<type>` | an entity type's prefix, or rule, domain or IAM (default: all) |
+|  | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst merge report` | `--since` `SINCE` | only merges from this date/time on (ISO 8601) |
 |  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst restore` | `<id>` | an entity or rule ID |
 |  | `--to` `TO` | a journal timestamp (ISO; the version after the last entry at or before it), or #N (after its Nth change) |

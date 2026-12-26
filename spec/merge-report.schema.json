@@ -1,0 +1,336 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cantica-tech/catalyst/spec/merge-report.schema.json",
+  "title": "catalyst merge report",
+  "description": "What the merge table in force would have decided for each file two sides changed at once (ADR-000053, REQ-000145), from the versions and roles the journal records. It settles no merge.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "since",
+    "meetings",
+    "files",
+    "counts",
+    "other_files"
+  ],
+  "properties": {
+    "since": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "meetings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "time",
+          "actor",
+          "command",
+          "stopped",
+          "settled",
+          "files"
+        ],
+        "properties": {
+          "time": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "string",
+            "description": "Who pushed or pulled, or the server's signer for a landing."
+          },
+          "command": {
+            "type": "string"
+          },
+          "stopped": {
+            "type": "boolean",
+            "description": "It stopped on a conflict."
+          },
+          "settled": {
+            "type": "boolean",
+            "description": "As far as this copy of the criterion shows."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "id",
+                "type",
+                "readable",
+                "parts"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The entity's ID, without its signature."
+                },
+                "type": {
+                  "type": "string",
+                  "description": "An entity type's prefix, or `rule`, `domain` or `IAM`."
+                },
+                "readable": {
+                  "type": "boolean",
+                  "description": "False when a version is not here: redacted, or never shared."
+                },
+                "parts": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "part",
+                      "shared",
+                      "incoming",
+                      "result",
+                      "stands",
+                      "covered",
+                      "line",
+                      "how",
+                      "now",
+                      "differs"
+                    ],
+                    "properties": {
+                      "part": {
+                        "type": "string",
+                        "description": "`title`, `field:<Name>`, `section:<Heading>`, `rule:<ID>`, what stands between them (`before`, `after:<part>`), or `file`: all of it."
+                      },
+                      "shared": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": false,
+                        "required": [
+                          "by",
+                          "standing"
+                        ],
+                        "properties": {
+                          "by": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "name",
+                                "roles",
+                                "via"
+                              ],
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "roles": {
+                                  "type": [
+                                    "array",
+                                    "null"
+                                  ],
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "description": "As the entry recorded them; null when it recorded none."
+                                },
+                                "via": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "description": "How they made it: `agent` or `person`."
+                                }
+                              }
+                            },
+                            "description": "Everyone who changed the part on this side, the last one first."
+                          },
+                          "standing": {
+                            "enum": [
+                              "none",
+                              "writes",
+                              "decides",
+                              null
+                            ],
+                            "description": "`none`, `writes` or `decides`; null when a role that counts was not recorded."
+                          }
+                        },
+                        "description": "The shared copy's side; null when it did not change the part."
+                      },
+                      "incoming": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": false,
+                        "required": [
+                          "by",
+                          "standing"
+                        ],
+                        "properties": {
+                          "by": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "name",
+                                "roles",
+                                "via"
+                              ],
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "roles": {
+                                  "type": [
+                                    "array",
+                                    "null"
+                                  ],
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "description": "As the entry recorded them; null when it recorded none."
+                                },
+                                "via": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "description": "How they made it: `agent` or `person`."
+                                }
+                              }
+                            },
+                            "description": "Everyone who changed the part on this side, the last one first."
+                          },
+                          "standing": {
+                            "enum": [
+                              "none",
+                              "writes",
+                              "decides",
+                              null
+                            ],
+                            "description": "`none`, `writes` or `decides`; null when a role that counts was not recorded."
+                          }
+                        },
+                        "description": "The side not shared yet; null when it did not change the part."
+                      },
+                      "result": {
+                        "enum": [
+                          "lands",
+                          "proposal",
+                          "same",
+                          "both",
+                          "role",
+                          "tie",
+                          "proposals",
+                          "workflow",
+                          "unknown"
+                        ],
+                        "description": "What the table would have done: one side's change `lands` or is a `proposal`; both made the `same`; `both` apply, a list; one stands by `role`; a `tie`; `proposals` on both sides; both moved a status (`workflow`); `unknown`, roles not recorded."
+                      },
+                      "stands": {
+                        "enum": [
+                          "shared",
+                          "incoming",
+                          null
+                        ],
+                        "description": "The side that would stand, when it is one."
+                      },
+                      "covered": {
+                        "type": "boolean",
+                        "description": "Whether a declared line covers the part, or an admin decides it for want of one."
+                      },
+                      "line": {
+                        "type": "string",
+                        "description": "Where the line that applies is from: `kernel`, `module <id>` or `IAM/merge.json`."
+                      },
+                      "how": {
+                        "enum": [
+                          "one",
+                          "list",
+                          "workflow"
+                        ]
+                      },
+                      "now": {
+                        "enum": [
+                          "shared",
+                          "incoming",
+                          "other",
+                          null
+                        ],
+                        "description": "What stands: a side's text or another (`other`); null when the merge is not settled."
+                      },
+                      "differs": {
+                        "type": "boolean",
+                        "description": "Whether that is not what the table would have made of a part it decides by role or combines."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "description": "Each recorded merge, in the journal's order; a conflict met again from the same version is counted once."
+    },
+    "files": {
+      "type": "integer"
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lands",
+        "proposal",
+        "same",
+        "both",
+        "role",
+        "tie",
+        "proposals",
+        "workflow",
+        "unknown"
+      ],
+      "properties": {
+        "lands": {
+          "type": "integer"
+        },
+        "proposal": {
+          "type": "integer"
+        },
+        "same": {
+          "type": "integer"
+        },
+        "both": {
+          "type": "integer"
+        },
+        "role": {
+          "type": "integer"
+        },
+        "tie": {
+          "type": "integer"
+        },
+        "proposals": {
+          "type": "integer"
+        },
+        "workflow": {
+          "type": "integer"
+        },
+        "unknown": {
+          "type": "integer"
+        }
+      },
+      "description": "Parts, by `result`."
+    },
+    "other_files": {
+      "type": "integer",
+      "description": "Files that met and that the table does not cover: indexes, templates."
+    }
+  }
+}
