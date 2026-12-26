@@ -495,6 +495,86 @@ def test_a_bare_mention_a_rule_s_words_and_a_deployed_definition_are_listed_for_
     assert definition.read_text(encoding="utf-8") == frozen
 
 
+def _quoting(root: Path) -> Path:
+    """An open entity quoting the old place on purpose (line 4) beside a path that is out of date (line 5)."""
+    from catalyst_fixtures import artifact, write
+
+    return write(
+        root / "items" / "ITEM-000103-ada-quote.md",
+        artifact("ITEM-000103-ada", "Quote", {"ID": "`ITEM-000103-ada`", "Status": "Open"})
+        + "The check reports `.criterion/tests/` as text.\nSee `.criterion/definitions/item.md`.\n",
+    )
+
+
+def _line_of(path: Path, text: str) -> int:
+    return next(n for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1) if text in line)
+
+
+def test_a_kept_line_is_left_as_written_and_no_longer_listed(tmp_path):
+    """BUG-000106: `--keep <file>:<n>` keeps a quoted path; the file's other paths are still rewritten."""
+    project = _home(tmp_path)
+    root = load(project).root
+    quote = _quoting(root)
+    n = _line_of(quote, "reports")
+    done = migrate.keep(project, "ada", [], {f"items/{quote.name}:{n}"})
+    assert done == [f"kept items/{quote.name}:{n} as written"]
+    kept = json.loads((root / "modules" / "declined.json").read_text(encoding="utf-8"))["references"]
+    assert [(k["file"], k["line"], k["by"]) for k in kept] == [
+        (f"items/{quote.name}", "The check reports `.criterion/tests/` as text.", "ada")
+    ]
+    entry = journal_entries(root)[-1]
+    assert entry["command"] == "catalyst migrate --keep" and entry["files"][0]["path"].endswith("declined.json")
+    step = next(s for s in migrate.plan(project, None).steps if s.target == f"items/{quote.name}")
+    assert f"line(s) {n + 1})" in step.detail and f"{n}," not in step.detail
+    migrate.apply(project, None, "ada", [])
+    text = quote.read_text(encoding="utf-8")
+    assert "The check reports `.criterion/tests/` as text." in text
+    assert f"See `{PLACE}definitions/item.md`." in text
+    assert [s for s in migrate.plan(project, None).steps if s.target == f"items/{quote.name}"] == []
+
+
+def test_a_kept_line_is_listed_again_once_its_text_changes(tmp_path):
+    """BUG-000106: a line is kept by its text: edited, it is a mention like any other."""
+    project = _home(tmp_path)
+    root = load(project).root
+    quote = _quoting(root)
+    migrate.keep(project, "ada", [], {f"items/{quote.name}"})  # the whole file: both lines
+    assert [s for s in migrate.plan(project, None).steps if s.target == f"items/{quote.name}"] == []
+    quote.write_text(quote.read_text(encoding="utf-8").replace("as text.", "as text, still."), encoding="utf-8")
+    steps = [s for s in migrate.plan(project, None).steps if s.target == f"items/{quote.name}"]
+    assert [s.kind for s in steps] == ["reference"] and f"line(s) {_line_of(quote, 'still')})" in steps[0].detail
+
+
+def test_keeping_a_line_naming_no_criterion_or_a_file_outside_the_criterion_is_refused(tmp_path):
+    project = _home(tmp_path)
+    root = load(project).root
+    quote = _quoting(root)
+    with pytest.raises(migrate.MigrateError, match=r"names no `\.criterion`"):
+        migrate.keep(project, "ada", [], {f"items/{quote.name}:1"})
+    with pytest.raises(migrate.MigrateError, match="not a file of the criterion"):
+        migrate.keep(project, "ada", [], {"../outside.md"})
+    assert not (root / "modules" / "declined.json").exists()
+
+
+def test_keeping_a_line_keeps_the_declined_templates(tmp_path):
+    """`modules/declined.json` holds both: writing one part keeps the other."""
+    project = _home(tmp_path)
+    root = load(project).root
+    (root / "modules").mkdir(exist_ok=True)
+    (root / "modules" / "declined.json").write_text(json.dumps({"templates": [{"template": "ITEM"}]}), "utf-8")
+    quote = _quoting(root)
+    migrate.keep(project, "ada", [], {f"items/{quote.name}"})
+    doc = json.loads((root / "modules" / "declined.json").read_text(encoding="utf-8"))
+    assert doc["templates"] == [{"template": "ITEM"}] and len(doc["references"]) == 2
+
+
+def test_keep_is_a_run_of_its_own(tmp_path, capsys):
+    project = _home(tmp_path)
+    quote = _quoting(load(project).root)
+    assert main(["--project", str(project), "migrate", "--apply", "--keep", f"items/{quote.name}"]) == 1
+    assert "separate runs" in capsys.readouterr().err
+
+
 def test_the_plan_with_reference_steps_is_valid_json(tmp_path, capsys):
     project = _home(tmp_path)
     _living_and_history(load(project).root)

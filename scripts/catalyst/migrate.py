@@ -33,6 +33,9 @@ Three kinds of step, in this order:
 journaled, and lists the judgment ones again. `decline` records a module
 template the person does not want in `modules/declined.json`, by its text's
 hash: `plan` stops offering that template, and offers the module's next one.
+`keep` records there a line naming `.criterion` that a person keeps as written,
+such as an example a check must match, by its file and its text: `plan` stops
+listing it and `apply` leaves it, until the line changes (BUG-000106).
 """
 
 from __future__ import annotations
@@ -166,20 +169,44 @@ def _wanted(dep: Deployment, kernel: Path | None) -> list[tuple[Path, str, str, 
     return out
 
 
-def _declined(root: Path) -> list[dict]:
+def _declined_doc(root: Path) -> dict:
+    """`modules/declined.json`: the module templates declined (`templates`) and the lines naming `.criterion` kept
+    (`references`)."""
     path = root / DECLINED
     if not path.is_file():
-        return []
+        return {}
     try:
-        return list(json.loads(path.read_text(encoding="utf-8")).get("templates", []))
-    except (ValueError, AttributeError) as exc:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
         raise MigrateError(f"{DECLINED} is not JSON ({exc})") from None
+    if not isinstance(doc, dict):
+        raise MigrateError(f"{DECLINED} is not a JSON object")
+    return doc
+
+
+def _declined(root: Path) -> list[dict]:
+    return list(_declined_doc(root).get("templates") or [])
+
+
+def _kept(root: Path) -> list[dict]:
+    """The lines a person keeps as written, each `{"file", "line", ...}` (BUG-000106)."""
+    return list(_declined_doc(root).get("references") or [])
+
+
+def _write_doc(root: Path, key: str, rows: list[dict]) -> Path:
+    """Write one part of `modules/declined.json`, keeping the other."""
+    doc = _declined_doc(root)
+    doc[key] = rows
+    # `templates` first, as the file always began; a part never written stays out
+    out = {k: doc[k] for k in ("templates", "references") if k == key or doc.get(k)}
+    out.update({k: v for k, v in doc.items() if k not in ("templates", "references")})
+    path = root / DECLINED
+    path.write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
+    return path
 
 
 def _write_declined(root: Path, rows: list[dict]) -> Path:
-    path = root / DECLINED
-    path.write_text(json.dumps({"templates": rows}, indent=2) + "\n", encoding="utf-8")
-    return path
+    return _write_doc(root, "templates", rows)
 
 
 def _template_steps(dep: Deployment, kernel: Path | None, declined: bool = False) -> list[tuple[Step, Path, str, str]]:
@@ -520,6 +547,7 @@ def _reference_steps(dep: Deployment, name: str | None) -> list[tuple[Step, Path
     `judgment` step for each one naming `.criterion` bare, or at all in a rule document (listed, never taken)."""
     if not name:
         return []
+    kept = _kept_lines(dep.root)
     steps: list[tuple[Step, Path]] = []
     for path, frozen in _living(dep):
         try:
@@ -532,7 +560,7 @@ def _reference_steps(dep: Deployment, name: str | None) -> list[tuple[Step, Path
         dated = rel == "DEPLOYMENT.md"
         paths, bare = [], []
         for n, line in enumerate(text.splitlines(), 1):
-            if dated and DATED.match(line):
+            if (dated and DATED.match(line)) or (rel, line) in kept:
                 continue
             if OLD_PATH.search(line):
                 (bare if frozen else paths).append(n)
@@ -557,6 +585,56 @@ def _reference_steps(dep: Deployment, name: str | None) -> list[tuple[Step, Path
     return steps
 
 
+def _kept_lines(root: Path) -> set[tuple[str, str]]:
+    """The kept lines as (file, text) pairs: a line is kept while its text is unchanged."""
+    return {(str(k.get("file")), str(k.get("line"))) for k in _kept(root) if k.get("file") and "line" in k}
+
+
+def keep(project: Path, actor: str, intent: list[str], specs: set[str]) -> list[str]:
+    """Record the lines naming `.criterion` that `specs` names (`<file>`: every such line the file has now;
+    `<file>:<n>[,<n>…]`: those lines), file paths relative to the criterion, as kept as written, journaled:
+    `plan` stops listing them and `apply` leaves them while their text is unchanged (BUG-000106)."""
+    dep = load(project)
+    rows = _kept(dep.root)
+    have = {(str(r.get("file")), str(r.get("line"))) for r in rows}
+    done: list[str] = []
+    for spec in sorted(specs):
+        rel, _, numbers = spec.partition(":") if re.search(r":[\d,]+$", spec) else (spec, "", "")
+        path = (dep.root / rel).resolve()
+        if not path.is_relative_to(dep.root.resolve()) or not path.is_file():
+            raise MigrateError(f"{rel} is not a file of the criterion")
+        rel = path.relative_to(dep.root.resolve()).as_posix()
+        lines = path.read_text(encoding="utf-8").splitlines()
+        naming = {n for n, line in enumerate(lines, 1) if OLD_PATH.search(line) or OLD_BARE.search(line)}
+        wanted = {int(n) for n in numbers.split(",") if n} if numbers else naming
+        for n in sorted(wanted):
+            if n not in naming:
+                raise MigrateError(f"{rel}:{n} names no `.criterion`: nothing to keep")
+        for n in sorted(wanted):
+            if (rel, lines[n - 1]) in have:
+                continue
+            rows.append({"file": rel, "line": lines[n - 1], "date": datetime.date.today().isoformat(), "by": actor})
+            have.add((rel, lines[n - 1]))
+            done.append(f"kept {rel}:{n} as written")
+    if not done:
+        raise MigrateError(f"nothing new to keep in {', '.join(sorted(specs))}")
+    path = _write_doc(dep.root, "references", rows)
+    journal.append(
+        dep,
+        journal.AppendRequest(
+            command="catalyst migrate --keep",
+            action="update",
+            artifact=f"kernel {(dep.root / 'version.txt').read_text(encoding='utf-8').strip()}",
+            targets=[],
+            intent=intent or [f"kept as written: {', '.join(d[5:-11] for d in done)}"],
+            files=[str(path)],
+            actor=actor,
+            tier="chore",
+        ),
+    )
+    return done
+
+
 def _lines(numbers: list[int]) -> str:
     return ", ".join(str(n) for n in dict.fromkeys(numbers))
 
@@ -566,6 +644,7 @@ def _take_references(dep: Deployment, name: str) -> tuple[list[Path], list[str]]
     changed and what was done."""
     touched: list[Path] = []
     said: list[str] = []
+    kept = _kept_lines(dep.root)
     for step, path in _reference_steps(dep, name):
         if step.kind != "reference":
             continue
@@ -573,7 +652,7 @@ def _take_references(dep: Deployment, name: str) -> tuple[list[Path], list[str]]
         keep = step.target == "DEPLOYMENT.md"
         count = 0
         for i, line in enumerate(lines):
-            if keep and DATED.match(line):
+            if (keep and DATED.match(line)) or (step.target, line.rstrip("\r\n")) in kept:
                 continue
             lines[i], n = OLD_PATH.subn(new_place(name), line)
             count += n

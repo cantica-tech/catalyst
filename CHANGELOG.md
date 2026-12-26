@@ -8,6 +8,10 @@ messages.
 
 ## Unreleased
 
+- New: `catalyst migrate --keep <file>[:<n>,…]` keeps as written a line naming `.criterion` that a person means, such
+  as a pattern a check must match: recorded by its text in `modules/declined.json` (`references`) and journaled, it is
+  no longer listed or rewritten by `--apply` while the line is unchanged; every other path under `.criterion/` is still
+  rewritten (BUG-000106, STEP-000227, fw-STRUCTURE-000037). `--apply` rewrote every one.
 - Changed: catalyst needs Python 3.13 or later (3.11 before); a machine or a criterion's CI on an older one must
   upgrade first. With `uv`, a criterion's runtime brings its own Python, as before. CI tests 3.13 and 3.15.
 - Changed: the gate workflow catalyst writes into a criterion's repository runs on Python 3.15. One it already wrote is

@@ -2022,8 +2022,8 @@ def cmd_migrate(args) -> int:
     if project is None:
         print(f"catalyst: no catalyst.toml (or legacy *.catalyst pointer) at or above {start}", file=sys.stderr)
         return EXIT_NO_DEPLOYMENT
-    if args.decline and args.apply:
-        print("catalyst: --decline and --apply are separate runs", file=sys.stderr)
+    if sum(bool(x) for x in (args.decline, args.apply, args.keep)) > 1:
+        print("catalyst: --decline, --keep and --apply are separate runs", file=sys.stderr)
         return 1
     # no --kernel: this checkout's, else the one this catalyst.pyz carries, as `init` finds it (BUG-000074)
     bundled = tempfile.TemporaryDirectory(prefix="catalyst-kernel-")
@@ -2047,6 +2047,9 @@ def cmd_migrate(args) -> int:
         with migrate.with_kernel(kernel) as kdir:
             if args.decline:
                 done = migrate.decline(project, kdir, signer_name(), args.intent or [], set(args.decline))
+                p = migrate.plan(project, kdir, args.since)
+            elif args.keep:
+                done = migrate.keep(project, signer_name(), args.intent or [], set(args.keep))
                 p = migrate.plan(project, kdir, args.since)
             elif not args.apply:
                 p = migrate.plan(project, kdir, args.since)
@@ -4671,6 +4674,13 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="TYPE",
         help="record that you do not want this module type's new template (its prefix or name, or `all`), journaled; "
         "it is no longer offered until the module ships a different one",
+    )
+    p.add_argument(
+        "--keep",
+        action="append",
+        metavar="FILE[:N,...]",
+        help="keep as written the lines of this criterion file (relative to the criterion) that name `.criterion`, "
+        "all or the numbered ones, journaled: no longer listed or rewritten while the line is unchanged (BUG-000106)",
     )
     p.add_argument("--since", metavar="VERSION", help="list the judgment steps of every migration after this kernel")
     p.add_argument("--no-runtime", action="store_true", help="when moving: do not fill the criterion's .venv now")
