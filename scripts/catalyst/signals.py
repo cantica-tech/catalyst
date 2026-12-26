@@ -192,6 +192,7 @@ class Onboarded:
     subject: str
     signals: list[Signal] = field(default_factory=list)
     entries: int = 0
+    recorded_only: bool = False  # journaled before it was made: only its signals were recorded (BUG-000070)
 
 
 def may_monitor(dep: Deployment, user: dict) -> str | None:
@@ -244,8 +245,9 @@ def message_of(dep: Deployment, sha: str) -> str:
 
 def monitor(dep: Deployment, corpus, branch: str, as_user: str | None = None, fetch: bool = True) -> list[Onboarded]:
     """Onboard the source's new commits on `branch` (`branch_rev`: origin's, fetched, else the local one): each one
-    adopted, its message's signals and the monitor's own findings recorded in the entry (`signals`). Only for whoever
-    `may_monitor` lets."""
+    adopted, its message's signals and the monitor's own findings recorded in the entry (`signals`); then record the
+    warnings and breaks of every other commit there that carries some and has none recorded (`_carried_since`). Only
+    for whoever `may_monitor` lets."""
     from catalyst import journal, unrecorded
     from catalyst.ids import resolve_signer
 
@@ -272,7 +274,46 @@ def monitor(dep: Deployment, corpus, branch: str, as_user: str | None = None, fe
         if entries:
             _record_signals(dep, entries[-1], signals)
         done.append(Onboarded(commit.sha, commit.subject, signals, len(entries)))
-    return done
+    # a commit whose changes were journaled before it is never onboarded: its trailers are recorded on their own,
+    # its files never adopted again (BUG-000070, fw-STRUCTURE-000036)
+    order, carried_by = _carried_since(dep, rev)
+    onboarded = {d.sha for d in done}
+    actor = str(user.get("git_username") or user.get("name"))
+    for sha, (subject, carried) in carried_by.items():
+        if sha not in onboarded:
+            _record_signals(dep, {"actor": actor, "commit": sha}, carried)
+            done.append(Onboarded(sha, subject, carried, 0, recorded_only=True))
+    return sorted(done, key=lambda d: order.get(d.sha, len(order)))
+
+
+def _signalled(dep: Deployment) -> set[str]:
+    """The commits a `signal` entry is recorded for."""
+    from catalyst import journal
+
+    return {str(entry.get("commit")) for _, entry, _ in journal.read(dep) if entry and entry.get("action") == "signal"}
+
+
+def _carried_since(dep: Deployment, rev: str) -> tuple[dict[str, int], dict[str, tuple[str, list[Signal]]]]:
+    """The commits after the baseline in the history of `rev`, oldest first (sha → position), and those whose message
+    carries a warning or a break and has no `signal` entry yet (sha → subject, those signals)."""
+    from catalyst import unrecorded
+
+    if dep.standalone or unrecorded.baseline(dep) is None or unrecorded.baseline_missing(dep):
+        return {}, {}
+    raw = _git(dep.project_root, "log", "--reverse", "--format=%H%x1f%s%x1f%B%x1e", *unrecorded.scoped(dep, [rev]))
+    order: dict[str, int] = {}
+    out: dict[str, tuple[str, list[Signal]]] = {}
+    known = _signalled(dep)
+    for record in raw.split("\x1e"):
+        parts = record.strip("\n").split("\x1f")
+        if len(parts) != 3:
+            continue
+        sha, subject, body = parts
+        order[sha] = len(order)
+        carried = [sig for sig in parse(body) if sig.kind != "note"]
+        if carried and sha not in known:
+            out[sha] = (subject, carried)
+    return order, out
 
 
 def _note_tier(dep: Deployment) -> str | None:

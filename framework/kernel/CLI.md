@@ -164,7 +164,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst guide migrate <name> <version>` | re-render a deployed guide from another template version (L6) | `--as`, `--intent`, `--json` |
 | `catalyst sync plan` | list what a sync would change, and the migrations to run | `--as`, `--base-kernel`, `--cli`, `--commands-dir`, `--intent`, `--json`, `--kernel`, `--module` |
 | `catalyst sync apply` | do the mechanical half of /sync-framework, then journal it | `--as`, `--base-kernel`, `--cli`, `--commands-dir`, `--intent`, `--json`, `--kernel`, `--module` |
-| `catalyst monitor` | onboard the source's new commits with their signals (a Criterion Admin's, an Admin's or the jōshi's) | `--as`, `--branch`, `--json`, `--no-fetch`, `--review` |
+| `catalyst monitor` | onboard the source's new commits with their signals, and record the warnings and breaks of those journaled before they were made (a Criterion Admin's, an Admin's or the jōshi's) | `--as`, `--branch`, `--json`, `--no-fetch`, `--review` |
 | `catalyst review <commit>` | what an agent reviews a source commit with: its diff and the rules it serves | `--json` |
 | `catalyst signal list` | the warnings and breaks nobody settled | `--all`, `--json` |
 | `catalyst signal add <commit>` | record a warning or a break found for a commit after it was made (the review) | `--as`, `--kind`, `--subject`, `--text` |

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cantica-tech/catalyst/spec/monitor.schema.json",
   "title": "catalyst monitor",
-  "description": "What `catalyst monitor --json` prints (fw-STRUCTURE-000035): each source commit it onboarded, oldest first, with the signals recorded for it.",
+  "description": "What `catalyst monitor --json` prints (fw-STRUCTURE-000035): each source commit it onboarded, and each commit journaled before it was made whose warnings and breaks it recorded (`entries` 0; catalyst > 0.138.2, fw-STRUCTURE-000036), oldest first, with the signals recorded for it.",
   "type": "array",
   "items": {
     "type": "object",
