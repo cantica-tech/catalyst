@@ -645,15 +645,15 @@ def blob_exists(repo: Path, sha: str) -> bool:
     return _EXISTS[key]
 
 
-def current_hashes(repo: Path, rels: list[str]) -> dict[str, str | None]:
-    """Current blob hashes of many files with one `git hash-object`."""
+def current_hashes(repo: Path, rels: list[str], store: bool = False) -> dict[str, str | None]:
+    """Current blob hashes of many files with one `git hash-object`; with `store`, the blobs are written too."""
     present = [r for r in rels if (repo / r).is_file()]
     out: dict[str, str | None] = dict.fromkeys(rels)
     if present:
         # absolute paths: --stdin-paths reads them from the repository's top level, not
         # from -C, which is wrong for a project below the top level (a monorepo)
         res = proc.run(
-            ["git", "-C", str(repo), "hash-object", "--stdin-paths"],
+            ["git", "-C", str(repo), "hash-object", *(["-w"] if store else []), "--stdin-paths"],
             input="".join(f"{(repo / r).resolve()}\n" for r in present),
         )
         if res.returncode == 0:
@@ -725,6 +725,11 @@ def head_blob(repo: Path, rel: str) -> str | None:
     # ./ makes the path relative to `repo`, not the repository's top level
     committed = git(repo, "rev-parse", "-q", "--verify", f"HEAD:./{rel}", check=False)
     return committed or _shared_blob(repo, rel)
+
+
+def has_commit(repo: Path) -> bool:
+    """Whether `repo` has a commit: a working copy being installed has none, and nothing to ask it for."""
+    return bool(git(repo, "rev-parse", "-q", "--verify", "HEAD", check=False))
 
 
 def _shared_blob(repo: Path, rel: str) -> str | None:
@@ -847,22 +852,34 @@ def _validate(req: AppendRequest) -> None:
 
 def _append(dep: Deployment, req: AppendRequest) -> dict:
     previous = last_after(dep)
-    files, to_pin, seen = [], {}, set()
+    files, to_pin = [], {}
     named = {canonical(dep, raw) for raw in req.files}
     derived = {canonical(dep, raw) for raw in req.derived} - named
+    wanted: dict[str, tuple[str, Path, str]] = {}  # path -> (as named, repository, path in it)
     for raw in [*req.files, *req.derived]:
         path = canonical(dep, raw)
         if Path(os.path.abspath(raw)).is_dir():
             raise JournalError(f"{raw} is a directory: name each file")
-        if path in seen:
+        if path in wanted:
             continue  # the same file named twice (or under two spellings)
-        seen.add(path)
         where = locate(dep, path)
         if where is None:
             raise JournalError(f"{raw} cannot be journaled from this deployment")
-        repo, rel = where
-        before = previous[path] if path in previous else head_blob(repo, rel)
-        after = git(repo, "hash-object", "-w", "--", rel) if (repo / rel).is_file() else None
+        wanted[path] = (raw, *where)
+    by_repo: dict[Path, list[str]] = {}
+    for _, repo, rel in wanted.values():
+        by_repo.setdefault(repo, []).append(rel)
+    # one git process per repository, not two per file: an install names every file it writes (BUG-000107)
+    hashes = {repo: current_hashes(repo, rels, store=True) for repo, rels in by_repo.items()}
+    committed = {repo: has_commit(repo) for repo in by_repo}
+    for path, (raw, repo, rel) in wanted.items():
+        if path in previous:
+            before = previous[path]
+        else:
+            before = head_blob(repo, rel) if committed[repo] else _shared_blob(repo, rel)
+        after = hashes[repo][rel]
+        if after is None and (repo / rel).is_file():  # the batch failed: ask for this file alone, which says why
+            after = git(repo, "hash-object", "-w", "--", rel)
         if after:
             _EXISTS[(str(repo), after)] = True  # written now: never trust a stale "absent"
         if before is None and after is None:

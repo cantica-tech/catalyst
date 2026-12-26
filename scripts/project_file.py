@@ -6,7 +6,8 @@ it never holds a path. Deployments made before it carry `<name>.catalyst`
 flat `key = value` lines, and one section per subject (`SECTIONS`, REQ-000143),
 recognised by its `[project]` section. All are read into the same flat
 dictionary (the legacy pointer's keys), so callers never care which file or
-layout a project has; `write` keeps the layout the file has.
+layout a project has; `write` keeps the layout the file has, and writes a new
+file in sections. `catalyst migrate --apply --sections` converts a flat one.
 
 Stdlib only. `tomllib` (Python 3.11+) is imported only when a TOML file is
 read, so a legacy JSON pointer still works on an older Python.
@@ -280,11 +281,16 @@ def _in_sections(data: dict[str, Any]) -> dict[str, Any]:
     return {**top, **sections}
 
 
-def _parse_toml(path: Path) -> dict[str, Any]:
-    """`path` as TOML, in its own layout."""
+def tomllib_loads(text: str) -> dict[str, Any]:
+    """`text` as TOML; `tomllib` is imported only here (see the module's docstring)."""
     import tomllib
 
-    return tomllib.loads(path.read_text(encoding="utf-8"))
+    return tomllib.loads(text)
+
+
+def _parse_toml(path: Path) -> dict[str, Any]:
+    """`path` as TOML, in its own layout."""
+    return tomllib_loads(path.read_text(encoding="utf-8"))
 
 
 def read(path: Path) -> dict[str, Any]:
@@ -342,18 +348,63 @@ def dumps_toml(data: dict[str, Any]) -> str:
     return "".join([HEADER, *_toml_lines(data)])
 
 
-def write(path: Path, data: dict[str, Any]) -> None:
-    """Write `data` (flat keys, as `read` returns them) in the file's own format, and in the layout it has: flat for
-    a new file. `REMOVED_KEYS` are dropped; everything else in `data`, known or not, is kept."""
+def dumps_sections(data: dict[str, Any]) -> str:
+    """`data` (flat keys) as the sectioned layout's text; its header names the key as that layout does."""
+    return dumps_toml(_in_sections(data)).replace("<project_name>", "<name>", 1)
+
+
+def is_flat(path: Path) -> bool:
+    """Whether `path` is a `catalyst.toml` in the flat layout; False when it cannot be parsed."""
+    try:
+        return path.name == NAME and not _sectioned(_parse_toml(path))
+    except (OSError, ValueError, ImportError):
+        return False
+
+
+def section_problems(path: Path, shared: bool) -> list[str]:
+    """Why the flat `catalyst.toml` at `path` is not converted to sections as it is: what it says twice and
+    differently, or would read differently afterwards. Each is a person's to settle, never guessed (FR-000614).
+    `shared`: whether the criterion has a git remote."""
+    data = read(path)
+    url = str(data.get("catalyst_repo_url") or "")
+    out = []
+    if data.get("repoed") is True and not (url or data.get("share_url") or shared):
+        out.append(
+            "`repoed = true` says the criterion is shared, but there is no `catalyst_repo_url`, no `share_url` and no "
+            "git remote: name where it is shared, or remove `repoed`"
+        )
+    named = str(data.get("catalyst_repo") or "")
+    held = re.split(r"[/:]", url.rstrip("/"))[-1].removesuffix(".git")
+    if named and held and named.rstrip("/").split("/")[-1].removesuffix(".git") != held:
+        out.append(f"`catalyst_repo` names {named}, but `catalyst_repo_url` is {url}: keep the right one")
+    kept = {k: v for k, v in data.items() if k not in REMOVED_KEYS}
+    if isinstance(kept.get("embed_origins"), str):  # an array in the sectioned layout: only the spacing may change
+        kept["embed_origins"] = ", ".join(o.strip() for o in kept["embed_origins"].split(",") if o.strip())
+    after = _flat(tomllib_loads(dumps_sections(kept)))
+    changed = sorted(k for k in kept.keys() | after.keys() if kept.get(k) != after.get(k))
+    if changed:
+        out.append(f"{', '.join(f'`{k}`' for k in changed)} would read differently in sections: rename or remove it")
+    return out
+
+
+def comments(path: Path) -> int:
+    """How many comment lines `path` holds besides catalyst's own header: writing the file drops them."""
+    own = {HEADER.strip(), HEADER.replace("<project_name>", "<name>", 1).strip()}
+    lines = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
+    return sum(line.startswith("#") and line not in own for line in lines)
+
+
+def write(path: Path, data: dict[str, Any], sectioned: bool | None = None) -> None:
+    """Write `data` (flat keys, as `read` returns them) in the file's own format, and in the layout it has: sections
+    for a new file. `sectioned` chooses the layout instead. `REMOVED_KEYS` are dropped; everything else in `data`,
+    known or not, is kept."""
     data = {k: v for k, v in data.items() if k not in REMOVED_KEYS}
     if path.name != NAME:
         path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         return
-    try:
-        sectioned = _sectioned(_parse_toml(path))
-    except (OSError, ValueError, ImportError):
-        sectioned = False
-    path.write_text(dumps_toml(_in_sections(data) if sectioned else data), encoding="utf-8")
+    if sectioned is None:
+        sectioned = not is_flat(path)
+    path.write_text(dumps_sections(data) if sectioned else dumps_toml(data), encoding="utf-8")
 
 
 # --- where the criterion is ------------------------------------------------

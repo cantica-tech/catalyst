@@ -13,7 +13,7 @@ from catalyst.deployment import load
 from catalyst.validate import ERROR, validate
 from catalyst_fixtures import make_project
 
-needs_tomllib = pytest.mark.skipif(sys.version_info < (3, 11), reason="tomllib is Python 3.11+")
+needs_tomllib = pytest.mark.skipif(sys.version_info < (3, 13), reason="catalyst needs Python 3.13+")
 
 
 @needs_tomllib

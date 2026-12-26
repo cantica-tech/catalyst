@@ -16,7 +16,7 @@ from catalyst_fixtures import make_project
 
 REPO = Path(__file__).resolve().parent.parent
 pytestmark = pytest.mark.skipif(
-    shutil.which("uv") is None and sys.version_info < (3, 11), reason="a runtime needs uv or Python 3.11+"
+    shutil.which("uv") is None and sys.version_info < (3, 13), reason="a runtime needs uv or Python 3.13+"
 )
 
 

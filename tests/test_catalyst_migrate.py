@@ -10,7 +10,7 @@ import pytest
 
 import project_file
 import schema_check
-from catalyst import migrate
+from catalyst import journal, migrate
 from catalyst.__main__ import main
 from catalyst.deployment import load
 from catalyst_fixtures import journal_entries
@@ -465,6 +465,119 @@ def test_a_living_document_s_paths_under_criterion_are_rewritten_to_its_home_pla
     assert [s for s in migrate.plan(project, None).steps if s.kind == "reference"] == []
 
 
+def test_a_path_rewritten_back_to_what_the_journal_holds_is_recorded(tmp_path):
+    """A hand edit put the old path in; `--apply` restores the journaled text, and is not refused as unchanged."""
+    project = _home(tmp_path)
+    root = load(project).root
+    text = f"# Layout\n\nThe CLI is `{PLACE}bin/catalyst.pyz`.\n"
+    note = root / "notes" / "layout.md"
+    note.parent.mkdir(exist_ok=True)
+    note.write_text(text, encoding="utf-8")
+    say = ["--command", "/x", "--action", "create", "--artifact", "layout", "--intent", "a note", "--as", "ada"]
+    assert main(["--project", str(project), "journal", "append", *say, "--file", str(note)]) == 0
+    note.write_text(text.replace(PLACE, ".criterion/"), encoding="utf-8")
+    assert ".criterion/notes/layout.md" in journal.unjournaled(load(project))
+    migrate.apply(project, None, "ada", [])
+    assert note.read_text(encoding="utf-8") == text
+    assert ".criterion/notes/layout.md" not in journal.unjournaled(load(project))
+
+
+OLD_INSTALL = (
+    "catalyst.toml",
+    "CODE-OF-CONDUCT.md",
+    "rules/Rules-of-Rules.md",
+    "IAM/identity.json",
+    "IAM/signers.jsonl",
+)
+
+
+def _installed_before_0_140(tmp_path) -> tuple[Path, Path]:
+    """A deployment whose install journaled five files, as before BUG-000107, all of it committed; and its root."""
+    project = _home(tmp_path)
+    root = load(project).root
+    (shard,) = (root / "development" / "journal").rglob("*.jsonl")
+    entries = [json.loads(line) for line in shard.read_text(encoding="utf-8").splitlines()]
+    entries[0]["files"] = [f for f in entries[0]["files"] if f["path"].removeprefix(".criterion/") in OLD_INSTALL]
+    assert entries[0]["command"] == "catalyst init" and entries[0]["files"]
+    shard.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries), encoding="utf-8")
+    _commit(root, "as an older catalyst left it")
+    return project, root
+
+
+def _commit(root: Path, why: str) -> None:
+    """Commit all of a criterion's working copy."""
+    who = ["-c", "user.name=x", "-c", "user.email=x@example.com"]
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(root), *who, "commit", "-qm", why], check=True)
+
+
+def _about_the_journal(project: Path) -> list[migrate.Step]:
+    return [s for s in migrate.plan(project, None).steps if s.target == "development/journal"]
+
+
+def test_the_files_an_older_install_did_not_journal_are_recorded_once(tmp_path):
+    """BUG-000107: from then on, `check` reports a hand edit to any of them."""
+    project, root = _installed_before_0_140(tmp_path)
+    doc = root / "rules" / "business-rules.md"
+    (step,) = _about_the_journal(project)
+    assert (step.kind, step.auto) == ("journal", True)
+    before, done = migrate.apply(project, None, "ada", [])
+    assert [s.taken for s in before.steps if s.kind == "journal"] == [True]
+    assert any("the journal did not name" in d for d in done)
+    entry = journal_entries(root)[-1]
+    assert (entry["command"], entry["artifact"], entry["tier"]) == ("catalyst migrate", migrate.FIRST_RECORD, "chore")
+    assert all(f["before"] == f["after"] for f in entry["files"])
+    tracked = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True, check=True
+    ).stdout.split("\0")
+    named = {p.removeprefix(".criterion/") for p in journal.last_after(load(project))}
+    assert [p for p in tracked if p and p not in named and not p.startswith((".ledger/", "development/journal/"))] == []
+    count = len(journal_entries(root))
+    assert _about_the_journal(project) == [] and migrate.apply(project, None, "ada", [])[1] == []
+    assert len(journal_entries(root)) == count
+    assert [i for i in journal.verify(load(project)) if i.level == "error"] == []
+    doc.write_text(doc.read_text(encoding="utf-8") + "\nby hand\n", encoding="utf-8")
+    assert journal.unjournaled(load(project)) == [f".criterion/rules/{doc.name}"]
+
+
+def test_a_hand_edit_an_older_install_s_journal_missed_is_left_to_a_person(tmp_path):
+    """Recording an edited, a removed or an added file would hide who made the change."""
+    project, root = _installed_before_0_140(tmp_path)
+    doc = root / "rules" / "business-rules.md"
+    doc.write_text(doc.read_text(encoding="utf-8") + "\nby hand\n", encoding="utf-8")
+    (root / "ANALYSIS-PLAYBOOK.md").unlink()
+    (root / "notes.md").write_text("# Notes\n", encoding="utf-8")
+    by_hand = {f"rules/{doc.name}", "ANALYSIS-PLAYBOOK.md", "notes.md"}
+    auto, left = _about_the_journal(project)
+    assert (auto.kind, left.kind, left.auto, left.checkable) == ("journal", "judgment", False, True)
+    migrate.apply(project, None, "ada", [])
+    assert not by_hand & {f["path"].removeprefix(".criterion/") for f in journal_entries(root)[-1]["files"]}
+    (left,) = _about_the_journal(project)
+    assert left.kind == "judgment" and all(f in left.detail for f in by_hand)
+
+
+def test_a_file_committed_by_hand_after_the_record_is_left_to_a_person(tmp_path):
+    """The step is taken once: a file that appears later was not the install's."""
+    project, root = _installed_before_0_140(tmp_path)
+    migrate.apply(project, None, "ada", [])
+    (root / "notes.md").write_text("# Notes\n", encoding="utf-8")
+    _commit(root, "by hand")
+    (left,) = _about_the_journal(project)
+    assert left.kind == "judgment" and "notes.md" in left.detail
+    assert migrate.apply(project, None, "ada", [])[1] == []
+
+
+def test_a_file_git_changed_since_the_install_is_recorded_and_named(tmp_path):
+    project, root = _installed_before_0_140(tmp_path)
+    doc = root / "rules" / "business-rules.md"
+    doc.write_text(doc.read_text(encoding="utf-8") + "\nby hand\n", encoding="utf-8")
+    _commit(root, "by hand")
+    (step,) = _about_the_journal(project)
+    assert step.kind == "journal" and f"rules/{doc.name}" in step.detail
+    migrate.apply(project, None, "ada", [])
+    assert any(f"rules/{doc.name}" in line for line in journal_entries(root)[-1]["intent"])
+
+
 def test_history_is_left_as_it_was_written(tmp_path):
     project = _home(tmp_path)
     root = load(project).root
@@ -493,6 +606,86 @@ def test_a_bare_mention_a_rule_s_words_and_a_deployed_definition_are_listed_for_
     assert files["bare"].read_text(encoding="utf-8").count(".criterion") == 2
     assert files["rule"].read_text(encoding="utf-8").endswith("Keep `.criterion/a.md`.\n")
     assert definition.read_text(encoding="utf-8") == frozen
+
+
+def _quoting(root: Path) -> Path:
+    """An open entity quoting the old place on purpose (line 4) beside a path that is out of date (line 5)."""
+    from catalyst_fixtures import artifact, write
+
+    return write(
+        root / "items" / "ITEM-000103-ada-quote.md",
+        artifact("ITEM-000103-ada", "Quote", {"ID": "`ITEM-000103-ada`", "Status": "Open"})
+        + "The check reports `.criterion/tests/` as text.\nSee `.criterion/definitions/item.md`.\n",
+    )
+
+
+def _line_of(path: Path, text: str) -> int:
+    return next(n for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1) if text in line)
+
+
+def test_a_kept_line_is_left_as_written_and_no_longer_listed(tmp_path):
+    """BUG-000106: `--keep <file>:<n>` keeps a quoted path; the file's other paths are still rewritten."""
+    project = _home(tmp_path)
+    root = load(project).root
+    quote = _quoting(root)
+    n = _line_of(quote, "reports")
+    done = migrate.keep(project, "ada", [], {f"items/{quote.name}:{n}"})
+    assert done == [f"kept items/{quote.name}:{n} as written"]
+    kept = json.loads((root / "modules" / "declined.json").read_text(encoding="utf-8"))["references"]
+    assert [(k["file"], k["line"], k["by"]) for k in kept] == [
+        (f"items/{quote.name}", "The check reports `.criterion/tests/` as text.", "ada")
+    ]
+    entry = journal_entries(root)[-1]
+    assert entry["command"] == "catalyst migrate --keep" and entry["files"][0]["path"].endswith("declined.json")
+    step = next(s for s in migrate.plan(project, None).steps if s.target == f"items/{quote.name}")
+    assert f"line(s) {n + 1})" in step.detail and f"{n}," not in step.detail
+    migrate.apply(project, None, "ada", [])
+    text = quote.read_text(encoding="utf-8")
+    assert "The check reports `.criterion/tests/` as text." in text
+    assert f"See `{PLACE}definitions/item.md`." in text
+    assert [s for s in migrate.plan(project, None).steps if s.target == f"items/{quote.name}"] == []
+
+
+def test_a_kept_line_is_listed_again_once_its_text_changes(tmp_path):
+    """BUG-000106: a line is kept by its text: edited, it is a mention like any other."""
+    project = _home(tmp_path)
+    root = load(project).root
+    quote = _quoting(root)
+    migrate.keep(project, "ada", [], {f"items/{quote.name}"})  # the whole file: both lines
+    assert [s for s in migrate.plan(project, None).steps if s.target == f"items/{quote.name}"] == []
+    quote.write_text(quote.read_text(encoding="utf-8").replace("as text.", "as text, still."), encoding="utf-8")
+    steps = [s for s in migrate.plan(project, None).steps if s.target == f"items/{quote.name}"]
+    assert [s.kind for s in steps] == ["reference"] and f"line(s) {_line_of(quote, 'still')})" in steps[0].detail
+
+
+def test_keeping_a_line_naming_no_criterion_or_a_file_outside_the_criterion_is_refused(tmp_path):
+    project = _home(tmp_path)
+    root = load(project).root
+    quote = _quoting(root)
+    with pytest.raises(migrate.MigrateError, match=r"names no `\.criterion`"):
+        migrate.keep(project, "ada", [], {f"items/{quote.name}:1"})
+    with pytest.raises(migrate.MigrateError, match="not a file of the criterion"):
+        migrate.keep(project, "ada", [], {"../outside.md"})
+    assert not (root / "modules" / "declined.json").exists()
+
+
+def test_keeping_a_line_keeps_the_declined_templates(tmp_path):
+    """`modules/declined.json` holds both: writing one part keeps the other."""
+    project = _home(tmp_path)
+    root = load(project).root
+    (root / "modules").mkdir(exist_ok=True)
+    (root / "modules" / "declined.json").write_text(json.dumps({"templates": [{"template": "ITEM"}]}), "utf-8")
+    quote = _quoting(root)
+    migrate.keep(project, "ada", [], {f"items/{quote.name}"})
+    doc = json.loads((root / "modules" / "declined.json").read_text(encoding="utf-8"))
+    assert doc["templates"] == [{"template": "ITEM"}] and len(doc["references"]) == 2
+
+
+def test_keep_is_a_run_of_its_own(tmp_path, capsys):
+    project = _home(tmp_path)
+    quote = _quoting(load(project).root)
+    assert main(["--project", str(project), "migrate", "--apply", "--keep", f"items/{quote.name}"]) == 1
+    assert "separate runs" in capsys.readouterr().err
 
 
 def test_the_plan_with_reference_steps_is_valid_json(tmp_path, capsys):

@@ -156,7 +156,7 @@ template versions the migrations ask for (`CLI.md`).
    Composition is additive: module content never replaces kernel content,
    and project-local adjustments outside the composed blocks are
    preserved like any other synced file. Record the module id and
-   version in `DEPLOYMENT.md`.
+   version in `DEPLOYMENT.md`, and journal it.
 7. Ensure the deployed project contains the required artifacts:
    - one artifact-type folder per active-module entity type, at the
      place its ETD names, with its `templates/` (from the seeded module's
@@ -314,5 +314,6 @@ changed in the active module has that module's migration instead.
 | `0.127.0` | `0.128.0` | [`0.128.0/criterion-place-in-documents.md`](migrations/0.128.0/criterion-place-in-documents.md) | A criterion's documents name its place: `catalyst migrate` rewrites the `.criterion/` paths of its living documents to `$HOME/.catalyst/projects/<name>/criterion/` in every run, and lists other mentions, rule documents and deployed definitions for a person (REQ-000131, fw-STRUCTURE-000037). Mechanical: the kernel documents (sync), the paths (`migrate --apply`). Judgment: the listed mentions; optionally the ledger definition to v2. |
 | `0.128.0` | `0.129.0` | [`0.129.0/module-guides.md`](migrations/0.129.0/module-guides.md) | A module's guides: declared in `module.yaml`, shipped as versioned templates, rendered once into the criterion and served by `catalyst guide for <path>` only for the files they match; moved only by `catalyst guide migrate` (REQ-000132, fw-STRUCTURE-000039). Mechanical: the guides (sync). Judgment: none required. |
 | `0.129.0` | `0.130.0` | [`0.130.0/roles-belong-to-their-owner.md`](migrations/0.130.0/roles-belong-to-their-owner.md) | Each role belongs to its owner (fw-IDENTITY-000020, REQ-000134): the kernel's roles template holds only overarching roles (Contributor, Rule Steward, Release Manager, Observer, Admin, Criterion Admin) granting the kernel's commands; a module declares its own roles in `module.yaml` `roles` (`id`, `name`, `actions`, `reconciliation`); `catalyst role document` composes them with their `owner`; `catalyst module audit` and the kernel purity check enforce it; `catalyst sync apply` holds each role under its owner in the roles template. Provision again and give each person a kernel role. |
+| `0.139.0` | `0.140.0` | [`0.140.0/catalyst-toml-in-sections.md`](migrations/0.140.0/catalyst-toml-in-sections.md) | `catalyst.toml` has one section per subject (REQ-000143, fw-STRUCTURE-000042): `catalyst init` writes it so, and `catalyst migrate --apply --sections` converts a flat one, only when asked and once every tool that opens the project reads sections. |
 
 <!-- end generated: migrations -->

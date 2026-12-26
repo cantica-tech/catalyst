@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 import schema_check
-from catalyst import guides, sync
+from catalyst import guides, journal, sync
 from catalyst.__main__ import main
 from catalyst.deployment import load
 from catalyst.init import InitError, init
@@ -179,6 +179,8 @@ def test_sync_renders_a_missing_guide_and_never_overwrites_one(tmp_path):
     _, touched = sync.apply(dep, src, sync.commands_dir(dep, None), "ada", [])
     src.close()
     assert target.resolve() in {t.resolve() for t in touched} and guides.deployed_version(target) == 1
+    # restored as the install journaled it (BUG-000107): recorded, not refused as unchanged
+    assert ".criterion/guides/instruction-files.md" not in journal.unjournaled(load(project))
 
 
 @pytest.mark.parametrize(

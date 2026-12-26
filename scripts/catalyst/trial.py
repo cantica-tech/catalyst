@@ -94,7 +94,7 @@ def _writable_then_retry(func, path, _exc) -> None:
 
 def remove(scratch: Scratch) -> None:
     if not scratch.keep and scratch.root.exists():
-        shutil.rmtree(scratch.root, onerror=_writable_then_retry)  # onerror: Python 3.11 has no onexc
+        shutil.rmtree(scratch.root, onexc=_writable_then_retry)
 
 
 def _findings(dep: Deployment) -> list[dict]:

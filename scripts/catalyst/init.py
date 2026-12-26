@@ -760,7 +760,6 @@ def _install(req: InitRequest, created: list[Path]) -> list[str]:
         encoding="utf-8",
     )
     pointer["journal_since"] = head.stdout.strip() if head.returncode == 0 else ""
-    gate_files = []
     if req.choices is not None:
         for side, chosen in (("product", req.choices.product), ("criterion", req.choices.criterion)):
             kind, api = chosen.value  # type: ignore[misc]
@@ -768,8 +767,7 @@ def _install(req: InitRequest, created: list[Path]) -> list[str]:
                 pointer[f"{side}_provider"] = kind
             if api:
                 pointer[f"{side}_provider_api"] = api
-        gate_files, said = _write_gates(root, manifest, req.choices)
-        steps.extend(said)
+        steps.extend(_write_gates(root, manifest, req.choices))
     import project_file
 
     pointer_path = project / (project_file.NAME if home_store else f"{req.name}.catalyst")
@@ -829,7 +827,9 @@ def _install(req: InitRequest, created: list[Path]) -> list[str]:
     what = f"kernel {version}, " + (f"module {manifest.id} {manifest.version}" if manifest else "no module")
     _git(root, "init", "-q")
     # journaled before the first commit, so the commit holds the entry and every installed file is recorded as
-    # new (no "before"): the working copy has no HEAD yet, and the project commits nothing of catalyst
+    # new (no "before"): the working copy has no HEAD yet, and the project commits nothing of catalyst. Every
+    # file, not a few: `check` compares only what the journal names, so one left out could be edited by hand
+    # unnoticed (BUG-000107)
     from catalyst import journal
     from catalyst.deployment import load
 
@@ -847,13 +847,7 @@ def _install(req: InitRequest, created: list[Path]) -> list[str]:
                 if _is_repo(project)
                 else []
             )
-            + [
-                str(root / "CODE-OF-CONDUCT.md"),
-                str(root / "rules" / "Rules-of-Rules.md"),
-                str(root / provider.POINTER),
-                str(root / provider.SIGNERS),
-                *(str(f) for f in gate_files),
-            ],
+            + [str(f) for f in _installed(root)],
             actor=installer.username,
             allow_unchanged=True,
         ),
@@ -884,14 +878,13 @@ PRODUCT_GIT_NOTICE = (
 )
 
 
-def _write_gates(root: Path, manifest, choices: Choices) -> tuple[list[Path], list[str]]:
+def _write_gates(root: Path, manifest, choices: Choices) -> list[str]:
     """Write what turns a gate off; a gate on writes nothing (no file is today's behaviour). Gate (i) off: the
     `standard` landing policy with `pull_requests: false`, the batch landing after the check alone. Gates (ii) and
     (iii) off: the installed module's default `propose` / `block` rule ids in `IAM/gates.json` `pull_requests.off`
     (a module installed later contributes its own, on)."""
     from catalyst import landing
 
-    files: list[Path] = []
     said: list[str] = []
     on = {key: bool(c.value) for key, c in choices.gates.items()}
     if not on["criterion_prs"]:
@@ -899,7 +892,6 @@ def _write_gates(root: Path, manifest, choices: Choices) -> tuple[list[Path], li
         policy["pull_requests"] = False
         path = root / landing.LANDING
         _write(path, json.dumps(policy, indent=2, ensure_ascii=False))
-        files.append(path)
         said.append(f"gate (i) off: wrote {landing.LANDING.as_posix()} (standard policy, `pull_requests: false`)")
     declared = getattr(manifest, "pull_requests", None) or {}
     off = [
@@ -917,9 +909,22 @@ def _write_gates(root: Path, manifest, choices: Choices) -> tuple[list[Path], li
 
         path = root / GATES_FILE
         _write(path, json.dumps({"pull_requests": {"off": off}}, indent=2, ensure_ascii=False))
-        files.append(path)
         said.append(f"gates off: wrote {GATES_FILE.as_posix()} pull_requests.off = {', '.join(off)}")
-    return files, said
+    return said
+
+
+def _installed(root: Path) -> list[Path]:
+    """Every file the first commit of the working copy at `root` will hold, for the install's journal entry: what
+    git neither ignores nor tracks yet. The deployment ledger is left out: it is the installer's to-do list, ticked
+    by hand and never journaled."""
+    res = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "--others", "--exclude-standard", "-z"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    return [root / rel for rel in sorted(filter(None, res.stdout.split("\0"))) if not rel.startswith(f"{LEDGER}/")]
 
 
 def _is_repo(path: Path) -> bool:
