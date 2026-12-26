@@ -27,7 +27,7 @@ from pathlib import Path
 import project_file
 
 MARKER = "catalyst-version"
-MIN_PYTHON = (3, 11)
+MIN_PYTHON = (3, 13)
 
 
 class RuntimeError_(Exception):

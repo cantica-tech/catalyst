@@ -14,7 +14,7 @@ from catalyst.validate import ERROR, validate
 from catalyst_fixtures import journal_entries, make_project
 from test_catalyst_criterion import allow_file_submodules, git, world  # noqa: F401  (fixtures)
 
-pytestmark = pytest.mark.skipif(sys.version_info < (3, 11), reason="catalyst.toml needs Python 3.11+")
+pytestmark = pytest.mark.skipif(sys.version_info < (3, 13), reason="catalyst.toml needs Python 3.13+")
 
 
 def _entries(root):
@@ -85,7 +85,7 @@ def test_a_name_already_taken_is_refused(tmp_path):
     assert (second / ".criterion").is_dir()  # untouched
 
 
-@pytest.mark.skipif(shutil.which("uv") is None and sys.version_info < (3, 11), reason="a runtime needs uv or 3.11+")
+@pytest.mark.skipif(shutil.which("uv") is None and sys.version_info < (3, 13), reason="a runtime needs uv or 3.13+")
 def test_the_moved_criterion_runs_from_its_own_runtime(tmp_path):
     import os
 

@@ -32,7 +32,7 @@ if os.environ.get("CATALYST_REQUIRE_FIXTURES") and not (MODULE / "module.yaml").
 
 pytestmark = [
     pytest.mark.skipif(not (MODULE / "module.yaml").is_file(), reason=f"no knowledge-base module at {MODULE}"),
-    pytest.mark.skipif(sys.version_info < (3, 11), reason="catalyst.toml needs Python 3.11+"),
+    pytest.mark.skipif(sys.version_info < (3, 13), reason="catalyst.toml needs Python 3.13+"),
 ]
 
 

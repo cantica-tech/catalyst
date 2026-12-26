@@ -33,8 +33,8 @@ def test_every_composed_task_runs_from_the_callers_directory():
 
 
 @pytest.mark.skipif(
-    sys.version_info < (3, 11) or shutil.which("task") is None,
-    reason="catalyst.toml needs Python 3.11+; Task not installed",
+    sys.version_info < (3, 13) or shutil.which("task") is None,
+    reason="catalyst.toml needs Python 3.13+; Task not installed",
 )
 def test_task_dispatches_from_the_project_root(tmp_path, monkeypatch, capfd):
     project = make_project(tmp_path / "w", git=True)

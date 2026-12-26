@@ -11,7 +11,7 @@ intent is, whether two rules conflict.
 The CLI is agent-agnostic and module-agnostic. It reads the kernel's
 entity types (`entities/`) plus the active module's Entity Type
 Definitions (`MODULE-SPECIFICATION.md`), so it knows every type a
-deployment has without naming any of them. It needs Python 3.11 or later
+deployment has without naming any of them. It needs Python 3.13 or later
 (a criterion's own runtime brings one, `catalyst runtime install`) and `git`,
 and nothing else.
 

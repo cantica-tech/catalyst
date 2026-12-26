@@ -46,12 +46,7 @@ def _rmtree(path: Path) -> None:
         func(target)
 
     if path.exists():
-        import sys
-
-        if sys.version_info >= (3, 12):
-            shutil.rmtree(path, onexc=clear_and_retry)
-        else:
-            shutil.rmtree(path, onerror=clear_and_retry)
+        shutil.rmtree(path, onexc=clear_and_retry)
 
 
 def _is_repo(path: Path) -> bool:

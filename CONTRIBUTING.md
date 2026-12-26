@@ -15,7 +15,7 @@ or entity type as an issue first.
 ## Prerequisites
 
 - git
-- Python 3.11+ with `pip install -r requirements-dev.txt` (pytest)
+- Python 3.13+ with `pip install -r requirements-dev.txt` (pytest)
 - [go-task](https://taskfile.dev) 3.x (`task`)
 - A coding agent to exercise the framework end to end (Claude Code is the
   only one tested so far)

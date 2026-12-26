@@ -15,7 +15,7 @@ from catalyst.deployment import load
 from catalyst.validate import ERROR, validate
 from catalyst_fixtures import USERID, make_project
 
-pytestmark = pytest.mark.skipif(sys.version_info < (3, 11), reason="catalyst.toml needs Python 3.11+")
+pytestmark = pytest.mark.skipif(sys.version_info < (3, 13), reason="catalyst.toml needs Python 3.13+")
 KERNEL = Path(__file__).resolve().parent.parent / "framework" / "kernel"
 SHARED = f"ws-SHARED-000001-{USERID}"
 

@@ -6,6 +6,13 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## Unreleased
+
+- Changed: catalyst needs Python 3.13 or later (3.11 before); a machine or a criterion's CI on an older one must
+  upgrade first. With `uv`, a criterion's runtime brings its own Python, as before. CI tests 3.13 and 3.15.
+- Changed: the gate workflow catalyst writes into a criterion's repository runs on Python 3.15. One it already wrote is
+  rewritten by the next `catalyst criterion push`.
+
 ## 0.139.0 — 2026-12-26
 
 - `catalyst.toml` may have one section per subject (REQ-000143, ADR-000052, fw-STRUCTURE-000042), beside the flat

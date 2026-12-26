@@ -461,8 +461,8 @@ def test_init_without_a_module_lists_the_ones_it_finds_and_installs_nothing(tmp_
 
 
 @pytest.mark.skipif(
-    __import__("shutil").which("uv") is None and __import__("sys").version_info < (3, 11),
-    reason="a runtime needs uv or Python 3.11+",
+    __import__("shutil").which("uv") is None and __import__("sys").version_info < (3, 13),
+    reason="a runtime needs uv or Python 3.13+",
 )
 def test_init_fills_the_criterions_runtime(tmp_path):
     import project_file

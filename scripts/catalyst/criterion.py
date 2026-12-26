@@ -81,7 +81,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.15"
       - name: verify the checker against the hash recorded on the base
         working-directory: gate
         run: sha256sum --check --strict bin/catalyst.pyz.sha256

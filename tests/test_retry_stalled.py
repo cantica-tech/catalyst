@@ -14,9 +14,9 @@ import retry_stalled
 FIXTURE = Path(__file__).parent / "fixtures" / "retry_stalled_jobs.json"
 SCRIPT = Path(__file__).parent.parent / "scripts" / "retry_stalled.py"
 RECORDED = json.loads(FIXTURE.read_text(encoding="utf-8"))["jobs"]
-MAC_311 = "pytest (macos-latest, Python 3.11)"
+MAC_315 = "pytest (macos-latest, Python 3.15)"
 MAC_313 = "pytest (macos-latest, Python 3.13)"
-LINUX_311 = "pytest (ubuntu-latest, Python 3.11)"
+LINUX_315 = "pytest (ubuntu-latest, Python 3.15)"
 
 
 def _with(changes: dict[str, str]) -> list[dict]:
@@ -27,11 +27,11 @@ def _with(changes: dict[str, str]) -> list[dict]:
 def test_cancelled_macos_jobs_are_retried():
     retry, why = retry_stalled.decide(1, "cancelled", RECORDED)
     assert retry
-    assert MAC_311 in why and MAC_313 in why
+    assert MAC_315 in why and MAC_313 in why
 
 
 def test_a_timed_out_macos_job_is_retried():
-    assert retry_stalled.decide(1, "failure", _with({MAC_311: "timed_out", MAC_313: "success"}))[0]
+    assert retry_stalled.decide(1, "failure", _with({MAC_315: "timed_out", MAC_313: "success"}))[0]
 
 
 def test_a_macos_job_that_really_failed_is_not_retried():
@@ -42,14 +42,14 @@ def test_a_macos_job_that_really_failed_is_not_retried():
 
 def test_a_cancelled_linux_job_is_not_retried():
     retry, why = retry_stalled.decide(
-        1, "cancelled", _with({MAC_311: "success", MAC_313: "success", LINUX_311: "cancelled"})
+        1, "cancelled", _with({MAC_315: "success", MAC_313: "success", LINUX_315: "cancelled"})
     )
     assert not retry
     assert "another OS" in why
 
 
 def test_a_stalled_macos_job_beside_a_linux_failure_is_not_retried():
-    assert not retry_stalled.decide(1, "failure", _with({LINUX_311: "failure"}))[0]
+    assert not retry_stalled.decide(1, "failure", _with({LINUX_315: "failure"}))[0]
 
 
 def test_a_second_attempt_is_never_retried():
@@ -59,14 +59,14 @@ def test_a_second_attempt_is_never_retried():
 
 
 def test_a_successful_run_is_not_retried():
-    assert not retry_stalled.decide(1, "success", _with({MAC_311: "success", MAC_313: "success"}))[0]
+    assert not retry_stalled.decide(1, "success", _with({MAC_315: "success", MAC_313: "success"}))[0]
 
 
 def test_the_command_line_prints_one_line():
     out = subprocess.run(
         [sys.executable, str(SCRIPT), str(FIXTURE), "1", "cancelled"], capture_output=True, text=True, check=True
     ).stdout
-    assert out == f"retry: macOS job(s) stalled: {MAC_311} (cancelled), {MAC_313} (cancelled)\n"
+    assert out == f"retry: macOS job(s) stalled: {MAC_315} (cancelled), {MAC_313} (cancelled)\n"
     again = subprocess.run(
         [sys.executable, str(SCRIPT), str(FIXTURE), "2", "cancelled"], capture_output=True, text=True, check=True
     ).stdout
