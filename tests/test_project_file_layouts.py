@@ -1,5 +1,6 @@
 """`catalyst.toml`'s two layouts, flat and in sections (REQ-000143, fw-STRUCTURE-000042)."""
 
+import datetime
 import json
 import re
 import shutil
@@ -115,7 +116,12 @@ def _write(directory: Path, text: str) -> Path:
 
 def _homed(tmp_path: Path) -> tuple[Path, Path]:
     """A project whose criterion is in the home store, and its `catalyst.toml`, flat."""
-    project = make_project(tmp_path / "w")
+    return _to_home(make_project(tmp_path / "w"))
+
+
+def _to_home(project: Path) -> tuple[Path, Path]:
+    """`project`, made with its criterion inside it and a legacy pointer, moved to the home store: it and its
+    `catalyst.toml`, flat."""
     legacy = pf.find(project)
     data = json.loads(legacy.read_text(encoding="utf-8"))
     target = pf.home_criterion(data["project_name"])
@@ -236,6 +242,43 @@ def test_the_commands_that_write_the_file_keep_it(tmp_path, sectioned):
     subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
     assert main(["--project", str(project), "share", "create", str(remote), "--yes"]) == 0
     assert kept() and pf.read(toml)["catalyst_repo_url"] == str(remote) and "repoed" not in pf.read(toml)
+
+
+@pytest.mark.parametrize("sectioned", [False, True])
+def test_a_sync_and_a_module_install_keep_it(tmp_path, sectioned):
+    """`sync apply` and `module install` on a file holding an unknown section and two parts: only the kernel's
+    version, the module and the date change."""
+    from test_catalyst_module_install import _bare
+    from test_catalyst_sync import _release
+
+    made, module = _bare(tmp_path)
+    project, toml = _to_home(made)
+    if sectioned:
+        _to_sections(toml)
+    toml.write_text(toml.read_text(encoding="utf-8") + UNKNOWN, encoding="utf-8")
+    deployed = pf.read(toml)["kernel_version"]
+    base, new = _release(tmp_path, deployed), _release(tmp_path, "9.9.9")
+
+    def run(*args: str) -> tuple[dict, dict]:
+        """The file before and after the command, in its own layout, without the date the command stamps."""
+        before = _toml(toml)
+        assert main(["--project", str(project), *args]) == 0
+        after = _toml(toml)
+        for data in (before, after):
+            (data["project"] if sectioned else data).pop("updated", None)
+        return before, after
+
+    before, after = run("module", "install", str(module), "--kernel", str(ROOT / "framework" / "kernel"))
+    assert "module" not in (before["catalyst"] if sectioned else before)
+    (before["catalyst"] if sectioned else before)["module"] = "example-process"
+    assert after == before and load(project).module.id == "example-process"
+
+    before, after = run("sync", "apply", "--kernel", str(new), "--base-kernel", str(base))
+    if sectioned:
+        before["catalyst"]["kernel"] = "9.9.9"
+    else:
+        before["kernel_version"] = "9.9.9"
+    assert after == before and pf.read(toml)["updated"] == datetime.date.today().isoformat()
 
 
 def test_the_machine_profile_keeps_its_tables(tmp_path):
