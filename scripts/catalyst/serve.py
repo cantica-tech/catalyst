@@ -30,7 +30,7 @@ Client side (`ServeShare`, the `serve` share driver): `catalyst.toml` has
 or a project. The client remembers the server's state it last saw (batch
 number, each file's version) in the criterion's git directory: a file that
 differs from it is a local change, and a pull that would overwrite one
-stops with nothing written.
+stops with no file changed.
 
 JSON over HTTP, `/v1`: `GET head`, `GET changes?since=<batch>`,
 `GET blobs/<sha>`, `POST have` (which blobs the server lacks), `POST push`.
@@ -71,6 +71,8 @@ import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from catalyst import merge_record
 
 API = "/v1"
 WC = ".criterion/"
@@ -542,6 +544,7 @@ class Server(Reads):
         artifact: str,
         intent: str,
         targets: list[str] | None = None,
+        extra: dict | None = None,
     ) -> int:
         """A batch of the server's own: the files `build` gives (from a reader of the current ones), journaled as
         the server's and signed by `own_actor`, held to land like any other. Its number."""
@@ -578,11 +581,19 @@ class Server(Reads):
                     "writer": f"catalyst/{__version__}",
                     "tier": "chore",
                     "via": "server",
+                    **(extra or {}),
                 }
                 shard = f"{journal.SHARDS}/{journal.actor_slug(name)}@serve/{stamp[:7]}.jsonl"
                 shard_before, shard_old = held(shard)
                 shard_data = shard_old + (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8")
-                written.append((shard, shard_before, blob_sha(shard_data, len(written[0][2])), shard_data))
+                written.append(
+                    (
+                        shard,
+                        shard_before,
+                        blob_sha(shard_data, len(written[0][2] if written else shard_before or "0" * 40)),
+                        shard_data,
+                    )
+                )
                 seq = c.execute("SELECT COALESCE(MAX(seq), 0) FROM batches").fetchone()[0] + 1
                 c.execute(
                     "INSERT INTO batches(seq, userid, time, message) VALUES (?, ?, ?, ?)",
@@ -913,6 +924,7 @@ class Server(Reads):
                     content(sha)  # every version a new entry names stays verifiable
         if isinstance(userid, dict) and not importing:  # the provider vouches for this signer's grants now
             self._check_grants(user, entries)
+            self._check_roles(user, entries)
         for p, before, after in rows:
             if not is_journal(p) and before is not None and (p, after) not in journaled:
                 raise ServeError(422, f"{p} changed without a journal entry (`catalyst unrecorded`)")
@@ -968,6 +980,34 @@ class Server(Reads):
             why = permissions.entry_refusal(dep, user, entry)
             if why:
                 raise ServeError(403, f"{entry.get('artifact') or 'an entry'}: {why}")
+
+    def _check_roles(self, user: dict, entries: list[dict]) -> None:
+        """Refuse a push holding an entry that records a role its signer does not hold (REQ-000145): `role_ids`, and
+        an approval's `roles`, the display names a gate counts. A name the roles template here does not know is left
+        to the gates' own check: the push may be what adds it."""
+        from catalyst import corpus, provider
+
+        held = provider.held_role_ids(user, self.criterion)
+        if self.criterion is None and user.get("administers"):  # started without --criterion: which one is unknown
+            held.add(provider.CRITERION_ADMIN)
+        try:
+            catalogue = corpus.roles(self.loaded()[1])
+        except ServeError:
+            catalogue = []  # no criterion here yet to read the names from
+        known = {str(r.get("name")): provider.role_id(r) for r in catalogue if r.get("name")}
+        for entry in entries:
+            ids, names = entry.get("role_ids") or [], entry.get("roles") or []
+            if not isinstance(ids, list) or not isinstance(names, list):
+                raise ServeError(422, f"{entry.get('artifact') or 'an entry'}: its roles are not a list")
+            wrong = {str(r) for r in ids} - held
+            # a name is the provider's word whatever the criterion: `criterion-admin` too
+            wrong |= {known[str(n)] for n in names if str(n) in known} - held - set(user.get("provider_roles") or [])
+            if wrong:
+                raise ServeError(
+                    403,
+                    f"{entry.get('artifact') or 'an entry'}: it records {', '.join(sorted(wrong))}, which {user.get('name')} "
+                    "does not hold",
+                )
 
     def rebuild(self) -> None:
         """Recompute the derived tables from the batches and the blobs."""
@@ -1279,6 +1319,7 @@ def _provider_user(
     grants, level = provider.in_criterion(criterion, who)
     user.update({"groups": list(who.groups), "grants": grants, "reconciliation": level})
     user["administers"] = list(who.administers)
+    user["provider_roles"] = list(who.roles)
     return user
 
 
@@ -1845,7 +1886,7 @@ class ServeShare:
                 found = entries_in(old_lines, new_lines)
             except ServeError as e:
                 raise ShareError(f"{path}: {e}") from None
-            shas |= {sha for e in found for _, sha in entry_shas(e)}
+            shas |= {sha for e in found for sha in [*(s for _, s in entry_shas(e)), *merge_record.shas(e)]}
         client = self.client()
         retries = 0 if _again is None else _again
         missing = client.call("POST", "/have", {"shas": sorted(shas)})["missing"]
@@ -1884,9 +1925,9 @@ class ServeShare:
         return {"branch": None, "commits": res["files"], "pull_request": None, "regenerated": [], "seq": res["seq"]}
 
     def pull(self, signer: Callable[[], dict] | None = None) -> str:
-        """Bring what the server holds. A file changed on both sides stops it with nothing written, unless what
-        meets is content catalyst generates: that is merged (`generated`), and journaled as `signer`'s. Without a
-        `signer`, nothing is merged."""
+        """Bring what the server holds. A file changed on both sides stops it with no file changed, unless what
+        meets is content catalyst generates: that is merged (`generated`), and journaled as `signer`'s, as is the
+        stop. Without a `signer`, nothing is merged and nothing journaled."""
         from catalyst import journal
         from catalyst.store import ShareError
 
@@ -1898,10 +1939,13 @@ class ServeShare:
             p for p, sha in incoming.items() if local.get(p) != base["files"].get(p) and local.get(p) != sha
         )
         merged = self._merge(client, base["files"], incoming, clashes) if signer is not None else {}
+        found = {p: (base["files"].get(p), incoming[p], local.get(p)) for p in clashes}
         clashes = [p for p in clashes if p not in merged]
         if clashes:
+            if signer is not None:
+                self._journal_stop(client, signer, clashes, found)
             raise ShareError(
-                "pull stopped, nothing written: changed here and on the server — publish or set aside your "
+                "pull stopped, no file changed: changed here and on the server — publish or set aside your "
                 "version, then pull; a human settles the difference (a RECON- case):\n  " + "\n  ".join(clashes)
             )
         who = signer() if merged and signer is not None else None  # refused here, before anything is written
@@ -1934,7 +1978,8 @@ class ServeShare:
                     here = self.root / p.removesuffix(".zip")  # the shard the incoming archive rotated
                 mine = shard_bytes(here.name, here.read_bytes()) if here.is_file() else b""
                 try:
-                    named |= {s for e in entries_in(mine, shard_bytes(p, contents[sha])) for _, s in entry_shas(e)}
+                    for e in entries_in(mine, shard_bytes(p, contents[sha])):
+                        named |= {s for _, s in entry_shas(e)} | merge_record.shas(e)
                 except ServeError:
                     raise ShareError(f"{p}: the server's shard does not extend this one") from None
         fetch(named)
@@ -1956,7 +2001,7 @@ class ServeShare:
         base["seq"] = int(data["seq"])
         self._save(base)
         if who is not None:
-            self._journal_merge(who, {p: [local.get(p), incoming[p]] for p in merged})
+            self._journal_merge(who, found)
         return f"batch {base['seq']}"
 
     def _merge(
@@ -1982,14 +2027,37 @@ class ServeShare:
                 out[p] = data
         return out
 
-    def _journal_merge(self, signer: dict, versions: dict[str, list[str | None]]) -> None:
-        """Rewrite the indexes from the merged files, and journal every file the pull merged, its authors named."""
+    def _journal_stop(
+        self, client: Client, signer: Callable[[], dict], stopped: list[str], found: merge_record.Found
+    ) -> None:
+        """Journal that the pull stopped, keeping the server's versions of the files so that the conflict can be
+        judged here. Someone who cannot sign now still learns of the conflict: it is then not recorded."""
+        from catalyst.ids import IdError
+
+        try:
+            who = signer()
+        except IdError:
+            return
+        theirs = {shared for _, shared, _ in found.values() if shared}
+        missing = theirs - set(read_blobs(self.root, sorted(theirs)))
+        try:
+            store_blobs(self.root, {sha: client.call("GET", f"/blobs/{sha}", raw=True) for sha in sorted(missing)})
+        except ServeError:
+            return  # a version the server cannot give is no version to record
+        merge_record.stop(self.dep, who, "catalyst share pull", "pull stopped", stopped, found)  # type: ignore[arg-type]
+
+    def _journal_merge(self, signer: dict, found: merge_record.Found) -> None:
+        """Rewrite the indexes from the merged files, and journal every file the pull merged, its authors named and
+        its three versions kept."""
         from catalyst import gates, indexes, journal
         from catalyst.corpus import load_corpus
         from catalyst.deployment import load, load_working_copy
 
         dep = load_working_copy(self.root) if self.dep.standalone else load(self.dep.project_root)  # type: ignore[attr-defined]
         changed = [str(c.path) for c in indexes.regenerate(dep, load_corpus(dep))]
+        authors = gates.merged_authors(dep, {journal.WC + p: [b for b in v[1:] if b] for p, v in found.items()})
+        held = merge_record.versions(found)
+        journal.pin(self.root, merge_record.shas({"versions": held}))
         journal.append(
             dep,
             journal.AppendRequest(
@@ -2001,11 +2069,11 @@ class ServeShare:
                     "Indexes, back-reference fields or the signers ledger changed here and on the server: merged by "
                     "what each side added and removed, nothing a person wrote."
                 ],
-                files=[str(self.root / p) for p in versions],
+                files=[str(self.root / p) for p in found],
                 actor=str(signer.get("git_username") or signer.get("name")),
                 allow_unchanged=True,
                 derived=changed,
-                extra=gates.merged_authors(dep, {journal.WC + p: [b for b in v if b] for p, v in versions.items()}),
+                extra={**(authors or {}), **({"versions": held} if held else {})},
             ),
         )
 

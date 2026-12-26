@@ -672,6 +672,30 @@ def link(dep: Deployment, retired: str, as_user_name: str | None = None, transpo
 CRITERION_ADMIN_GRANTS = ("cmd:*", "reconcile:full")
 
 
+# who signs in this process, by criterion: `journal.write` records their roles
+_VERIFIED: dict[str, dict[str, Any]] = {}
+CRITERION_ADMIN = "criterion-admin"
+
+
+def held_role_ids(user: dict[str, Any], criterion: str | None) -> set[str]:
+    """The ids of the roles a verified `user` holds in `criterion`: the provider's, and `criterion-admin` only where
+    they administer that criterion, since the provider's own role says it of any (fw-IDENTITY-000011)."""
+    held = {str(r) for r in user.get("provider_roles") or []} - {CRITERION_ADMIN}
+    return held | ({CRITERION_ADMIN} if criterion and criterion in (user.get("administers") or []) else set())
+
+
+def recorded_roles(dep: Deployment, actor: str) -> list[str] | None:
+    """The role ids a journal entry of `actor` records (`role_ids`, REQ-000145): the installed roles they hold, as
+    verified in this process. The provider's other roles are nobody's business here, and the journal is forever.
+    None when `actor` was not verified."""
+    from catalyst import merge_table
+
+    user = _VERIFIED.get(str(dep.root))
+    if user is None or not user.get("iss") or actor not in (user.get("git_username"), user.get("name")):
+        return None
+    return sorted(held_role_ids(user, (dep.pointer or {}).get("project_name")) & set(merge_table.known_roles(dep)))
+
+
 def in_criterion(name: str | None, who: Any) -> tuple[list[str], str]:
     """`who`'s grants and reconciliation level in the deployment `name` (its `project_name`): their own, and every
     grant where catalyst-users says they administer that criterion (`administers`, fw-IDENTITY-000011). Never read
@@ -722,6 +746,7 @@ def signer(dep: Deployment, as_user_name: str | None = None, transport: Any = No
         user["administers"] = [n for n in [(dep.pointer or {}).get("project_name")] if n]
         user["mode"] = doc.get("mode")
     write_snapshot(doc, user)
+    _VERIFIED[str(dep.root)] = user
     return user
 
 
@@ -736,4 +761,5 @@ def enrolled(dep: Deployment, user: dict) -> dict:
     doc = pointer(dep)
     if doc is not None:
         write_snapshot(doc, done)
+    _VERIFIED[str(dep.root)] = done
     return done

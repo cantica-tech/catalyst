@@ -20,6 +20,14 @@ messages.
   each part of its types and which may write it, and a criterion may replace a line in `IAM/merge.json`. `catalyst
   check` and `catalyst module audit` check it, and the new `catalyst merge table [<TYPE>] [--json]` shows the table in
   force. It is declared only: no merge changes.
+- The journal records what a report on the merge table will need (REQ-000145):
+  - `role_ids`, on every entry: the ids of the installed roles the signer held, as the identity provider said. **The
+    shared journal keeps people's roles for good.** A `catalyst serve` server refuses a push that records a role its
+    signer does not hold. An older server ignores the field; an older entry has none.
+  - `versions`, on a merge's entry: the three versions of each file both sides changed.
+  - A push, pull or landing that stops on a conflict is journaled, once per set of versions (`action: "conflict"`,
+    `stopped`). `criterion push` commits that entry on the topic branch.
+- Changed: the Observer's description no longer says it proposes changes; no command ever let it (REQ-000145).
 - Fixed: `catalyst monitor` records the warnings and breaks of a commit whose changes were journaled before it was
   made, in a `signal` entry of their own, without onboarding its files again (BUG-000070, STEP-000214,
   fw-STRUCTURE-000036, amended). Such a commit was never onboarded, so its signals stayed message text: no inbox and

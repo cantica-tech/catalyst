@@ -482,8 +482,14 @@ def via(environ=None) -> str:
 
 def write(dep: Deployment, entry: dict) -> str:
     """Append one entry to its shard (call with the journal lock held);
-    returns the shard, criterion-relative."""
+    returns the shard, criterion-relative. Every entry goes through here, so
+    here it gets how it was made (`via`) and its signer's roles (`role_ids`)."""
+    from catalyst import provider
+
     entry.setdefault("via", via())
+    held = provider.recorded_roles(dep, str(entry.get("actor"))) if entry["via"] != "server" else None
+    if held is not None:
+        entry.setdefault("role_ids", held)
     rel = shard(entry, dep)
     store_for(dep).append(rel, json.dumps(entry, ensure_ascii=False))
     with contextlib.suppress(OSError):  # an archive that cannot be written leaves the shard, to be zipped next time
@@ -911,6 +917,9 @@ def redact(dep: Deployment, shas: list[str], intent: list[str], actor: str, tier
                 for sha in (f.get("before"), f.get("after")):
                     if sha:
                         named.setdefault(sha, set()).add(str(f.get("path")))
+        for path, sides in ((entry or {}).get("versions") or {}).items():  # a merge's versions (REQ-000145)
+            for sha in filter(None, sides.values()):
+                named.setdefault(sha, set()).add(str(path))
     wanted = list(dict.fromkeys(shas))
     unknown = [s for s in wanted if s not in named]
     if unknown:

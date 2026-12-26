@@ -39,7 +39,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from catalyst import providers
+from catalyst import merge_record, providers
 from catalyst.providers import Opened
 
 TABLES = """
@@ -566,7 +566,10 @@ class Lander:
             conflicts = self._merge_generated(lid, net, theirs, conflicts, batches)
         if conflicts:
             note = "the shared branch changed since these batches: " + ", ".join(sorted(conflicts))
-            cases = self._open_cases(lid, sorted(conflicts), net, theirs, signers)
+            stop = self._stop(conflicts, net, theirs)
+            cases = self._open_cases(lid, sorted(conflicts), net, theirs, signers, stop)
+            if stop and not cases:
+                self._record_stop(lid, stop)
             note += f" ({', '.join(cases)} opened)" if cases else ""
             self._set(lid, state="conflict", note=note)
             return {"id": lid, "state": "conflict", "batches": seqs, "note": note}
@@ -613,6 +616,7 @@ class Lander:
         stamp, name = now(), str(actor["name"])
         files = []
         blobs = {}
+        versions = merge_record.versions({p: (net[p][0], theirs[p][1], net[p][1]) for p in merged})
         for path, data in merged.items():
             held = theirs[path][1]
             net[path][1] = sha = serve.blob_sha(data, len(held))
@@ -630,7 +634,9 @@ class Lander:
             "writer": f"catalyst/{__version__}",
             "tier": "chore",
             "via": "server",
+            **({"versions": versions} if versions else {}),
         }
+        blobs |= self._shared_blobs(versions)
         # a shard of this landing's own: no other landing, and nothing the server holds, ever appends to it
         shard = f"{journal.SHARDS}/{journal.actor_slug(name)}@serve-landing-{lid}/{stamp[:7]}.jsonl"
         data = (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8")
@@ -641,9 +647,43 @@ class Lander:
             c.executemany("INSERT OR IGNORE INTO blobs(sha, bytes) VALUES (?, ?)", list(blobs.items()))
         return []
 
-    def _open_cases(self, lid: int, paths: list[str], net: dict, theirs: dict, signers: list[str]) -> list[str]:
+    def _shared_blobs(self, versions: dict[str, dict[str, str | None]]) -> dict[str, bytes]:
+        """The shared branch's versions among `versions`: the server takes the branch in only between landings."""
+        return {sha: git(self.ws, "cat-file", "blob", sha) for v in versions.values() if (sha := v["shared"])}
+
+    def _stop(self, paths: list[str], net: dict[str, list], theirs: dict) -> dict:
+        """What the entry of a landing stopped on `paths` records (REQ-000145), its versions kept here; empty when
+        nobody signs, when no version is known, or when these very versions are recorded already."""
+        held = merge_record.versions({p: (net[p][0], theirs.get(p, (None, None))[1], net[p][1]) for p in paths})
+        if not held or self.app.own_actor() is None or merge_record.known(self.app.loaded()[1], held):
+            return {}
+        blobs = self._shared_blobs(held)
+        with self.app._conn() as c:
+            c.executemany("INSERT OR IGNORE INTO blobs(sha, bytes) VALUES (?, ?)", list(blobs.items()))
+        return merge_record.stopped(paths, held)
+
+    def _record_stop(self, lid: int, stop: dict) -> None:
+        """Journal a landing that stopped and opened no case, in a batch of the server's own. One that cannot be
+        recorded never hides the conflict."""
+        from catalyst import serve
+
+        try:
+            self.app.own_batch(
+                lambda _held: {},
+                command="catalyst serve landing",
+                action=merge_record.CONFLICT,
+                artifact=f"landing {lid} stopped",
+                intent=merge_record.INTENT,
+                extra=stop,
+            )
+        except (serve.ServeError, OSError) as exc:
+            print(f"catalyst serve: landing {lid}'s conflict not recorded: {exc}", file=sys.stderr)
+
+    def _open_cases(
+        self, lid: int, paths: list[str], net: dict, theirs: dict, signers: list[str], stop: dict
+    ) -> list[str]:
         """Open a `RECON-` case for each document a person wrote that conflicts, in a batch of the server's own, and
-        return their IDs. None without an identity to sign it, for a file on one side only, or when an open case
+        return their IDs; the first one's entry records the `stop`. None without an identity to sign it, for a file on one side only, or when an open case
         names the document already. A case that cannot be opened never hides the conflict."""
         from catalyst import generated, proposals, serve
         from catalyst.edit import EditError
@@ -676,6 +716,7 @@ class Lander:
                     action="create",
                     artifact=case_id,
                     intent=f"Open a case for the conflict that stopped landing {lid}",
+                    extra=None if opened else stop,
                 )
                 opened.append(case_id)
             except (serve.ServeError, proposals.ProposalError, EditError, IdError, KeyError, OSError) as exc:

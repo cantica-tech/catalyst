@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 import schema_check
-from catalyst import journal as j, landing, serve_landing
+from catalyst import journal as j, landing, serve, serve_landing
 from catalyst.__main__ import main
 from catalyst.deployment import load
 from catalyst_fixtures import USERID
@@ -237,6 +237,8 @@ def test_a_conflict_on_an_entity_opens_one_case(repo, machines):  # noqa: F811
     text = art.file.read_text(encoding="utf-8")
     assert _git(bare, "rev-parse", f"criterion:{item}") in text and "{{" not in text
     assert "An admin's note" in (_on_branch(bare, item) or "")  # nothing was merged
+    stops = [e for _, e, _ in j.read(app.loaded()[1]) if e and e.get("stopped")]
+    assert [(e["artifact"], e["stopped"]) for e in stops] == [(case, [serve.WC + item])]  # on the case's own entry
     _lander(app).tick()
     assert _on_branch(bare, f"reconciliations/{art.file.name}")  # the case itself lands
     assert _lander(app).retry(out["conflicts"][0]["id"])

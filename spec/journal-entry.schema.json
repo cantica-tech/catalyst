@@ -82,6 +82,30 @@
       "enum": ["agent", "person", "server"],
       "description": "How the change was made (fw-STRUCTURE-000022): in an agent's session, by a person, or by a server itself; an entry written before kernel 0.116.0 lacks it."
     },
+    "role_ids": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "The ids of the installed roles the signer held when they signed, as the identity provider said (REQ-000145); absent when it verified nobody, and on an entry written before."
+    },
+    "versions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["base", "shared", "incoming"],
+        "additionalProperties": false,
+        "properties": {
+          "base": { "type": ["string", "null"], "description": "The version both sides started from." },
+          "shared": { "type": ["string", "null"], "description": "The shared copy's version." },
+          "incoming": { "type": ["string", "null"], "description": "The version not shared yet." }
+        }
+      },
+      "description": "On the entry of a merge, made or stopped: the blobs of each file both sides changed (null: absent; REQ-000145)."
+    },
+    "stopped": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "On the entry of a merge that stopped: the files in conflict (REQ-000145)."
+    },
     "authors": {
       "type": "object",
       "additionalProperties": { "type": "array", "items": { "type": "string" } },

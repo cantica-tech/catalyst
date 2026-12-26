@@ -2244,8 +2244,10 @@ a change to a file it already has is not journaled, when a new entry is
 signed by anyone but the token's user, when an artifact ID is already
 another file's, or when a `RECON-` case changes beyond the signer's
 `reconciliation` level. `pull` writes what changed on the server, appends
-other people's shards, and stops with nothing written when a file it would
-overwrite changed here too: a human settles it (a `RECON-` case).
+other people's shards, and stops with no file changed when a file it would
+overwrite changed here too: a human settles it (a `RECON-` case), and the
+journal records the versions that met. The server also refuses an entry that
+records a role its signer does not hold (`role_ids`, REQ-000145).
 
 ### `catalyst serve [--db <file>] [--host <addr>] [--port <n>]`
 
@@ -2379,7 +2381,9 @@ says (`IAM/landing.json`, `catalyst landing show`).
   membership ledger, `serve members open`), an index or the signers ledger
   both sides changed is merged instead and journaled as the server's, and a
   conflict on a document opens a `RECON-` case (`merge-conflict`) naming both
-  versions, once per document while that case is open (REQ-000144).
+  versions, once per document while that case is open (REQ-000144). The
+  journal keeps the versions that met, on the case's entry or on one of its
+  own (REQ-000145).
 - `serve landing list [--json]`: each landing, its state, batches and pull
   request, and the batches still held.
 - `serve landing retry <n>`: holds a conflicted, failed or closed landing's
@@ -2567,12 +2571,15 @@ order:
    automatically. To withdraw a conflicting edit: take the shared version
    of the file (`git -C .criterion checkout origin/<shared> -- <file>`),
    journal and commit that, open the `RECON-` case with your proposed
-   content, then `push` again.
+   content, then `push` again. The conflict is journaled and committed on
+   the topic branch, once per set of versions: `action: "conflict"`, no
+   file, the versions both sides hold (`versions`, REQ-000145).
 4. Regenerates the indexes (`index regen`) and, when the union merge or
    the regeneration changed an index, appends one journal entry
    (`command: "catalyst criterion push"`, `action: "update"`) recording
    their merged state, and commits it. The entry's `authors` name everyone
    whose version a merged file holds; none of them can approve it at a gate.
+   Its `versions` name the three versions of each file both sides changed.
 5. Runs `catalyst check`, then `integrity` against the shared branch
    (nothing it records may be missing). Either failing pushes nothing.
 6. With no commit ahead of the shared branch, prints `nothing to push`
@@ -3337,6 +3344,10 @@ These apply to every entry the CLI writes (`Rules-of-Rules.md` §12).
 - **Writer.** Every CLI-written entry carries
   `"writer": "catalyst/<version>"`. `verify` holds such entries to its
   errors; entries without it are legacy and only warned about.
+- **Roles.** An entry records the ids of the installed roles its signer held
+  (`role_ids`), as the identity provider said when they signed. The shared
+  journal keeps them for good, and shows them to everyone who reads the
+  criterion.
 - **Pinning.** Every journaled blob is kept reachable under
   `refs/catalyst/journal`: a commit chain whose tree holds each blob
   under its own hash. Unreachable blobs are otherwise pruned by `git gc`,

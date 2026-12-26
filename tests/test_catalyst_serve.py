@@ -146,7 +146,7 @@ def test_a_conflict_is_refused_with_nothing_applied_and_stops_the_pull(machines,
         store.share_for(load(ada)).push({}, "note")
     assert "items/ITEM-000001-first-item.md" in str(err.value)
     assert _app(server).head() == head
-    with pytest.raises(ShareError, match="pull stopped, nothing written"):
+    with pytest.raises(ShareError, match="pull stopped, no file changed"):
         store.share_for(load(ada)).pull()
     assert "Bob's note" not in (load(ada).root / "items" / "ITEM-000001-first-item.md").read_text(encoding="utf-8")
 

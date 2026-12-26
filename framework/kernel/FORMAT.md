@@ -539,7 +539,7 @@ development/journal.jsonl            # before 0.50 only: read, never written
 | `timestamp` | string | UTC, `YYYY-MM-DDTHH:MM:SSZ`; non-decreasing down a shard. |
 | `actor` | string | The signer: its `username` in the signers ledger (§6); before kernel 0.106, a registered user's `git_username`, else `name`. |
 | `command` | string | The command, e.g. `/create-item`; for a tiered change outside any command, the tier (`chore`). |
-| `action` | string | `create`, `update`, `close`, `retire`, `status-change` or `sync`. |
+| `action` | string | `create`, `update`, `close`, `retire`, `status-change` or `sync`; `conflict` on the entry of a merge that stopped. |
 | `artifact` | string | The artifact or rule ID, or a short description when there is none. |
 | `targets` | list of strings | Rule or artifact IDs the change serves; `[]` states that it serves none. |
 | `intent` | list of strings | One or more statements of the goal (at least one, non-empty). |
@@ -550,6 +550,9 @@ development/journal.jsonl            # before 0.50 only: read, never written
 | `tier` | string | Optional: one of the active module's tiers (`module.yaml` `tiers:`; by default `chore`, `fix` or `feature`). |
 | `via` | string | Optional (from kernel 0.116.0, on every entry): how the change was made: `agent` (in an agent's session), `person`, or `server` (a server's own entry); fw-STRUCTURE-000022. An earlier entry has none. |
 | `authors` | object | Optional, on the entry of a merge catalyst made: for each path whose merged versions had several authors, their names. None of them approves that version (REQ-000144). |
+| `role_ids` | list of strings | Optional (REQ-000145): the ids of the installed roles the signer held when signing, as the identity provider said; `criterion-admin` only for who administers this criterion. `[]`: verified, none held. Absent: nobody verified, a server's own entry, or an earlier entry. A `catalyst serve` server refuses a push that records a role its signer does not hold; without one it is only the signer's claim. An approval also has `roles`, the display names a gate counts. |
+| `versions` | object | Optional, on the entry of a merge, made or stopped (REQ-000145): for each criterion file both sides changed, the blobs `base` (what both started from), `shared` (the shared copy's) and `incoming` (not shared yet), `null` where the file was absent. Pinned and shared like the blobs of `files`. |
+| `stopped` | list of strings | Optional, on the entry of a push, pull or landing that stopped on a conflict (REQ-000145): the files a person settles. `files` is empty and `action` is `conflict`, except on the entry of the `RECON-` case a landing opened. Written once per set of `versions`. |
 | `origin` | string | Optional: `manual` on an entry `catalyst journal adopt` wrote for a commit made outside catalyst. |
 | `commit` | string | With `origin`: the adopted product commit's full sha. |
 | `files[].superseded` | bool | Optional, on an adopted entry: the file was journaled again after the commit, so this records history only — excluded from the hash chain, the file's last state and restore. |

@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import project_file
-from catalyst import proc, providers
+from catalyst import merge_record, proc, providers
 from catalyst.corpus import meta_key
 from catalyst.deployment import Deployment
 from module_loader import parse_simple_yaml
@@ -710,6 +710,27 @@ def _blob(wc: Path, sha: str) -> bytes:
     return subprocess.run(["git", "-C", str(wc), "cat-file", "blob", sha], capture_output=True, check=True).stdout
 
 
+def _both_sides(wc: Path, mine: str, theirs: str) -> dict[str, tuple[str | None, str | None, str | None]]:
+    """The files both commits changed since they parted: each one's blobs there, at `theirs` (the shared side) and at
+    `mine`. A side without the file has None."""
+    start = run(wc, "merge-base", mine, theirs, check=False).stdout.strip()
+    if not start:
+        return {}
+
+    def changed(rev: str) -> dict[str, tuple[str | None, str | None]]:
+        fields = run(wc, "diff", "--raw", "-z", "--no-renames", "--no-abbrev", start, rev).stdout.split("\0")
+        rows = zip(fields[::2], fields[1::2], strict=False)  # `:<mode> <mode> <blob> <blob> <status>`, then the path
+        return {path: (_named(row.split()[2]), _named(row.split()[3])) for row, path in rows}
+
+    ours, shared = changed(mine), changed(theirs)
+    return {path: (before, shared[path][1], after) for path, (before, after) in ours.items() if path in shared}
+
+
+def _named(blob: str) -> str | None:
+    """A blob as `git diff --raw` gives it: all zeros is no file."""
+    return blob if blob.strip("0") else None
+
+
 def _authors(dep: Deployment, mine: str | None, theirs: str, paths: list[str]) -> dict | None:
     """The `authors` of the entry journaling the files a rebase merged: those of the version at `mine` and of the
     one at `theirs`, so that none of them approves the merged text (`gates.authors`)."""
@@ -839,8 +860,15 @@ def push(
         if run(wc, "rev-parse", "-q", "--verify", "HEAD", check=False).returncode == 0
         else None
     )
+    both = _both_sides(wc, pre_rebase, base) if has_base and pre_rebase else {}
     if has_base:
-        _rebase(dep, base, user)
+        try:
+            _rebase(dep, base, user)
+        except CriterionConflict as stopped:
+            if merge_record.stop(dep, signer, "catalyst criterion push", "push stopped", stopped.files, both):
+                run(wc, "add", "-A")  # committed: a rebase by hand needs a clean working copy
+                run(wc, *_ident(wc, user), "commit", "-q", "-m", "Record a push that stopped on a conflict")
+            raise
     # Rows merged by union are regenerated in ID order.
     fresh = load_working_copy(wc) if dep.standalone else load(dep.project_root)
     from catalyst import journal
@@ -857,7 +885,9 @@ def push(
         if p.startswith(journal.WC) and p[len(journal.WC) :] in rebased
     ]
     touched = sorted(set(regenerated) | set(merged))
+    held = merge_record.versions(both)
     if touched:
+        journal.pin(wc, merge_record.shas({"versions": held}))
         journal.append(
             fresh,
             journal.AppendRequest(
@@ -865,7 +895,7 @@ def push(
                 action="update",
                 artifact="files merged by rebasing onto the shared branch",
                 targets=[],
-                extra=_authors(fresh, pre_rebase, base, merged),
+                extra={**(_authors(fresh, pre_rebase, base, merged) or {}), **({"versions": held} if held else {})},
                 intent=[
                     "Rebasing onto the shared branch merged both sides' changes to these files "
                     "(append-only and index files by union, then indexes rewritten in ID order by "
