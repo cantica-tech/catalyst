@@ -83,6 +83,8 @@ ROLES = "IAM/roles/roles.json"
 MAX_BODY = 512 * 1024 * 1024
 ID_FIELD = re.compile(r"^\| \*\*ID\*\* \| `([^`]+)` \|", re.M)
 STATUS_FIELD = re.compile(r"^\| \*\*Status\*\* \| ([^|]+?) \|", re.M)
+TRIGGER_FIELD = re.compile(r"^\| \*\*Trigger\*\* \| ([^|]+?) \|", re.M)
+SIGNER_FIELD = re.compile(r"^\| \*\*Signed-off-by\*\* \| ([^|]+?) \|", re.M)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS batches(seq INTEGER PRIMARY KEY, userid TEXT NOT NULL, time TEXT NOT NULL, message TEXT);
@@ -175,6 +177,19 @@ def journal_changes(
 
 def slug(value: object) -> str:
     return re.sub(r"[^a-z0-9._-]+", "-", str(value or "").strip().lower()).strip("-.")
+
+
+def _own_open_proposal(user: dict, case: bytes | None) -> bool:
+    """Whether the reconciliation case `case` is a proposal still open that `user` made: its author may withdraw it
+    (rr-META-016)."""
+    from catalyst.edit import _same_user
+    from catalyst.proposals import OPEN, TRIGGER
+
+    return (
+        field_of(STATUS_FIELD, case) in OPEN
+        and (field_of(TRIGGER_FIELD, case) or "").strip("`") == TRIGGER
+        and _same_user(user, field_of(SIGNER_FIELD, case) or "")
+    )
 
 
 def field_of(pattern: re.Pattern, data: bytes | None) -> str | None:
@@ -914,7 +929,8 @@ class Server(Reads):
                     raise ServeError(403, f"{p}: {user.get('name')} has no reconciliation rights")
                 old_status, new_status = field_of(STATUS_FIELD, content(before)), field_of(STATUS_FIELD, new)
                 decided = new_status is not None and (new_status.startswith("Resolved-") or new_status == "Closed")
-                if decided and new_status != old_status and level < LEVELS["full"]:
+                withdrawn = new_status == "Closed" and _own_open_proposal(user, content(before))
+                if decided and new_status != old_status and level < LEVELS["full"] and not withdrawn:
                     raise ServeError(403, f"{p}: deciding a case needs a `full` reconciliation role")
             art = field_of(ID_FIELD, new)
             if art:

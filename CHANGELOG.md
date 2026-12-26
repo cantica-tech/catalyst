@@ -54,6 +54,10 @@ messages.
   One whose outcome is on disk (a `catalyst definition migrate <type> <version>` step and its definition's version,
   the landing policy and `IAM/landing.json`, the criterion's old place and the documents that still name it) drops
   once done; the others stay, marked not checkable. `migrate --json`'s steps gain `checkable`.
+- Fixed: a person whose reconciliation level is `propose` can propose a change, revise a proposal and withdraw their
+  own (BUG-000101, fw-IDENTITY-000008). All three also asked for the `cmd:reconcile` grant, which only the roles that
+  decide cases hold, so Contributors and Developers were refused; and `catalyst serve` refused an author's withdrawal.
+  Deciding a case still needs the grant and the level `full`.
 
 ## 0.138.2 — 2026-12-25
 

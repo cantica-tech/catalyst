@@ -1609,7 +1609,7 @@ def cmd_reconcile(args) -> int:
             corpus,
             args.case,
             args.verb,
-            resolve_signer(dep, corpus, args.as_user, "reconcile"),
+            resolve_signer(dep, corpus, args.as_user, edit.reconcile_command(corpus, args.case, args.verb)),
             args.text or "",
             args.intent or [],
             content,
@@ -1630,7 +1630,7 @@ def _read_from(path: str) -> str:
 def cmd_propose(args) -> int:
     """`catalyst propose <ID> --from <file>` (design 26): a change offered for
     review, as a reconciliation case carrying the proposed content."""
-    from catalyst import proposals
+    from catalyst import edit, proposals
     from catalyst.corpus import load_corpus
     from catalyst.edit import EditError
     from catalyst.ids import resolve_signer
@@ -1638,7 +1638,8 @@ def cmd_propose(args) -> int:
     dep = open_deployment(args)
     corpus = load_corpus(dep)
     try:
-        signer = resolve_signer(dep, corpus, args.as_user, "reconcile")
+        # the reconciliation level allows it (`proposals.propose`), not the grant to decide a case
+        signer = resolve_signer(dep, corpus, args.as_user, edit.PROPOSE)
         res = proposals.propose(
             dep, corpus, args.id, _read_from(args.from_file), signer, args.title, args.intent or [], args.tier
         )

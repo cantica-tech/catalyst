@@ -1711,7 +1711,8 @@ reconciliation case with `Trigger: proposal`.
   case as `reconciliations/<RECON-id>.proposed` (`Proposed`, its blob); one
   journal entry, the entity's file untouched. A rule is proposed as its
   rule document, whole. `-` reads the content from standard input. Needs a
-  `propose` or `full` reconciliation level (a `reconcile:<level>` grant).
+  `propose` or `full` reconciliation level (a `reconcile:<level>` grant), and
+  no command's grant: only deciding a case needs `cmd:reconcile`.
 - `catalyst reconcile <case> accept` writes the proposed content to the
   entity (its derived fields recomputed), journaled by the acceptor with
   `proposal` and `proposed_by` (the proposed version's author); refused
@@ -1720,7 +1721,9 @@ reconciliation case with `Trigger: proposal`.
   proposed version are recorded. `accept-with-edits --from <file>` writes
   the acceptor's content instead. `propose --from <file>` revises the
   proposal against the entity as it is now (a new base). Its author may
-  `close` it while it is open (withdrawn); `reject` writes nothing.
+  `close` it while it is open (withdrawn). Both need the level alone, as
+  proposing does, and are journaled as `catalyst propose`. `reject` writes
+  nothing.
 - `catalyst approve <case> --gate <gate>` approves the proposed version of
   the case's entity; once it lands those approvals count for the entity,
   and the proposal's author, not the acceptor, is the version's author.

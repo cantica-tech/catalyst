@@ -822,6 +822,20 @@ RECON_VERBS = (*RESOLVING, "propose", "close")
 LEVELS = {"none": 0, "propose": 1, "full": 2}
 
 
+PROPOSE = "propose"
+
+
+def reconcile_command(corpus: Corpus, case_id: str, verb: str) -> str:
+    """The command whose grant a `reconcile` verb needs. Deciding a case needs `reconcile`. Proposing, and closing an
+    open proposal, which only its author may do (withdrawn), need no command's grant: the reconciliation level alone
+    allows them (rr-META-016)."""
+    from catalyst import proposals
+
+    found = corpus.artifacts.get(case_id)
+    withdrawing = verb == "close" and found and proposals.is_proposal(found[0]) and proposals.is_open(found[0])
+    return PROPOSE if verb == PROPOSE or withdrawing else "reconcile"
+
+
 def reconciliation_level(dep: Deployment, signer: dict) -> tuple[str, str]:
     """The signer's reconciliation level, from catalyst-users: the highest `reconcile:<level>` grant their token
     carries (fw-IDENTITY-000008), and where it comes from."""
@@ -938,7 +952,8 @@ def reconcile(
     art.file.write_text(body, encoding="utf-8")
     _finish(
         dep,
-        "/reconcile",
+        # what needs no `/reconcile` grant is not journaled as that command: a server checks the grant of each entry
+        "catalyst propose" if verb == PROPOSE or withdrawing else "/reconcile",
         "status-change" if new != status else "update",
         case_id,
         targets,
