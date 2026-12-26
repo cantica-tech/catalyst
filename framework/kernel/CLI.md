@@ -195,7 +195,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst runtime status` | runtimes, launcher and the criterion's runtime version | `--json` |
 | `catalyst runtime prune` | remove the runtimes no criterion in catalyst's home uses (a dry run without --yes) | `--json`, `--yes` |
 | `catalyst move` | move a legacy deployment into $HOME/.catalyst, or rename a project | `--as`, `--name`, `--no-runtime`, `--to-home` |
-| `catalyst migrate` | what this deployment is behind on (legacy layout, templates, .criterion paths, judgment steps); --apply takes the mechanical part | `--apply`, `--as`, `--decline`, `--intent`, `--json`, `--kernel`, `--no-runtime`, `--since`, `--template` |
+| `catalyst migrate` | what this deployment is behind on (legacy layout, templates, .criterion paths, judgment steps); --apply takes the mechanical part | `--apply`, `--as`, `--decline`, `--intent`, `--json`, `--keep`, `--kernel`, `--no-runtime`, `--since`, `--template` |
 | `catalyst workspace init <file>` | create the meta criterion and make the folders with a catalyst.toml members | `--catalyst-client`, `--git-username`, `--identity-client`, `--identity-issuer`, `--kernel`, `--user` |
 | `catalyst workspace status <file>` | the workspace's criterion and which folders are members | `--json` |
 | `catalyst workspace upgrade <file>` | record the installed catalyst's release as the workspace criterion's kernel (version.txt), journaled; sync does not touch a workspace criterion (BUG-000096) | `--as` |
@@ -1156,7 +1156,11 @@ nothing and lists, in order:
   a closed state, superseded template versions and templates catalogs, generated indexes, and the files a sync owns
   (the invariants, the kernel documents copied or composed, `modules/<id>/`). Any other mention (the folder alone,
   the `.criterion/<path>` notation, a bare `.criterion`), any in a rule document and any in a deployed definition
-  (frozen, INV-23: `definition migrate`) is a `judgment` step instead.
+  (frozen, INV-23: `definition migrate`) is a `judgment` step instead. A line a person means as written, such as
+  a pattern a check must match, is kept with `--keep <file>[:<n>,…]` (the file relative to the criterion; every
+  line of it naming `.criterion`, or the numbered ones), recorded by its text in `modules/declined.json`
+  (`references`) and journaled: no step lists it or rewrites it while its text is unchanged (BUG-000106). Like
+  `--decline`, it is a run of its own, never with `--apply`.
 - `judgment`: each step the migrations since the kernel before the last sync (or `--since <version>`) leave to a
   person, with its qualifier ("optional", "only if the owner asks") and its migration. Never taken.
 
@@ -3197,6 +3201,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--apply` | move a legacy layout and add the templates, journaled |
 |  | `--template` `TYPE` | with --apply: also add this module type's new template (its prefix or template name, or `all`) (repeatable) |
 |  | `--decline` `TYPE` | record that you do not want this module type's new template (its prefix or name, or `all`), journaled; it is no longer offered until the module ships a different one (repeatable) |
+|  | `--keep` `FILE[:N,...]` | keep as written the lines of this criterion file (relative to the criterion) that name `.criterion`, all or the numbered ones, journaled: no longer listed or rewritten while the line is unchanged (BUG-000106) (repeatable) |
 |  | `--since` `VERSION` | list the judgment steps of every migration after this kernel |
 |  | `--no-runtime` | when moving: do not fill the criterion's .venv now |
 |  | `--as` `AS_USER` | you, as logged in: names only the verified identity, never another person (fw-IDENTITY-000002) |
