@@ -13,7 +13,9 @@ $CATALYST_MODULES_DIR/<id>/ (or $CATALYST_MODULES_DIR/catalyst-<id>/).
 
 Two tiers:
   - errors (exit 1): the module id, entity id prefixes (`PREFIX-...` or the
-    bare uppercase prefix), entity folder paths (`folder/`, `folder.md`),
+    bare uppercase prefix; a numbered citation, `PREFIX-000125`, is an ID and
+    passes), entity folders in a criterion path (`.criterion/folder/`,
+    `location/folder/`, `folder/PREFIX-`, `folder.md`),
     module command names, template/definition file names, and the module's
     roles (fw-IDENTITY-000020): a role id quoted, a role name quoted or, with
     several words, anywhere;
@@ -21,8 +23,10 @@ Two tiers:
     role names as capitalised words, which also occur as ordinary English and
     need a human look.
 
-The kernel's frozen migrations (framework/kernel/migrations/) are history: a
-role the kernel once held is not reported there.
+The kernel's frozen migrations (framework/kernel/migrations/) and CHANGELOG.md
+are history: no module's name is reported there. Entity types come from a
+format-3 manifest's `entities` map or a format-2 manifest's `entity_types`
+(BUG-000102).
 
 `--rules <criterion>` also checks the kernel's rule documents, which live in
 catalyst's criterion, not its checkout: `rules/framework/fw-*.md` and
@@ -49,7 +53,7 @@ CATALOG = ROOT / "framework" / "modules" / "catalog.md"
 SCAN_DIRS = ("framework/kernel", "scripts")
 SCAN_ROOT_GLOBS = ("*.md", "*.txt")
 SCAN_SUFFIXES = {".md", ".py", ".json", ".yml", ".yaml", ".jsonl", ".txt"}
-FROZEN = ("framework/kernel/migrations/", "CHANGELOG.md")  # history: a role the kernel once held is not reported there
+FROZEN = ("framework/kernel/migrations/", "CHANGELOG.md")  # history: no module name is reported there
 
 CATALOG_ROW_RE = re.compile(r"^\|\s*`([a-z0-9-]+)`\s*\|")
 
@@ -99,6 +103,34 @@ def _word(text: str) -> str:
     return r"(?<![\w-])" + re.escape(text) + r"(?![\w-])"
 
 
+def entity_types(manifest: dict, module_dir: Path) -> list[tuple[str, dict]]:
+    """A module's entity types as (ID prefix, declaration): format 3's `entities` map, declared inline, or format 2's
+    `entity_types` list, each declared in the ETD file its `schema` names (BUG-000102)."""
+    entities = manifest.get("entities")
+    if isinstance(entities, dict):
+        return [(str(prefix), etd) for prefix, etd in entities.items() if isinstance(etd, dict)]
+    types: list[tuple[str, dict]] = []
+    for entry in manifest.get("entity_types") or []:
+        if not isinstance(entry, dict) or not entry.get("id"):
+            continue
+        schema = entry.get("schema")
+        etd = parse_simple_yaml((module_dir / schema).read_text(encoding="utf-8")) if schema and (
+            module_dir / schema).is_file() else {}
+        types.append((str(entry["id"]), etd if isinstance(etd, dict) else {}))
+    return types
+
+
+def folder_pattern(folder: str, prefix: str, location: str = "") -> str:
+    """Where an entity folder is the module's: in a criterion path only, `.criterion/<folder>/`,
+    `<location>/<folder>/`, `<folder>/<PREFIX>-` or its index `<folder>.md`; a bare `tests/` is any project's
+    (BUG-000102)."""
+    f = re.escape(folder)
+    forms = [r"\.criterion/" + f + "/", r"(?<![\w-])" + f + "/" + re.escape(prefix) + "-", r"(?<![\w-])" + f + r"\.md\b"]
+    if location:
+        forms.append(r"(?<![\w-])" + re.escape(location) + "/" + f + "/")
+    return "|".join(forms)
+
+
 def build_denylist(module_dir: Path) -> Denylist:
     deny = Denylist()
     manifest = parse_simple_yaml((module_dir / "module.yaml").read_text(encoding="utf-8"))
@@ -107,30 +139,29 @@ def build_denylist(module_dir: Path) -> Denylist:
     module_id = str(manifest.get("id", module_dir.name))
     deny.errors.append(Pattern(re.compile(_word(module_id)), f"module id '{module_id}'"))
 
-    for entry in manifest.get("entity_types") or []:
-        if not isinstance(entry, dict):
-            continue
-        prefix = str(entry.get("id", ""))
-        if prefix:
-            deny.errors.append(
-                Pattern(re.compile(r"(?<![\w-])" + re.escape(prefix) + r"(?:-|(?![\w-]))"), f"entity prefix '{prefix}'")
+    for prefix, etd in entity_types(manifest, module_dir):
+        # a numbered citation (`PREFIX-000125`) is an artifact's ID, not the module's vocabulary (BUG-000102);
+        # the bare prefix, `PREFIX-` and the `PREFIX-NNNNNN` placeholder are
+        deny.errors.append(
+            Pattern(
+                re.compile(r"(?<![\w-])" + re.escape(prefix) + r"(?:-(?!\d)|(?![\w-]))"),
+                f"entity prefix '{prefix}'",
+                FROZEN,
             )
-            deny.errors.append(
-                Pattern(re.compile(re.escape(f"DEFINITION-{prefix}"), re.I), f"definition of '{prefix}'")
-            )
-        schema = entry.get("schema")
-        etd = {}
-        if schema and (module_dir / schema).is_file():
-            etd = parse_simple_yaml((module_dir / schema).read_text(encoding="utf-8")) or {}
-        folder = str(etd.get("folder", "")) if isinstance(etd, dict) else ""
+        )
+        deny.errors.append(
+            Pattern(re.compile(re.escape(f"DEFINITION-{prefix}"), re.I), f"definition of '{prefix}'", FROZEN)
+        )
+        folder = str(etd.get("folder", ""))
         if folder:
             deny.errors.append(
-                Pattern(re.compile(r"(?<![\w-])" + re.escape(folder) + r"(?:/|\.md\b)"), f"entity folder '{folder}'")
+                Pattern(re.compile(folder_pattern(folder, prefix, str(etd.get("location") or ""))),
+                        f"entity folder '{folder}'", FROZEN)
             )
         for key in ("name", "plural_name"):
-            term = str(etd.get(key, "")) if isinstance(etd, dict) else ""
+            term = str(etd.get(key) or "")
             if term:
-                deny.warnings.append(Pattern(re.compile(_word(term), re.I), f"entity {key} '{term}'"))
+                deny.warnings.append(Pattern(re.compile(_word(term), re.I), f"entity {key} '{term}'", FROZEN))
 
     for cmd in manifest.get("commands") or []:
         name = str(cmd.get("name", "")) if isinstance(cmd, dict) else ""

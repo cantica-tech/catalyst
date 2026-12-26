@@ -3,7 +3,7 @@
 A module declares the lines of its own types with its own roles, in `module.yaml` `merge`:
 
     merge:
-      REQ:
+      ITEM:
         title: { decides: [some-role], writes: [another-role] }
         fields:
           Targets: { decides: [some-role], how: list }

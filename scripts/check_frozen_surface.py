@@ -7,7 +7,7 @@ meta-rules, the §4 slash commands, the entity types and the kernel's top-level
 documents. Each is listed in the committed snapshot docs/FROZEN-SURFACE.json.
 Any addition or removal fails: new behaviour goes into the CLI (code, tested),
 not into more prose. Lifting an item out of the freeze is a reviewed change
-backed by an ADR: `python3 scripts/check_frozen_surface.py --write`.
+backed by a decision record: `python3 scripts/check_frozen_surface.py --write`.
 """
 
 from __future__ import annotations
@@ -62,7 +62,7 @@ def main(argv: list[str]) -> int:
     if problems:
         print(
             "The kernel's prose surface is frozen until R2 (ADR-017): put new behaviour in the CLI.\n"
-            "If an ADR lifts the freeze for this item: python3 scripts/check_frozen_surface.py --write",
+            "If a decision record lifts the freeze for this item: python3 scripts/check_frozen_surface.py --write",
             file=sys.stderr,
         )
         return 1

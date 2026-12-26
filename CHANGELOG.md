@@ -39,6 +39,12 @@ messages.
   catalyst's criterion, for a module's names and roles, a retired rule and an `**Amended …**` note left out as history
   (BUG-000070, STEP-000215, fw-IDENTITY-000020). A multi-word role name is now found across a line break and in the
   plural, by this check and by `catalyst module audit`. `/dogfood` runs it.
+- Fixed: `scripts/check_kernel_purity.py` reads a format-3 module's entity types (its `entities` map), so it checks
+  entity prefixes, folders and names again; it read only format 2's `entity_types`, and checked none of them since the
+  modules moved to format 3 (BUG-000102, STEP-000222, fw-STRUCTURE-000018). A numbered citation (`PREFIX-000125`) is
+  an ID and passes; a folder counts only in a criterion path (`.criterion/<folder>/`, `<location>/<folder>/`,
+  `<folder>/<PREFIX>-`, `<folder>.md`), not as any `tests/`; `CHANGELOG.md` and the migrations are history for entity
+  names too.
 - Concurrent work merges without accidents (REQ-000144, ADR-000053; the first phase of merging by part and role, no
   roles involved yet):
   - Two people who each create an entity of one type no longer block each other on a `catalyst serve` server. Indexes,

@@ -546,7 +546,7 @@ def parse_etd_dict(d: dict[str, Any]) -> ETD:
             WorkflowTransition(from_state=str(t["from"]), to_state=str(t["to"]))
             for t in wf_raw.get("transitions") or []
             if isinstance(t, dict) and "from" in t and "to" in t
-        ]  # BUG: declared since the ETD schema's first version, never read until now
+        ]  # a bug: declared since the ETD schema's first version, never read until now
         wf = WorkflowDefinition(
             initial=wf_raw.get("initial", "Open"),
             states=wf_raw.get("states", []),

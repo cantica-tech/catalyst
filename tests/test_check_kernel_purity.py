@@ -67,7 +67,7 @@ def test_module_names_are_errors(tmp_path: Path):
     _write_module(tmp_path)
     root = _repo(
         tmp_path,
-        "Create ITEM-000001 with /create-item in items/ from item.template.md.\nThe example-process module.\n",
+        "Create an ITEM- with /create-item in .criterion/items/ from item.template.md.\nThe example-process module.\n",
     )
     errors, _ = _run(root)
     labels = " ".join(errors)
@@ -79,6 +79,74 @@ def test_module_names_are_errors(tmp_path: Path):
         "module id 'example-process'",
     ):
         assert expected in labels
+
+
+FORMAT_3 = (
+    "id: example-process\n"
+    "name: Example Process Module\n"
+    "version: 1.0.0\n"
+    "description: Fixture module.\n"
+    "grounding_type: rule\n"
+    "format: 3\n"
+    "entities:\n"
+    "  ITEM:\n"
+    "    name: \"Item\"\n"
+    "    folder: items\n"
+    "    location: work\n"
+)
+
+
+def _write_format_3(base: Path) -> Path:
+    mod = base / "catalyst-example-process"
+    mod.mkdir(parents=True)
+    (mod / "module.yaml").write_text(FORMAT_3, encoding="utf-8")
+    return mod
+
+
+def test_a_format_3_modules_entity_types_are_read(tmp_path: Path):
+    """BUG-000102: format 3 declares its types in an `entities` map; their prefix, folder and name are checked."""
+    _write_format_3(tmp_path)
+    root = _repo(tmp_path, "Open an ITEM- under work/items/.\nEach Item has an owner.\n")
+    errors, warnings = _run(root)
+    labels = " ".join(errors)
+    assert "entity prefix 'ITEM'" in labels and "entity folder 'items'" in labels
+    assert any("entity name 'Item'" in w for w in warnings)
+
+
+def _format_3_errors(tmp_path: Path, case: str, text: str) -> list[str]:
+    """The errors a kernel file holding `text` gets, beside the format-3 fixture module, in its own directory."""
+    base = tmp_path / case
+    _write_format_3(base)
+    return _run(_repo(base, text))[0]
+
+
+def test_a_numbered_citation_is_an_id_not_the_modules_vocabulary(tmp_path: Path):
+    """BUG-000102: `ITEM-000125` cites an artifact; a bare `ITEM`, `ITEM-` or `ITEM-NNNNNN` names the type."""
+    assert _format_3_errors(tmp_path, "cited", "Fixed by ITEM-000125 and ITEM-000126-Ab3xR9pQ.\n") == []
+    for n, named in enumerate(("An ITEM is opened.", "Open an ITEM- first.", "Cite `ITEM-NNNNNN`.")):
+        errors = _format_3_errors(tmp_path, f"named{n}", named + "\n")
+        assert any("entity prefix 'ITEM'" in e for e in errors), named
+
+
+def test_an_entity_folder_counts_only_in_a_criterion_path(tmp_path: Path):
+    """BUG-000102: a bare `items/` is any project's directory; the module's folder is in a criterion path."""
+    assert _format_3_errors(tmp_path, "bare", "Run `items/test_items.py`; see docs/items/ too.\n") == []
+    for n, path in enumerate((".criterion/items/", "work/items/", "items/ITEM-000001-x.md", "items.md")):
+        errors = _format_3_errors(tmp_path, f"path{n}", f"The file is under {path} here.\n")
+        assert any("entity folder 'items'" in e for e in errors), path
+
+
+def test_an_entity_prefix_in_history_is_not_reported(tmp_path: Path):
+    """BUG-000102: CHANGELOG.md and the frozen migrations are history, as for roles; the kernel's own text is not."""
+    _write_module(tmp_path)
+    old = "Every ITEM- moves to .criterion/items/.\n"
+    root = _repo(tmp_path, old)
+    (root / "CHANGELOG.md").write_text(old, encoding="utf-8")
+    mig = root / "framework" / "kernel" / "migrations" / "0.1.0"
+    mig.mkdir(parents=True)
+    (mig / "the-items.md").write_text(old, encoding="utf-8")
+    errors, _ = _run(root)
+    assert errors and all(e.startswith("framework/kernel/GUIDE.md:") for e in errors)
 
 
 def test_entity_names_are_warnings_only(tmp_path: Path):
