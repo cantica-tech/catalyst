@@ -156,7 +156,7 @@ template versions the migrations ask for (`CLI.md`).
    Composition is additive: module content never replaces kernel content,
    and project-local adjustments outside the composed blocks are
    preserved like any other synced file. Record the module id and
-   version in `DEPLOYMENT.md`.
+   version in `DEPLOYMENT.md`, and journal it.
 7. Ensure the deployed project contains the required artifacts:
    - one artifact-type folder per active-module entity type, at the
      place its ETD names, with its `templates/` (from the seeded module's

@@ -875,6 +875,7 @@ def apply(
                 files=[str(t) for t in touched],
                 actor=actor,
                 tier="chore",
+                allow_unchanged=True,  # it may restore a file as the install journaled it (BUG-000107)
             ),
         )
     return before, done

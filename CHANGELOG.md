@@ -8,6 +8,10 @@ messages.
 
 ## Unreleased
 
+- Fixed: `catalyst init` journals every file it installs, the install ledger aside, so `catalyst check` reports a hand
+  edit to any of them (BUG-000107, STEP-000228). It journaled five, and an edit to another went unnoticed until a
+  command first wrote that file. A criterion installed before this release keeps the gap for the files its journal does
+  not name.
 - Fixed: `catalyst monitor` judges a cited artifact by its Status when the commit was made, as the pull-request gate
   does; it judged it as it is when the monitor runs, so a commit made while its step was open got a false
   `no-finished-artifact` break once the step was done (BUG-000108, STEP-000231, fw-STRUCTURE-000036). The commit hook
@@ -17,8 +21,9 @@ messages.
   no longer listed or rewritten by `--apply` while the line is unchanged; every other path under `.criterion/` is still
   rewritten (BUG-000106, STEP-000227, fw-STRUCTURE-000037). `--apply` rewrote every one.
 - Changed: catalyst needs Python 3.13 or later (3.11 before); a machine or a criterion's CI on an older one must
-  upgrade first. With `uv`, a criterion's runtime brings its own Python, as before. CI tests 3.13 and 3.15.
-- Changed: the gate workflow catalyst writes into a criterion's repository runs on Python 3.15. One it already wrote is
+  upgrade first. With `uv`, a criterion's runtime brings its own Python, now always 3.13. 3.15 is optional: allowed,
+  and tested in a CI run of its own that never blocks.
+- Changed: the gate workflow catalyst writes into a criterion's repository runs on Python 3.13. One it already wrote is
   rewritten by the next `catalyst criterion push`.
 
 ## 0.139.0 — 2026-12-26

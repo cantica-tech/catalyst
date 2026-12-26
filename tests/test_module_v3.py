@@ -86,6 +86,14 @@ def test_the_reader_builds_the_types_a_v2_schema_would():
     assert next(f for f in task.fields if f.name == "Parent").backref == "Tasks"
 
 
+def _journal_rules(root: Path) -> None:
+    """Record the rule files a test wrote by hand: `init` journaled them, so `check` asks who changed them."""
+    say = ["--command", "/x", "--action", "update", "--artifact", "br-CORE", "--intent", "a domain and its rule"]
+    files = ["rules/business-rules.md", "rules/rules.md", "rules/domains/domains.md", "rules/domains/br-CORE-core.md"]
+    named = [arg for f in files for arg in ("--file", str(root / f))]
+    assert main(["journal", "append", *say, *named, "--as", "ada"]) == 0
+
+
 def test_init_generates_templates_and_definitions_and_the_cycle_runs(tmp_path, monkeypatch, capsys):
     req = request(tmp_path, module_id="case-process", module=v3_module(tmp_path / "mods"))
     init(req)
@@ -110,6 +118,8 @@ def test_init_generates_templates_and_definitions_and_the_cycle_runs(tmp_path, m
         fh.write(f"\n### `{rule}` Cases are handled\n\n✅ working.\n")
     with (root / "rules" / "rules.md").open("a", encoding="utf-8") as fh:
         fh.write(f"- `{rule}` — Cases are handled\n")
+    _journal_rules(root)
+    capsys.readouterr()
     assert (
         main(
             [
@@ -287,6 +297,7 @@ def test_a_type_created_by_its_module_s_command_gets_no_generic_create(tmp_path,
         fh.write(f"\n### `{rule}` Cases are handled\n\n✅ working.\n")
     with (root / "rules" / "rules.md").open("a", encoding="utf-8") as fh:
         fh.write(f"- `{rule}` — Cases are handled\n")
+    _journal_rules(root)
     args = ["new", "CASE", "--title", "First", "--field", f"Targets={rule}", "--field", "Domain=CORE", "--as", "ada"]
     for command in ([], ["--command", "/create-case"], ["--command", "/create case"]):
         assert main([*args, *command]) == 1

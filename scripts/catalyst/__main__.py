@@ -1266,7 +1266,9 @@ def _sync_run(args, dep, src, plan_only: bool) -> int:
         sys.stdout.write(sync.render(p, applied=True))
         if runtime:
             print(f"    update  runtime    .criterion/.venv  (catalyst {runtime})")
-        print("Next: the migrations' judgment steps above, a DEPLOYMENT.md history line, then `catalyst check`.")
+        print(
+            "Next: the migrations' judgment steps above, a DEPLOYMENT.md history line (journaled), then `catalyst check`."
+        )
     if runtime_note:
         print(f"catalyst: {runtime_note}", file=sys.stderr)
     return 0
@@ -1335,7 +1337,7 @@ def _module_command(args, dep) -> int:
         else:
             where = f" from {done['source']}" if done["source"] else ""
             print(f"installed module {done['id']} {done['version']}{where} ({done['files']} file(s), journaled)")
-            print("Next: a DEPLOYMENT.md history line, then `catalyst check`.")
+            print("Next: a DEPLOYMENT.md history line (journaled), then `catalyst check`.")
         return 0
     if args.module_command == "available":
         try:

@@ -540,3 +540,58 @@ def test_init_journals_before_its_first_commit_with_new_files_new(tmp_path):
     assert status.stdout.strip() == ""
     [entry] = [e for e in journal_entries(root) if e["command"] == "catalyst init"]
     assert entry["files"] and all(f["before"] is None and f["after"] for f in entry["files"])
+
+
+def test_init_journals_every_file_it_installs(tmp_path):
+    """BUG-000107 (fw-STRUCTURE-000009): each file of the criterion's first commit is in the install entry, the
+    journal's own shard aside, and so is a file a turned-off gate writes."""
+    import subprocess
+
+    import project_file
+
+    req = request(tmp_path, at=None, runtime=False)
+    init(req)
+    root = project_file.home_criterion(req.name)
+    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True, check=True)
+    held = {f".criterion/{p}" for p in listed.stdout.split("\0") if p and not p.startswith("development/journal/")}
+    [entry] = [e for e in journal_entries(root) if e["command"] == "catalyst init"]
+    assert held <= {f["path"] for f in entry["files"]}
+    assert ".criterion/rules/rules.md" in held and ".criterion/INVARIANTS.md" in held
+
+
+@pytest.mark.parametrize("commit", [False, True], ids=["uncommitted", "committed by hand"])
+def test_a_hand_edit_to_a_fresh_criterion_file_fails_the_check(tmp_path, commit):
+    """BUG-000107: a rule document nobody has touched since the install is watched from the start."""
+    import subprocess
+
+    import project_file
+    from catalyst import journal
+    from catalyst.deployment import load
+
+    req = request(tmp_path, at=None, runtime=False)
+    init(req)
+    root = project_file.home_criterion(req.name)
+    dep = load(req.project)
+    assert journal.unjournaled(dep) == []
+    [doc] = list((root / "rules").glob("*-rules.md"))
+    doc.write_text(doc.read_text(encoding="utf-8") + "\nby hand\n", encoding="utf-8")
+    if commit:
+        who = ["-c", "user.name=x", "-c", "user.email=x@example.com"]
+        subprocess.run(["git", "-C", str(root), *who, "commit", "-qam", "by hand"], check=True)
+    assert journal.unjournaled(dep) == [f".criterion/rules/{doc.name}"]
+    assert [i.path for i in journal.verify(dep) if i.code == "unjournaled"] == [f".criterion/rules/{doc.name}"]
+
+
+def test_init_leaves_an_adopted_ledger_out_of_the_journal(tmp_path):
+    """The deployment ledger is ticked by hand while installing: journaled, each tick would fail the check."""
+    import project_file
+
+    req = request(tmp_path, at=None, runtime=False)
+    ledger = req.project / ".criterion" / ".ledger" / "install.todo.md"
+    ledger.parent.mkdir(parents=True)
+    ledger.write_text("- [ ] one\n", encoding="utf-8")
+    init(req)
+    root = project_file.home_criterion(req.name)
+    assert (root / ".ledger" / "install.todo.md").is_file()
+    [entry] = [e for e in journal_entries(root) if e["command"] == "catalyst init"]
+    assert not [f["path"] for f in entry["files"] if ".ledger" in f["path"]]

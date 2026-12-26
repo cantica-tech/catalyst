@@ -361,7 +361,8 @@ What it writes, in order (the tree: `ARTIFACT-LAYOUT.md`):
   `ANALYSIS-PLAYBOOK.md`, `INVARIANTS.md` (what `catalyst mcp` and the
   session-start hook re-inject) and the CLI at `bin/catalyst.pyz`;
 - the criterion's runtime and git history, `catalyst.toml`, and the
-  install as the journal's first entry.
+  install as the journal's first entry, which names every file written (the
+  install ledger aside): `catalyst check` reports a later hand edit to any.
 
 It refuses (exit `1`, nothing written) if the project already has a
 `catalyst.toml` (or legacy pointer) or a `.criterion` — one holding only the

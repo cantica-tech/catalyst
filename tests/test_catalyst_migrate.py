@@ -10,7 +10,7 @@ import pytest
 
 import project_file
 import schema_check
-from catalyst import migrate
+from catalyst import journal, migrate
 from catalyst.__main__ import main
 from catalyst.deployment import load
 from catalyst_fixtures import journal_entries
@@ -463,6 +463,23 @@ def test_a_living_document_s_paths_under_criterion_are_rewritten_to_its_home_pla
     }
     assert "rewrote" in " ".join(entry["intent"])
     assert [s for s in migrate.plan(project, None).steps if s.kind == "reference"] == []
+
+
+def test_a_path_rewritten_back_to_what_the_journal_holds_is_recorded(tmp_path):
+    """A hand edit put the old path in; `--apply` restores the journaled text, and is not refused as unchanged."""
+    project = _home(tmp_path)
+    root = load(project).root
+    text = f"# Layout\n\nThe CLI is `{PLACE}bin/catalyst.pyz`.\n"
+    note = root / "notes" / "layout.md"
+    note.parent.mkdir(exist_ok=True)
+    note.write_text(text, encoding="utf-8")
+    say = ["--command", "/x", "--action", "create", "--artifact", "layout", "--intent", "a note", "--as", "ada"]
+    assert main(["--project", str(project), "journal", "append", *say, "--file", str(note)]) == 0
+    note.write_text(text.replace(PLACE, ".criterion/"), encoding="utf-8")
+    assert ".criterion/notes/layout.md" in journal.unjournaled(load(project))
+    migrate.apply(project, None, "ada", [])
+    assert note.read_text(encoding="utf-8") == text
+    assert ".criterion/notes/layout.md" not in journal.unjournaled(load(project))
 
 
 def test_history_is_left_as_it_was_written(tmp_path):
