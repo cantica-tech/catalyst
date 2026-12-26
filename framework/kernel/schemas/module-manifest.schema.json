@@ -122,6 +122,146 @@
       },
       "description": "The module's default pull-request gate rules (design 35 §4, fw-STRUCTURE-000031), as `IAM/gates.json`'s `pull_requests` section declares rules (`framework/kernel/schemas/gates.schema.json`). Read from the installed module at each use; a project overlays them in its `IAM/gates.json` (a rule with one of these ids replaces it, `off` turns it off). `catalyst check` reports a malformed one. Without it: no default rules."
     },
+    "merge": {
+      "type": "object",
+      "description": "The merge table of the module's own types, by its own roles (ADR-000053), by entity type: `title`, `fields` (by name), `sections` (by heading) or `*` (every other part), each a line with `decides`, `writes` and `how`. A criterion replaces a line in its `IAM/merge.json`. `catalyst check` and `catalyst module audit` report a malformed line, or one naming a type, field or role that is not the module's. It settles no merge yet. Without it: an admin decides every part.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "object",
+            "required": [
+              "decides"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "decides": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                },
+                "description": "The ids of the roles whose version stands against one by someone who only writes."
+              },
+              "writes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The ids of the roles whose change lands unless it meets one by a role that decides."
+              },
+              "how": {
+                "enum": [
+                  "one",
+                  "list"
+                ],
+                "description": "How two changes combine: one value stands, or, for a field that holds a list, both sides' additions and removals apply (its default)."
+              }
+            }
+          },
+          "*": {
+            "type": "object",
+            "required": [
+              "decides"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "decides": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                },
+                "description": "The ids of the roles whose version stands against one by someone who only writes."
+              },
+              "writes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The ids of the roles whose change lands unless it meets one by a role that decides."
+              },
+              "how": {
+                "enum": [
+                  "one",
+                  "list"
+                ],
+                "description": "How two changes combine: one value stands, or, for a field that holds a list, both sides' additions and removals apply (its default)."
+              }
+            }
+          },
+          "fields": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": [
+                "decides"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "decides": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The ids of the roles whose version stands against one by someone who only writes."
+                },
+                "writes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The ids of the roles whose change lands unless it meets one by a role that decides."
+                },
+                "how": {
+                  "enum": [
+                    "one",
+                    "list"
+                  ],
+                  "description": "How two changes combine: one value stands, or, for a field that holds a list, both sides' additions and removals apply (its default)."
+                }
+              }
+            }
+          },
+          "sections": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": [
+                "decides"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "decides": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The ids of the roles whose version stands against one by someone who only writes."
+                },
+                "writes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The ids of the roles whose change lands unless it meets one by a role that decides."
+                },
+                "how": {
+                  "enum": [
+                    "one",
+                    "list"
+                  ],
+                  "description": "How two changes combine: one value stands, or, for a field that holds a list, both sides' additions and removals apply (its default)."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "guides": {
       "type": "object",
       "description": "The module's guides (fw-STRUCTURE-000039), by name: how to write one kind of file. Each has a `version` (its template `guides/<name>/TEMPLATE-GUIDE-<NAME>-v<version>.md`, placeholders `{{agent}}`, `{{project}}`, `{{guide}}`, `{{version}}`), the `applies_to` globs of the files it governs, and optionally the module's `command` that writes one. Rendered once into the criterion's `guides/<name>.md`; `catalyst guide for <path>` serves it (kernel >= 0.128.0).",

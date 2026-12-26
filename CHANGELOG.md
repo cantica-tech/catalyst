@@ -8,6 +8,10 @@ messages.
 
 ## Unreleased
 
+- The merge table (REQ-000145, ADR-000053): a module may declare in `module.yaml` `merge` which of its roles decides
+  each part of its types and which may write it, and a criterion may replace a line in `IAM/merge.json`. `catalyst
+  check` and `catalyst module audit` check it, and the new `catalyst merge table [<TYPE>] [--json]` shows the table in
+  force. It is declared only: no merge changes.
 - Fixed: `catalyst monitor` records the warnings and breaks of a commit whose changes were journaled before it was
   made, in a `signal` entry of their own, without onboarding its files again (BUG-000070, STEP-000214,
   fw-STRUCTURE-000036, amended). Such a commit was never onboarded, so its signals stayed message text: no inbox and

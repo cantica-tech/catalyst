@@ -203,6 +203,9 @@ class ModuleManifest:
     # design 35 §4: the module's default pull-request gate rules, `{"block": [...], "propose": [...]}` as declared;
     # `catalyst.pr_gates` reads and checks them, and a project's `IAM/gates.json` overlays them
     pull_requests: dict = field(default_factory=dict)
+    # ADR-000053: which of its roles decides and writes each part of its types, as declared; `catalyst.merge_table`
+    # reads and checks it, and a criterion's `IAM/merge.json` overlays it
+    merge: Any = None
     # module v3 M4: the module's own meta-rule and invariant namespace
     # (`rr-<NS>-NNN`, `INV-<NS>-n`) and old IDs that now name new ones
     namespace: str | None = None
@@ -769,6 +772,7 @@ def load_module(
         roles=roles,
         tiers=tiers,
         pull_requests=data["pull_requests"] if isinstance(data.get("pull_requests"), dict) else {},
+        merge=data.get("merge"),
         namespace=str(data["namespace"]).upper() if data.get("namespace") else None,
         aliases={str(k): str(v) for k, v in (data.get("aliases") or {}).items()},
         guides=guides,
