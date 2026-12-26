@@ -146,7 +146,7 @@ def test_a_conflict_is_refused_with_nothing_applied_and_stops_the_pull(machines,
         store.share_for(load(ada)).push({}, "note")
     assert "items/ITEM-000001-first-item.md" in str(err.value)
     assert _app(server).head() == head
-    with pytest.raises(ShareError, match="pull stopped, nothing written"):
+    with pytest.raises(ShareError, match="pull stopped, no file changed"):
         store.share_for(load(ada)).pull()
     assert "Bob's note" not in (load(ada).root / "items" / "ITEM-000001-first-item.md").read_text(encoding="utf-8")
 
@@ -300,6 +300,27 @@ def test_deciding_a_case_needs_a_full_reconciliation_role(seeded):
     proposed = case + "\n| 2 | Bob | keep both |\n"
     assert _push_change(app, BOB_USER, "bob", "reconciliations/RECON-000001-case.md", case, proposed)["seq"] == 2
     assert _push_change(app, ADA, "ada", "reconciliations/RECON-000001-case.md", proposed, decided)["seq"] == 3
+
+
+@pytest.mark.parametrize(
+    ("author", "trigger", "allowed"),
+    [("Bob", "proposal", True), ("Ada", "proposal", False), ("Bob", "merge-conflict", False)],
+)
+def test_an_author_withdraws_their_own_open_proposal_through_a_server(seeded, author, trigger, allowed):
+    """BUG-000101: with the `propose` level Bob closes an open proposal of his own, not Ada's, and no dispute."""
+    app, case = seeded
+    path = "reconciliations/RECON-000002-case.md"
+    text = (
+        case.replace("RECON-000001", "RECON-000002")
+        + f"\n| **Trigger** | `{trigger}` |\n| **Signed-off-by** | {author} |\n"
+    )
+    _push_change(app, ADA, "ada", path, None, text)
+    closed = text.replace("| Open |", "| Closed |")
+    if allowed:
+        assert _push_change(app, BOB_USER, "bob", path, text, closed)["seq"] == 3
+    else:
+        with pytest.raises(serve.ServeError, match="needs a `full`"):
+            _push_change(app, BOB_USER, "bob", path, text, closed)
 
 
 def test_a_cst_tokens_signer_carries_no_grant_and_touches_no_case(seeded):

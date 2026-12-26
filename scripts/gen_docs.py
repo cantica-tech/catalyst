@@ -198,7 +198,16 @@ def json_drift() -> list[str]:
 
 
 # Other tools' flags the prose names (git, uv, an agent's CLI): never catalyst's, so not checked against its parser
-EXTERNAL_FLAGS = {"--no-verify", "--shared", "--output-format", "--scope", "--relocatable"}
+EXTERNAL_FLAGS = {
+    "--no-verify",
+    "--shared",
+    "--output-format",
+    "--scope",
+    "--relocatable",
+    "--ours",
+    "--continue",
+    "--abort",
+}
 
 
 def flag_drift(text: str) -> list[str]:
@@ -232,8 +241,12 @@ def project_keys() -> str:
     """`catalyst.toml`'s keys, from `project_file.KEYS` (R4.4 phase 3)."""
     import project_file
 
-    lines = ["| Field | Type | Meaning | Checked |", "|---|---|---|---|"]
-    lines += [f"| `{k}` | {t} | {m} | {c} |" for k, t, m, c in project_file.KEYS]
+    def place(key: str) -> str:
+        section, name = project_file.SECTIONS.get(key, ("", key))
+        return f"`[{section}]` `{name}`" if section else f"`{name}`, at the top level"
+
+    lines = ["| Field | In sections | Type | Meaning | Checked |", "|---|---|---|---|---|"]
+    lines += [f"| `{k}` | {place(k)} | {t} | {m} | {c} |" for k, t, m, c in project_file.KEYS]
     lines += ["", "Read from an older project file, never written:", ""]
     lines += [f"- `{k}`: {m}" for k, m in project_file.LEGACY_KEYS]
     return "\n".join(lines)

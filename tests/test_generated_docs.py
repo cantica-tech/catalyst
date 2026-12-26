@@ -119,7 +119,8 @@ def test_the_project_file_keys_come_from_the_registry(monkeypatch):
     import project_file
 
     table = gen_docs.project_keys()
-    assert "| `role_check` | string |" in table and "| `workspace` | string |" in table
+    assert "| `role_check` | `[policy]` `role_check` | string |" in table
+    assert "| `kernel_version` | `[catalyst]` `kernel` | string |" in table and "| `format` | `format`, at" in table
     assert "- `framework_version`:" in table  # a legacy key, read and never written
     assert gen_docs.key_drift() == []
     monkeypatch.setattr(project_file, "KEYS", tuple(k for k in project_file.KEYS if k[0] != "role_check"))
