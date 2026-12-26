@@ -183,6 +183,36 @@ def test_the_monitor_onboards_new_commits_with_their_signals(project, capsys):
     assert "nothing to onboard" in capsys.readouterr().out
 
 
+def test_the_monitor_judges_a_cited_artifact_as_it_was_when_the_commit_was_made(project, capsys, monkeypatch):
+    """BUG-000108: as the pull-request gate does, the monitor judges a cited item by its Status at the commit's date,
+    so a commit made before the item was done gets no break; one made after it still does."""
+    project, _ = project
+    write(project / ".criterion" / gates.GATES, json.dumps({"pull_requests": BLOCK}))
+    assert main(["--project", str(project), "status", "set", ITEM, "Done", "--as", "ada", "--intent", "done"]) == 0
+    capsys.readouterr()
+    branch = ["--project", str(project), "monitor", "--branch", _branch(project), "--json"]
+
+    def commit(text, message, when):
+        """A commit made with no hook, so no trailer judged now: only the monitor judges it."""
+        monkeypatch.setenv("GIT_COMMITTER_DATE", when)
+        _stage(project, "src/e.py", text)
+        git(project, "commit", "-q", "--no-verify", "-m", message)
+        return git(project, "rev-parse", "HEAD")
+
+    before = commit("e = 5\n", f"Work on {ITEM}", "2000-01-01T00:00:00Z")
+    assert main(branch) == 0
+    done = json.loads(capsys.readouterr().out)
+    assert [d["commit"] for d in done] == [before]
+    assert [s for s in done[0]["signals"] if s["kind"] == "break"] == []
+
+    after = commit("e = 6\n", f"More work on {ITEM}", "2099-01-01T00:00:00Z")
+    assert main(branch) == 0
+    done = json.loads(capsys.readouterr().out)
+    breaks = [s for d in done if d["commit"] == after for s in d["signals"] if s["kind"] == "break"]
+    assert [b["subject"] for b in breaks] == ["no-finished-item"]
+    assert "when the commit was made (2099-01-01T00:00:00+00:00)" in breaks[0]["text"]
+
+
 def test_only_an_admin_monitors_a_multi_user_criterion(project, capsys):
     project, who = project
     _commit_by_hand(project, "src/e.py", "e = 5\n", "Tidy\n")

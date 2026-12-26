@@ -8,6 +8,10 @@ messages.
 
 ## Unreleased
 
+- Fixed: `catalyst monitor` judges a cited artifact by its Status when the commit was made, as the pull-request gate
+  does; it judged it as it is when the monitor runs, so a commit made while its step was open got a false
+  `no-finished-artifact` break once the step was done (BUG-000108, STEP-000231, fw-STRUCTURE-000036). The commit hook
+  still judges the commit being made by the Status now.
 - New: `catalyst migrate --keep <file>[:<n>,…]` keeps as written a line naming `.criterion` that a person means, such
   as a pattern a check must match: recorded by its text in `modules/declined.json` (`references`) and journaled, it is
   no longer listed or rewritten by `--apply` while the line is unchanged; every other path under `.criterion/` is still
