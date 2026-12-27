@@ -1789,11 +1789,16 @@ reconciliation case with `Trigger: proposal`.
   no command's grant: only deciding a case needs `cmd:reconcile`.
 - `catalyst reconcile <case> accept` writes the proposed content to the
   entity (its derived fields recomputed), journaled by the acceptor with
-  `proposal` and `proposed_by` (the proposed version's author); refused
-  when the entity's file is no longer the base, for that author (law L4),
+  `proposal` and `proposed_by` (the proposed version's author). What others
+  changed since in other parts of the entity (another field, section or
+  rule) stays: the version that lands holds both, its entry names the
+  `authors` of both, none of whom approves it, and the case's revisions
+  give its blob. Refused when a part the proposal changes has changed too,
+  naming it (revise the proposal); for the proposal's author (law L4);
   and, for a move into a gated state, until the gate's approvals of the
-  proposed version are recorded. `accept-with-edits --from <file>` writes
-  the acceptor's content instead. `propose --from <file>` revises the
+  version that would land are recorded: those of the proposed version do
+  not count for a merged one. `accept-with-edits --from <file>` writes the
+  acceptor's content instead, under the same rule for changed parts. `propose --from <file>` revises the
   proposal against the entity as it is now (a new base). Its author may
   `close` it while it is open (withdrawn). Both need the level alone, as
   proposing does, and are journaled as `catalyst propose`. `reject` writes

@@ -4,8 +4,9 @@ for review before it lands. A proposal is a reconciliation case
 the proposal was made (its base, a blob) and the proposed content, kept
 beside the case as `reconciliations/<RECON-id>.proposed`. `catalyst
 propose` opens it; `catalyst reconcile … accept` writes the proposed
-content to the entity, refused when the base has moved and for the
-proposed version's own author (law L4).
+content to the entity, merged part by part with what others changed there
+since (`part_merge`); it is refused when a part the proposal changes has
+changed too, and for the proposed version's own author (law L4).
 """
 
 from __future__ import annotations
@@ -272,12 +273,34 @@ def revise(dep: Deployment, corpus: Corpus, art: Artifact, content: str) -> tupl
     return _hash(dep, proposed), proposed, _hash(dep, target)
 
 
+def _merged(dep: Deployment, p: dict, shared: str, content: str) -> str:
+    """`content`, written against the proposal's base, with what others changed in the entity's file since (`shared`,
+    its text now). Refused when both changed one part: choosing is a person's (law L4)."""
+    from catalyst import history, part_merge
+
+    base = history.git_blob(dep)(p["base"]) if p["base"] else None
+    if base is None:
+        what = "changed"
+        why = "the version it was proposed against is not in this criterion's git, so the two cannot be compared"
+    else:
+        merged = part_merge.merge_file(dep, p["path"], base.decode("utf-8", "replace"), shared, content)
+        if not merged.contested:
+            return merged.text
+        what = f"changed in {', '.join(map(str, merged.contested))}"
+        why = "the proposal changes that too"
+    raise ProposalError(
+        f"{p['entity']} {what} since {p['case']} was proposed, and {why}: revise the proposal against the current "
+        f"text (`reconcile {p['case']} propose --from <file>`)"
+    )
+
+
 def apply(dep: Deployment, corpus: Corpus, art: Artifact, signer: dict, edited: str | None) -> tuple[Path, dict]:
     """Write an accepted proposal to its entity (or the acceptor's edited
-    content): refused when the entity's file is no longer the base, for the
-    proposed version's own author, and for a move into a gated state the
-    proposed version lacks the approvals of. Returns the entity's file and
-    the fields its journal entry adds."""
+    content), keeping what others changed in other parts since: refused when a
+    part it changes has changed too, for the proposed version's own author,
+    and for a move into a gated state the version that would land lacks the
+    approvals of. Returns the entity's file and the fields its journal entry
+    adds: `authors` when the version is merged from two."""
     from catalyst import gates
     from catalyst.edit import recompute_derived
 
@@ -288,13 +311,12 @@ def apply(dep: Deployment, corpus: Corpus, art: Artifact, signer: dict, edited: 
     proposed = dep.root / p["file"]
     if not proposed.is_file():
         raise ProposalError(f"{art.id}: its proposed content {p['file']} is missing")
-    if _hash(dep, target) != p["base"]:
-        raise ProposalError(
-            f"{p['entity']} changed since {art.id} was proposed (its file is no longer the base): revise the "
-            f"proposal against the current text (`reconcile {art.id} propose --from <file>`), or accept it "
-            "with edits"
-        )
-    content = proposed.read_text(encoding="utf-8") if edited is None else edited
+    offered = proposed.read_text(encoding="utf-8")
+    content = offered if edited is None else edited
+    current = _hash(dep, target)
+    moved = current != p["base"]
+    if moved:
+        content = _merged(dep, p, target.read_text(encoding="utf-8"), content)
     from catalyst import joshi
 
     alone = joshi.assent(dep, signer)  # law L4's single-user exception (fw-IDENTITY-000016)
@@ -304,14 +326,19 @@ def apply(dep: Deployment, corpus: Corpus, art: Artifact, signer: dict, edited: 
                 f"{signer.get('name')} wrote this proposal's version of {p['entity']}: an author never accepts "
                 "their own proposal"
             )
-        _check_gated_move(dep, corpus, p, content)
+        _check_gated_move(dep, corpus, p, content, merged=content != offered)
+    rel = journal.WC + p["path"]
+    before = gates.authors(dep, rel, current) if moved else []
     target.write_text(content, encoding="utf-8")
     recompute_derived(dep, p["entity"], target)
     extra: dict = {"proposal": art.id}
     if alone and gates._same(signer, p["author"]):
         extra[joshi.ASSENT] = True
-    if edited is None and p["author"] and _hash(dep, target) == p["proposed"]:
-        extra["proposed_by"] = p["author"]  # the version's author, for the gates: not the acceptor
+    writer = p["author"] if edited is None else str(signer.get("git_username") or signer.get("name"))
+    if edited is None and writer:
+        extra["proposed_by"] = writer  # the version's author, for the gates: not the acceptor
+    if moved and _hash(dep, target) not in (current, p["proposed"]):
+        extra["authors"] = {rel: list(dict.fromkeys(n for n in (writer, *before) if n))}  # none of them approves it
     return target, extra
 
 
@@ -326,9 +353,10 @@ def _status_of(content: str) -> str:
     return ""
 
 
-def _check_gated_move(dep: Deployment, corpus: Corpus, p: dict, content: str) -> None:
+def _check_gated_move(dep: Deployment, corpus: Corpus, p: dict, content: str, merged: bool) -> None:
     """A proposal that moves its entity into a gated state needs that gate's
-    approvals of the proposed version, its author not counting."""
+    approvals of the version that would land, its author not counting. A
+    `merged` one differs from the version proposed: nobody approved it yet."""
     from catalyst import gates
 
     if p["entity"] not in corpus.artifacts:
@@ -342,13 +370,20 @@ def _check_gated_move(dep: Deployment, corpus: Corpus, p: dict, content: str) ->
     except gates.GateError as exc:
         raise ProposalError(str(exc)) from None
     short = []
+    blob = "" if merged else p["proposed"]
     for g in entering:
         _, missing = gates.counted(
-            dep, corpus, g, p["entity"], current=(journal.WC + p["path"], p["proposed"]), wrote=p["author"]
+            dep, corpus, g, p["entity"], current=(journal.WC + p["path"], blob), wrote=p["author"]
         )
         if missing:
             short.append(f"gate {g.id} lacks {missing} of {g.approvals} approval(s) from {g.role}")
     if short:
+        if merged:
+            raise ProposalError(
+                f"{p['case']} moves {p['entity']} to {then}, and {p['entity']} changed elsewhere since: approvals of "
+                f"the proposed version do not count for the two together ({'; '.join(short)}). Revise the proposal "
+                f"against the current text (`reconcile {p['case']} propose --from <file>`), then have it approved"
+            )
         raise ProposalError(
             f"{p['case']} moves {p['entity']} to {then}: {'; '.join(short)} for the proposed version "
             f"(`catalyst approve {p['case']} --gate <gate>`)"

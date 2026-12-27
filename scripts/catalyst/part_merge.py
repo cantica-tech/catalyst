@@ -22,6 +22,7 @@ from dataclasses import dataclass
 
 from catalyst import parts
 from catalyst.corpus import FIELD_ROW_RE, ref_values
+from catalyst.deployment import Deployment
 
 BOTH = "both"  # both sides changed the part, to different values
 CITED = "cited"  # one side moved the Status, the other changed what cites the entity
@@ -41,6 +42,11 @@ class Contested:
     shared: str | None
     incoming: str | None
     why: str = BOTH
+
+    def __str__(self) -> str:
+        """The part as a message names it: `section Description`, `field Status`, `the whole file`."""
+        name = "the whole file" if self.part == parts.WHOLE else self.part.replace(":", " ", 1)
+        return f"{name} (and what cites it)" if self.why == CITED else name
 
 
 @dataclass(frozen=True)
@@ -223,6 +229,24 @@ def merge(
         if value is not None:
             texts[key] = value
     return Merged(_join([k for k in order if k in texts], texts, (b, s, i)), tuple(contested))
+
+
+def merge_file(dep: Deployment, rel: str, base: str, shared: str, incoming: str) -> Merged:
+    """`merge` for the entity file or rule document `rel` of a criterion: its type says which fields catalyst derives
+    and which hold a list. A list field the merge table declares `how: one` is one value."""
+    from catalyst import derived, merge_report, merge_table
+
+    kind = merge_report.kind_of(dep, rel)
+    if kind not in dep.etds:
+        return merge(RULES, base, shared, incoming)
+    how = {parts.key(line.part): line.how for line in merge_table.table(dep) if line.type == kind}
+    lists = [
+        f.name
+        for f in dep.etds[kind].fields
+        if f.kind.endswith("-list") and how.get(parts.key(parts.FIELD + f.name)) != merge_table.ONE
+    ]
+    computed = [name for (target, name) in derived.sources(dep) if target == kind]
+    return merge(ENTITY, base, shared, incoming, lists=lists, derived=computed)
 
 
 def _join(order: list[str], texts: dict[str, str], versions: tuple[_Version, _Version, _Version]) -> str:

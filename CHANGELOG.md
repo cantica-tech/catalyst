@@ -6,6 +6,13 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.141.0 — unreleased
+
+- Changed: `catalyst reconcile <case> accept` takes a proposal whose entity changed since, when the parts the proposal
+  changes did not: what others changed elsewhere stays, and the entry names the authors of both versions. A part both
+  changed is refused by name; `accept-with-edits` follows the same rule. Approvals of the proposed version do not count
+  for a merged one (REQ-000146, FR-000629, STEP-000234). It refused whenever the file had changed.
+
 ## 0.140.0 — 2026-12-26
 
 - Fixed: `catalyst init` journals every file it installs, the install ledger aside, so `catalyst check` reports a hand

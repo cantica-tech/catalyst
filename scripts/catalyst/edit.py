@@ -877,8 +877,9 @@ def reconcile(
     applying an accepted version stays the human's (or the agent's, on the
     human's word) ordinary, journaled work. On a proposal (design 26)
     `accept` writes the proposed content to the entity (`accept-with-edits`
-    writes `content`), `propose` with `content` revises it, and its author
-    may `close` it while it is open (withdrawn)."""
+    writes `content`), keeping what others changed in its other parts since;
+    `propose` with `content` revises it, and its author may `close` it while
+    it is open (withdrawn)."""
     from catalyst import proposals
 
     if verb not in RECON_VERBS:
@@ -940,9 +941,11 @@ def reconcile(
                     raise EditError("`accept-with-edits` on a proposal needs the content it accepts (--from)")
                 target, extra = proposals.apply(dep, corpus, art, signer, content)
                 files, targets = [art.file, target], [_clean_ref(art.get("Entity"))]
-                if content is not None:
+                if content is not None or "authors" in extra:  # what landed is not the version proposed
                     blob = journal.git(dep.root, "hash-object", "--", target.relative_to(dep.root).as_posix())
-                    body = _append_revision(body, who, "Accepted with edits", blob)
+                    note = "Accepted with edits" if content is not None else "Accepted"
+                    note += ", with what changed elsewhere since it was proposed" if "authors" in extra else ""
+                    body = _append_revision(body, who, note, blob)
             new = RESOLVING[verb]
             today = datetime.date.today().isoformat()
             body = set_or_add_field(set_or_add_field(body, "Resolved", today), "Resolver", f"{who} ({role})")
