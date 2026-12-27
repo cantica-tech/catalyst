@@ -287,7 +287,7 @@ def test_copilot_gets_one_slash_command_at_user_level(home, tmp_path, monkeypatc
 
 def test_copilots_slash_command_asks_the_server_and_allows_no_tool():
     _, front, body = agents.COPILOT_SKILL.split("---\n", 2)
-    fields = dict(line.split(": ", 1) for line in front.splitlines())
+    fields = {key: value for key, _, value in (line.partition(": ") for line in front.splitlines())}
     assert fields.keys() == {"name", "description", "disable-model-invocation"}  # no `allowed-tools`
     assert fields["name"] == "catalyst" and len(fields["description"]) <= 1024
     assert body.count("$ARGUMENTS") == 1
