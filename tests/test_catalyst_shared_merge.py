@@ -103,7 +103,12 @@ def test_the_shared_version_taken_closes_the_matter(pair):
     assert not load_corpus(load(pair["bob"])).by_prefix.get("RECON")
 
 
-def test_a_dispute_opens_one_case_holding_both_and_the_rest_lands(pair):
+@pytest.mark.parametrize("clock", ["running", "stopped"])
+def test_a_dispute_opens_one_case_holding_both_and_the_rest_lands(pair, monkeypatch, clock):
+    """Also when everything is journaled within one second, as on a fast machine: the journal still reads in order."""
+    if clock == "stopped":
+        at = j.now()
+        monkeypatch.setattr(j, "now", lambda: at)
     _rewrite(load(pair["ada"]), "Second.", "By Ada.", "ada")
     _rewrite(load(pair["bob"]), "Second.", "By Bob.", "bob")
     _rewrite(load(pair["bob"]), "| Open |", "| Done |", "bob")

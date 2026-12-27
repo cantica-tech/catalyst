@@ -279,8 +279,9 @@ def read(dep: Deployment) -> list[tuple[str, dict | None, str]]:
     order is kept, and the next entry is the earliest one ready — each of its
     files starts from that file's state so far (`before` = the last `after`)
     or, for a file not seen yet, from a state no pending entry produces. When
-    none is ready (merged concurrent work), the earliest of all. Timestamps
-    only break ties, so a skewed clock cannot reorder a chain."""
+    none is ready (merged concurrent work), the earliest of all, after the
+    source that produces the state it waits for. Timestamps only break ties,
+    so a skewed clock cannot reorder a chain."""
     queues = [_source(dep, rel) for rel in sources(dep)]
     if len(queues) == 1:
         return queues[0]
@@ -311,6 +312,23 @@ def read(dep: Deployment) -> list[tuple[str, dict | None, str]]:
             own[path] = after
         return out
 
+    def providers(s: int) -> set[int]:
+        """The other sources that will produce a state the next entry of source `s` waits for. A state the entry
+        produces itself (a file it recorded unchanged) is not waited for from a source producing it later, unless the
+        file was seen in another state: then it took in that source's version."""
+        when, _, own = keyed[s][heads[s]]
+        needs, made = unmet(own), {(p, a) for p, _, a in own}
+        return {
+            k
+            for k, rows in enumerate(keyed)
+            if k != s
+            and any(
+                (p, a) in needs and ((p, a) not in made or p in state or t[0] <= when[0])
+                for t, _, ch in rows[heads[k] :]
+                for p, _, a in ch
+            )
+        }
+
     while True:
         ready, waiting = [], []
         for i, rows in enumerate(keyed):
@@ -320,28 +338,25 @@ def read(dep: Deployment) -> list[tuple[str, dict | None, str]]:
         if not ready and not waiting:
             return merged
         first = min(ready + waiting)
-        if first in ready or not ready:
+        if first in ready:
+            _, i = first
+        elif not ready:
+            # Every next entry waits: concurrent work, and what was made of it. The earliest goes first, unless what it
+            # waits for comes from another source (a merge's entry, written in the same second as the edit it took in,
+            # or by a slower clock): that one goes before it. Two that wait for each other (one restores an old content)
+            # are no cause of one another: time decides.
+            seen = {first[1]}
+            while helping := [w for w in waiting if w[1] in providers(first[1]) - seen and not providers(w[1]) & seen]:
+                first = min(helping)
+                seen.add(first[1])
             _, i = first
         else:
             # The earliest entry waits. Another source overtakes it only if that source will produce the state it
             # waits for (causality beats clocks); if only its own later entries do (an old journal out of causal
-            # order), it takes its turn in time, and an unrelated source's later entries stay after it. A state the
-            # entry produces itself (a file it recorded unchanged) is not waited for from a source producing it later.
-            s = first[1]
-            when, _, own = keyed[s][heads[s]]
-            needs, made = unmet(own), {(p, a) for p, _, a in own}
-            providers = {
-                k
-                for k, rows in enumerate(keyed)
-                if k != s
-                and any(
-                    (p, a) in needs and ((p, a) not in made or t[0] <= when[0])
-                    for t, _, ch in rows[heads[k] :]
-                    for p, _, a in ch
-                )
-            }
-            helping = [r for r in ready if r[1] in providers]
-            _, i = min(helping) if helping else (min(ready) if providers else first)
+            # order), it takes its turn in time, and an unrelated source's later entries stay after it.
+            sources_of = providers(first[1])
+            helping = [r for r in ready if r[1] in sources_of]
+            _, i = min(helping) if helping else (min(ready) if sources_of else first)
         _, row, changes = keyed[i][heads[i]]
         heads[i] += 1
         for path, _, after in changes:

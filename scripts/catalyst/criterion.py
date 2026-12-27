@@ -977,7 +977,7 @@ def push(
     if met.planned:  # git notes the size it checked out: with other line endings, the same text would look modified
         run(wc, "add", "-u")
     changes = regenerate(fresh, load_corpus(fresh))
-    regenerated = [str(c.path.relative_to(wc)) for c in changes]
+    regenerated = [c.path.relative_to(wc).as_posix() for c in changes]
     # Files the rebase merged (by union, or a clean three-way merge of both
     # sides' edits) match neither side's journaled version: record their
     # merged state, with the regeneration.

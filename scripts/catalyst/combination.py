@@ -171,19 +171,22 @@ class Combination:
                 found.add(Problem(WARNING, LEADS, entity, (rule,), said))
         return sorted(found, key=lambda p: (p.level != ERROR, p.entity, p.code, p.message))
 
-    def _version(self, side: Overlay, path: str) -> bytes | None:
-        if path in side:
-            return side[path]
-        file = self.dep.root / path
-        return file.read_bytes() if file.is_file() else None
+    def _version(self, side: Overlay, path: str) -> str:
+        """The object id of a file on one side, as git stores it and the journal records it: a checkout on Windows
+        holds other line endings."""
+        from catalyst import journal, serve
 
-    def _sides(self, problem: Problem) -> tuple[tuple[str, bytes], tuple[str, bytes]]:
+        if path in side:
+            return serve.blob_sha(side[path] or b"")
+        return journal.current_hashes(self.dep.root, [path])[path] or serve.blob_sha(b"")
+
+    def _sides(self, problem: Problem) -> tuple[tuple[str, str], tuple[str, str]]:
         """The file each side brought to the problem, with its version there: the others', then ours."""
         paths = [self._files.get(i, i) for i in (problem.entity, *problem.about)]
         # a file the merge without us lacks, or holds otherwise, is one we changed
         us = next((p for p in paths if p in self.theirs), paths[0])
         them = next((p for p in paths if p in self.ours and p != us), next((p for p in paths if p != us), us))
-        return (them, self._version(self.theirs, them) or b""), (us, self._version(self.ours, us) or b"")
+        return (them, self._version(self.theirs, them)), (us, self._version(self.ours, us))
 
     def open_cases(
         self, signer: dict, who: str, write: Callable[[str, dict[str, str]], None], held: bool = True
@@ -212,14 +215,14 @@ class Combination:
     def case(self, corpus: Corpus, problem: Problem, signer: dict, who: str) -> tuple[str, dict[str, str]]:
         """The case that names both changes: its ID and the files to write; none to write when an open one names the
         same entities already. `who` did our side's work."""
-        from catalyst import gates, journal, proposals, serve
+        from catalyst import gates, journal, proposals
 
         named = " and ".join([problem.entity, *problem.about])
         case = proposals.open_about(corpus, named)
         if case is not None:
             return case.id, {}
         (there, theirs), (here, ours) = self._sides(problem)
-        shas = serve.blob_sha(theirs), serve.blob_sha(ours)
+        shas = theirs, ours
         others = ", ".join(gates.authors(self.dep, journal.WC + there, shas[0])) or "the shared branch"
         why = (
             f"Two changes landed that are each fine alone and wrong together: `{there}`, by {others}, and `{here}`, by "

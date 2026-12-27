@@ -213,6 +213,20 @@ def test_the_shared_branch_taken_in_opens_the_case(repo, machines):  # noqa: F81
 # --- the check itself
 
 
+def test_the_case_names_the_author_where_git_checks_out_other_line_endings(pair, monkeypatch):
+    """Windows: the file on disk holds CRLF, git and the journal the LF version, whose author the case names."""
+    for name, value in {"COUNT": "1", "KEY_0": "core.autocrlf", "VALUE_0": "true"}.items():
+        monkeypatch.setenv(f"GIT_CONFIG_{name}", value)
+    _retires(pair["ada"], "ada")
+    made = _adds(pair["bob"], "bob")
+    _land(pair, "ada")
+    _land(pair, "bob")
+    (case,) = _cases(pair["bob"])
+    assert b"\r\n" in (load(pair["bob"]).root / RULES).read_bytes()
+    assert "by ada" in case.get("Baseline").lower() and "the shared branch" not in case.get("Baseline")
+    _names_both(pair["bob"], made)
+
+
 def test_the_criterion_is_only_read(tmp_path):
     """A side is a copy: what differs there is never written through to the criterion's own files."""
     dep = load(make_project(tmp_path))

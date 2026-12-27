@@ -235,7 +235,7 @@ def run(dep: Deployment) -> Report:
             report.errors.append(f"analysis: {art.id}: {problem}")
     for c in regenerate(dep, corpus, write=False):
         report.warnings.append(
-            f"index: .criterion/{c.path.relative_to(dep.root)} is out of date (`catalyst index regen`)"
+            f"index: .criterion/{c.path.relative_to(dep.root).as_posix()} is out of date (`catalyst index regen`)"
         )
     report.errors += [f"integrity: {p}" for p in merge_integrity(dep)]
     from catalyst import modules
