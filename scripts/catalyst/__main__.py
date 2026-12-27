@@ -2638,6 +2638,13 @@ def _answers(args) -> dict[str, str]:
     return {**dict.fromkeys(taken, SHARED), **dict.fromkeys(disputed, DISPUTED)}
 
 
+def _wrong_together(found: list[dict]) -> None:
+    """Say what is wrong only since this work met the others' (FR-000630), and which case names it."""
+    for one in found:
+        case = f"{one['case']} names both changes" if one["case"] else one.get("why") or "no case"
+        print(f"fine alone, wrong together with work published meanwhile: {one['problem']} ({case})")
+
+
 def _asking(args, act, undone: str = "nothing was published"):
     """`act` (a push or a pull), given the answers, asking about each part both sides changed (law L4: the person's to say): on a
     terminal one by one; anywhere else they are printed for the user, nothing is done, and this returns None."""
@@ -2951,6 +2958,7 @@ def cmd_criterion(args) -> int:
             return NEEDS_ASSENT
         for case in res.cases:
             print(f"{case} holds the versions you dispute: the shared one stands until it is decided")
+        _wrong_together(res.together)
         if res.commits == 0:
             print("nothing to push: the working copy matches the shared branch")
             return 0
@@ -3094,6 +3102,7 @@ def cmd_share(args) -> int:
     if not args.json:
         for case in res.get("cases") or ():
             print(f"{case} holds the versions you dispute: the shared one stands until it is decided")
+        _wrong_together(res.get("together") or [])
     if args.json:
         print(json.dumps(res, indent=2))
     elif not res["commits"]:

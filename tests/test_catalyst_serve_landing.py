@@ -21,7 +21,9 @@ from test_catalyst_serve import _app, _edit, machines, server  # noqa: F401 (the
 
 
 def _git(cwd: Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(
+        ["git", "-C", str(cwd), *args], check=True, capture_output=True, encoding="utf-8"
+    ).stdout.strip()
 
 
 @pytest.fixture
@@ -74,7 +76,7 @@ def _push(who: str, message: str) -> None:
 
 def _on_branch(bare: Path, path: str) -> str | None:
     done = subprocess.run(
-        ["git", "-C", str(bare), "show", f"criterion:{path}"], capture_output=True, text=True, check=False
+        ["git", "-C", str(bare), "show", f"criterion:{path}"], capture_output=True, encoding="utf-8", check=False
     )
     return done.stdout if done.returncode == 0 else None
 

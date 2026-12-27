@@ -13,6 +13,11 @@ messages.
   `1`), and names the one that converts it. `catalyst migrate --apply` now does so without `--sections`, still accepted;
   so does a `catalyst sync apply` run by this release. The launcher and `catalyst mcp` still find such a project and
   hand it to its own catalyst, so one not synced yet works as before.
+- Added: work that is fine alone and wrong together opens a case. When one person retires a rule while another adds
+  work that leads to it, no file is changed twice, and nobody was told. A push through git, a push to a server and the
+  shared branch a server takes in now look for a problem that neither side had alone: both changes land, a `RECON-`
+  case names them, and `share push --json` lists them (`together`) (REQ-000146, FR-000630, STEP-000238). Two pull
+  requests open at the same time are not compared.
 - Changed: a criterion shared through a server merges by the same parts as through git. `share pull`, and a `share push`
   that finds files moved, merge each entity and rule document both sides changed, and ask about a part both changed
   (`--take-shared`, `--dispute`, exit `3`). A landing lands what nobody else changed; for a part the shared branch

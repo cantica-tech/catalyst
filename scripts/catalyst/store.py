@@ -237,6 +237,7 @@ class GitShare:
             "pull_request_note": res.pr_note,
             "regenerated": res.regenerated,
             "cases": res.cases,
+            "together": res.together,
         }
 
 

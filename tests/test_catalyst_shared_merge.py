@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 from pathlib import Path
@@ -170,6 +171,17 @@ def test_two_new_titles_are_one_question_and_one_file(pair):
     assert [p.name for p in (load(pair["bob"]).root / "items").glob("ITEM-*.md")] == ["ITEM-000001-named-by-ada.md"]
 
 
+def _squash(world, branch: str) -> None:  # noqa: F811
+    """What a host does when a pull request is merged as one new commit."""
+    clone = world["tmp"] / "squash"
+    shared.subprocess.run(["git", "clone", "-q", "-b", "criterion", str(world["remote"]), str(clone)], check=True)
+    for key, value in (("user.name", "GitHub"), ("user.email", "gh@example.com")):
+        shared.git(clone, "config", key, value)
+    shared.git(clone, "merge", "-q", "--squash", f"origin/{branch}")
+    shared.git(clone, "commit", "-q", "-m", "squashed")
+    shared.git(clone, "push", "-q", "origin", "criterion")
+
+
 @pytest.mark.parametrize("ada_too", [False, True])
 def test_work_shared_as_another_commit_is_not_the_other_side_of_a_conflict(pair, ada_too):
     """A pull request squashed when merged: the shared branch holds Bob's own first version, not a rival one, even
@@ -178,13 +190,7 @@ def test_work_shared_as_another_commit_is_not_the_other_side_of_a_conflict(pair,
     root = load(pair["bob"]).root
     dep = load(pair["bob"])
     first = cr.push(dep, load_corpus(dep).user("bob"), "first", open_pr=False, checker=_errors)
-    clone = pair["tmp"] / "squash"
-    shared.subprocess.run(["git", "clone", "-q", "-b", "criterion", str(pair["remote"]), str(clone)], check=True)
-    for key, value in (("user.name", "GitHub"), ("user.email", "gh@example.com")):
-        shared.git(clone, "config", key, value)
-    shared.git(clone, "merge", "-q", "--squash", f"origin/{first.branch}")
-    shared.git(clone, "commit", "-q", "-m", "squashed")
-    shared.git(clone, "push", "-q", "origin", "criterion")
+    _squash(pair, first.branch)
     if ada_too:
         cr.sync(load(pair["ada"]))
         _rewrite(load(pair["ada"]), "| Open |", "| Done |", "ada")
@@ -206,6 +212,30 @@ def test_windows_line_endings_are_no_change_of_ours(pair):
     _land(pair, "bob")
     assert "| Done |" in _text(pair) and "Bob's first." in _text(pair)
     assert shared.git(dep.root, "status", "--porcelain") == ""
+
+
+def test_a_checkout_with_windows_line_endings_is_left_clean(pair, monkeypatch):
+    """git stores LF and checks out CRLF (`core.autocrlf`): a merged file written with LF has another size than the one
+    git noted, which it calls modified without looking further, unless it is told of it."""
+    for name, value in {"COUNT": "1", "KEY_0": "core.autocrlf", "VALUE_0": "true"}.items():
+        monkeypatch.setenv(f"GIT_CONFIG_{name}", value)
+    dep = load(pair["bob"])
+    root = dep.root
+    _rewrite(dep, "Second.", "Bob's first.", "bob", newline="\r\n")
+    first = cr.push(dep, load_corpus(dep).user("bob"), "first", open_pr=False, checker=_errors)
+    _squash(pair, first.branch)
+    _rewrite(dep, "Bob's first.", "Bob's second.", "bob", newline="\r\n")
+    real = cr._rebase
+
+    def rebase_a_while_ago(*args):
+        """git compares the content after all when a file is as recent as its note of it."""
+        real(*args)
+        os.utime(root / ITEM, (1_700_000_000, 1_700_000_000))
+        shared.git(root, "update-index", "-q", "--refresh")
+
+    monkeypatch.setattr(cr, "_rebase", rebase_a_while_ago)
+    _land(pair, "bob")
+    assert "Bob's second." in _text(pair) and shared.git(root, "status", "--porcelain") == ""
 
 
 def test_several_commits_meet_the_shared_version_once(pair):

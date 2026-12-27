@@ -835,8 +835,16 @@ class Server(Reads):
 
     # the one write
     def push(
-        self, userid: str | dict, base: int, changes: list[dict], blobs: dict[str, bytes], message: str = ""
+        self,
+        userid: str | dict,
+        base: int,
+        changes: list[dict],
+        blobs: dict[str, bytes],
+        message: str = "",
+        parted: int | None = None,
     ) -> dict:
+        """Accept a batch, whole or not at all. `parted` is the last batch its author had when the work began (by
+        default `base`, the last one they have): what others published since met it only here."""
         with self._write, self._conn() as c:
             c.execute("BEGIN IMMEDIATE")
             try:
@@ -847,7 +855,80 @@ class Server(Reads):
             c.execute("COMMIT")
         with self.changed:
             self.changed.notify_all()
+        out["together"] = self._together(out["seq"], base if parted is None else parted)
         return out
+
+    def _together(self, seq: int, parted: int) -> list[dict]:
+        """What is wrong now that neither batch `seq` nor what others published since `parted` had alone: a case for
+        each, in a batch of the server's own (FR-000630). The batch is accepted already: nothing here refuses it."""
+        with self._conn() as c:
+            who = c.execute("SELECT userid FROM batches WHERE seq = ?", (seq,)).fetchone()[0]
+            others = c.execute(
+                "SELECT ch.path, ch.before, ch.after FROM changes ch JOIN batches b ON b.seq = ch.seq "
+                "WHERE ch.seq > ? AND ch.seq < ? AND b.userid != ? ORDER BY ch.seq",
+                (parted, seq, who),
+            ).fetchall()
+            batch = c.execute("SELECT path, before, after FROM changes WHERE seq = ?", (seq,)).fetchall()
+        if not parted or not others:
+            return []  # nothing met
+        moved: dict[str, list] = {}
+        for path, before, after in others:
+            moved.setdefault(path, [before, after])[1] = after
+        try:  # taken back from the current files, which a later batch may have changed already
+            theirs = self._taken_back({p: [before, after] for p, before, after in batch})
+            return self.combined(theirs, self._taken_back(moved), who)
+        except ServeError:
+            return []  # no criterion to read here yet
+
+    def _bytes(self, sha: str | None) -> bytes | None:
+        return b"" if sha in EMPTY else self.blob(sha) if sha else None
+
+    def _taken_back(self, moved: dict[str, list]) -> dict[str, bytes | None]:
+        """The current files without the changes `moved` (each path's blob before and after them). In a file changed
+        by others too, only the parts nobody touched since go back."""
+        from catalyst import part_merge
+
+        _, dep, _ = self.loaded()
+        out: dict[str, bytes | None] = {}
+        for path, (before, after) in moved.items():
+            if not path.endswith(".md"):
+                continue
+            file = dep.root / path
+            current = file.read_bytes() if file.is_file() else None
+            was, then = self._bytes(before), self._bytes(after)
+            if current == then:
+                out[path] = was
+            elif None not in (was, then, current):
+                texts = [(b or b"").decode("utf-8", "replace") for b in (then, current, was)]
+                out[path] = part_merge.merge_file(dep, path, *texts).text.encode("utf-8")
+        return out
+
+    def combined(self, theirs: dict[str, bytes | None], ours: dict[str, bytes | None], userid: str) -> list[dict]:
+        """Open a case for each problem the current files have that neither side has alone (`combination`), `userid`
+        having done our side's work."""
+        from catalyst.combination import Combination
+
+        try:
+            _, dep, corpus = self.loaded()
+            met = Combination(dep, theirs, ours)
+            if not met.problems:
+                return []
+            who = str((corpus.user(userid) or {}).get("name") or userid)
+
+            def write(case: str, files: dict[str, str]) -> None:
+                self.own_batch(
+                    lambda _held: {p: text.encode("utf-8") for p, text in files.items()},
+                    command="catalyst serve",
+                    action="create",
+                    artifact=case,
+                    intent="Name two changes that are each fine alone and wrong together",
+                )
+                self.loaded()  # the next case is numbered after this one
+
+            return met.open_cases(self.own_actor() or {}, who, write, held=False)
+        except (ServeError, OSError, ValueError) as exc:
+            print(f"catalyst serve: the combination was not checked: {exc}", file=sys.stderr)
+            return []
 
     def _apply(
         self, c, userid: str | dict, base: int, changes: list[dict], blobs: dict[str, bytes], message: str
@@ -1514,7 +1595,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self._send(200, {"missing": self.app.missing([str(s) for s in body.get("shas", [])])})
                 blobs = {str(k): base64.b64decode(v) for k, v in (body.get("blobs") or {}).items()}
                 res = self.app.push(
-                    userid, int(body.get("base") or 0), body.get("changes") or [], blobs, str(body.get("message") or "")
+                    userid,
+                    int(body.get("base") or 0),
+                    body.get("changes") or [],
+                    blobs,
+                    str(body.get("message") or ""),
+                    int(body["parted"]) if body.get("parted") is not None else None,
                 )
                 return self._send(200, res)
             raise ServeError(404, f"no such endpoint: {method} {url.path}")
@@ -1825,10 +1911,13 @@ class ServeShare:
         return state_dir(self.root) / "serve.json"
 
     def base(self) -> dict:
+        """The server's files as this copy last had them, at batch `seq`; `parted`, the batch before others' work was
+        pulled into work not published yet, when there is some."""
         try:
             data = json.loads(self._state_file().read_text(encoding="utf-8"))
             if data.get("url") == _norm(self.url):
-                return {"seq": int(data.get("seq", 0)), "files": dict(data.get("files") or {})}
+                kept = {"parted": int(data["parted"])} if data.get("parted") is not None else {}
+                return {"seq": int(data.get("seq", 0)), "files": dict(data.get("files") or {}), **kept}
         except (OSError, ValueError, AttributeError):
             pass
         return {"seq": 0, "files": {}}
@@ -1908,6 +1997,7 @@ class ServeShare:
                 "/push",
                 {
                     "base": self.base()["seq"],
+                    "parted": self.base().get("parted", self.base()["seq"]),
                     "message": message,
                     "changes": changes,
                     "blobs": {k: base64.b64encode(v).decode() for k, v in blobs.items()},
@@ -1932,11 +2022,12 @@ class ServeShare:
                 base["files"].pop(c["path"], None)
             else:
                 base["files"][c["path"]] = c["after"]
+        base.pop("parted", None)  # published: what comes next is made with all this copy holds
         if res["previous"] == base["seq"]:
             base["seq"] = res["seq"]  # nothing of anyone else's in between
         self._save(base)
         done = {"branch": None, "commits": res["files"], "pull_request": None, "regenerated": [], "seq": res["seq"]}
-        return {**done, "cases": self.cases}
+        return {**done, "cases": self.cases, "together": res.get("together") or []}
 
     def pull(self, signer: Callable[[], dict] | None = None, answers: Mapping[str, str] | None = None) -> str:
         """Bring what the server holds. An entity or a rule document changed on both sides is merged part by part
@@ -1947,7 +2038,7 @@ class ServeShare:
         from catalyst import journal
         from catalyst.store import ShareError, UnansweredError
 
-        client, base = self.client(), self.base()
+        client, base, started = self.client(), self.base(), self.base()
         data = client.call("GET", f"/changes?since={base['seq']}")
         incoming = {safe_path(p): sha for p, sha in data["files"].items()}
         local = tracked(self.root) if incoming else {}
@@ -2021,6 +2112,12 @@ class ServeShare:
                 base["files"].pop(p, None)
             else:
                 base["files"][p] = sha
+        if incoming:
+            mine = {p for p in {*started["files"], *local} if local.get(p) != started["files"].get(p)}
+            if any(p not in incoming or local.get(p) != incoming[p] for p in mine):
+                base.setdefault("parted", base["seq"])  # work not published yet, begun before this
+            else:
+                base.pop("parted", None)
         base["seq"] = int(data["seq"])
         self._save(base)
         if who is not None:

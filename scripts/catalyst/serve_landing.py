@@ -459,7 +459,26 @@ class Lander:
             c.execute("COMMIT")
         with self.app.changed:
             self.app.changed.notify_all()
+        self._together(rows, theirs, skip)
         return seq
+
+    def _together(self, rows: list[tuple], theirs: dict, pending: set[str]) -> None:
+        """Open a case for what is wrong only since the shared branch's work (`rows`, just taken in) met the batches
+        that wait to land (the files `pending`): neither had it alone (FR-000630)."""
+
+        def there(path: str) -> bytes | None:
+            return git(self.ws, "cat-file", "blob", theirs[path][1]) if path in theirs else None
+
+        waiting = {p: there(p) for p in pending if p.endswith(".md")}
+        if not waiting:
+            return
+        with self.app._conn() as c:
+            one = (
+                "SELECT b.userid FROM held h JOIN batches b ON b.seq = h.seq LEFT JOIN landings l ON l.id = h.landing "
+            )
+            open_ = "WHERE h.landing IS NULL OR (h.landing > 0 AND l.state IN (?, ?, ?, ?, ?)) ORDER BY h.seq DESC"
+            who = c.execute(one + open_, PENDING).fetchone()
+        self.app.combined(waiting, self.app._taken_back({p: [b, a] for p, b, a in rows}), who[0] if who else "")
 
     # 2. held batches, matched and grouped
     def _held(self) -> list[Batch]:

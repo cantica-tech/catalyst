@@ -2268,7 +2268,8 @@ remote, or a project file naming its repository, uses `git`, any other
   pushed but no pull request could be opened, it says so and why. A
   part both sides changed is asked about, and answered with `--take-shared
   <code>` or `--dispute <code>` (`criterion push`, step 3); `--json` lists
-  the cases opened (`cases`). Through a server, a push that finds files
+  the cases opened (`cases`), and what is wrong only since this work met
+  the others' (`together`, `criterion push`, step 4). Through a server, a push that finds files
   moved pulls first, on the same terms; a dispute needs a `propose` or
   `full` reconciliation level, which the server checks.
 - `create <url> [--branch <name>] [--protect] [--yes]`: publish a local-only
@@ -2305,6 +2306,12 @@ other people's shards, and stops with no file changed when a file it would
 overwrite changed here too: a human settles it (a `RECON-` case), and the
 journal records the versions that met. The server also refuses an entry that
 records a role its signer does not hold (`role_ids`, REQ-000145).
+
+Once a push is accepted, the server looks for work that is fine alone and
+wrong together (`criterion push`, step 4): the push against what others
+published since its author last had everything. Errors count too, since the
+push stands. The case is the server's own, signed by whoever opened its
+membership ledger; without one the push says that no case could be opened.
 
 ### `catalyst serve [--db <file>] [--host <addr>] [--port <n>]`
 
@@ -2655,6 +2662,15 @@ order:
    whose version a merged file holds; none of them can approve it at a gate.
    Its `versions` name the three versions of each file both sides changed,
    and `contested` each part asked about, with `shared` or its case.
+
+   Then looks for work that is fine alone and wrong together: a problem of
+   the chain that the merged criterion has, and that neither the shared
+   branch nor this work had alone. A rule one side retired while the other
+   added work that leads to it, through what that work is grounded on, always
+   counts. Both changes land; a `RECON-` case names them, or the push says
+   why none could be opened. An error is not landed: the next step refuses
+   it. Two pull requests open at the same time are not compared: the push of
+   either sees only what is merged already.
 5. Runs `catalyst check`, then `integrity` against the shared branch
    (nothing it records may be missing). Either failing pushes nothing.
 6. With no commit ahead of the shared branch, prints `nothing to push`

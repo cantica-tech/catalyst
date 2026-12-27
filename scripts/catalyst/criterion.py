@@ -670,6 +670,7 @@ class PushResult:
     pr_note: str | None = None  # why no pull request was opened, when one was asked for
     direct: bool = False  # landed straight on the shared branch (gate i): `branch` is the shared branch
     cases: list[str] = field(default_factory=list)  # the `RECON-` cases that hold what this push disputes
+    together: list[dict] = field(default_factory=list)  # what is wrong only with the others' work (`combination`)
 
 
 def _topic(user: str) -> str:
@@ -727,6 +728,54 @@ def _blob(wc: Path, sha: str) -> bytes:
     return subprocess.run(["git", "-C", str(wc), "cat-file", "blob", sha], capture_output=True, check=True).stdout
 
 
+def _changed(wc: Path, start: str, rev: str) -> shared_merge.Changes:
+    """The files that differ between two commits: each one's blob at `start` and at `rev`."""
+    fields = run(wc, "diff", "--raw", "-z", "--no-renames", "--no-abbrev", start, rev).stdout.split("\0")
+    rows = zip(fields[::2], fields[1::2], strict=False)  # `:<mode> <mode> <blob> <blob> <status>`, then the path
+    return {path: (_named(row.split()[2]), _named(row.split()[3])) for row, path in rows}
+
+
+def _together(dep: Deployment, mine: str, theirs: str, signer: dict) -> list[dict]:
+    """What is wrong in the rebased criterion that neither the shared branch (`theirs`) nor this work before it
+    (`mine`) had alone: a case for each, journaled (FR-000630)."""
+    from catalyst import journal
+    from catalyst.combination import Combination
+    from catalyst.serve import read_blobs
+
+    wc = dep.root
+    start = run(wc, "merge-base", mine, theirs, check=False).stdout.strip()
+    if not start:
+        return []
+    apart = _changed(wc, theirs, mine)  # path -> its blob there, and here
+    apart = {p: v for p, v in apart.items() if not _journal_source(p) and not p.startswith(journal.SHARDS)}
+    blobs = read_blobs(wc, sorted({sha for v in apart.values() for sha in v if sha}))
+
+    def alone(changed: shared_merge.Changes, at: int) -> dict[str, bytes | None]:
+        return {p: blobs[sha] if (sha := apart[p][at]) else None for p in changed if p in apart}
+
+    user = str(signer.get("git_username") or signer.get("name"))
+
+    def write(case: str, files: dict[str, str]) -> None:
+        for name, text in files.items():
+            (wc / name).write_bytes(text.encode("utf-8"))
+        journal.append(
+            dep,
+            journal.AppendRequest(
+                command="catalyst criterion push",
+                action="create",
+                artifact=case,
+                targets=[],
+                intent=["Name two changes that are each fine alone and wrong together"],
+                files=[str(wc / name) for name in files],
+                actor=user,
+                allow_unchanged=True,
+            ),
+        )
+
+    met = Combination(dep, alone(_changed(wc, start, mine), 0), alone(_changed(wc, start, theirs), 1))
+    return met.open_cases(signer, str(signer.get("name") or user), write)
+
+
 def _both_sides(wc: Path, mine: str, theirs: str) -> tuple[shared_merge.Versions, dict[str, set[str]]]:
     """The files both commits changed since they parted: each one's blobs there, at `theirs` (the shared side) and at
     `mine`. A side without the file has None. An entity either side renamed is one file, under the name it will have;
@@ -738,12 +787,7 @@ def _both_sides(wc: Path, mine: str, theirs: str) -> tuple[shared_merge.Versions
     if not start:
         return {}, {}
 
-    def changed(rev: str) -> shared_merge.Changes:
-        fields = run(wc, "diff", "--raw", "-z", "--no-renames", "--no-abbrev", start, rev).stdout.split("\0")
-        rows = zip(fields[::2], fields[1::2], strict=False)  # `:<mode> <mode> <blob> <blob> <status>`, then the path
-        return {path: (_named(row.split()[2]), _named(row.split()[3])) for row, path in rows}
-
-    ours, shared = changed(mine), changed(theirs)
+    ours, shared = _changed(wc, start, mine), _changed(wc, start, theirs)
     found = {path: (before, shared[path][1], after) for path, (before, after) in ours.items() if path in shared}
     other_names = shared_merge.follow_renames(ours, shared, found, lambda sha: _blob(wc, sha))
     for path, (base, there, here) in found.items():
@@ -930,11 +974,14 @@ def push(
     from catalyst import journal
 
     cases = met.write(fresh, signer, "catalyst criterion push")
+    if met.planned:  # git notes the size it checked out: with other line endings, the same text would look modified
+        run(wc, "add", "-u")
     changes = regenerate(fresh, load_corpus(fresh))
     regenerated = [str(c.path.relative_to(wc)) for c in changes]
     # Files the rebase merged (by union, or a clean three-way merge of both
     # sides' edits) match neither side's journaled version: record their
     # merged state, with the regeneration.
+    together = _together(fresh, pre_rebase, base, signer) if has_base and pre_rebase else []
     rebased = set(out(wc, "diff", "--name-only", pre_rebase, "HEAD").splitlines()) if pre_rebase else set()
     rebased |= met.names
     merged = [
@@ -970,6 +1017,11 @@ def push(
         )
         run(wc, "add", "-A")
         run(wc, *_ident(wc, user), "commit", "-q", "-m", "Regenerate indexes after rebase")
+    else:
+        if any(t["case"] for t in together):
+            run(wc, "add", "-A")
+        if run(wc, "diff", "--cached", "--quiet", check=False).returncode:
+            run(wc, *_ident(wc, user), "commit", "-q", "-m", "Record what the merge wrote")
     report = (checker or _check)(fresh)
     if report:
         raise CriterionError("catalyst check fails on the rebased work — nothing was pushed:\n" + report)
@@ -989,7 +1041,7 @@ def push(
         return PushResult(topic, 0, None, regenerated)
     if direct:
         res = _land_directly(dep, branch, base if has_base else None, topic, remote_topic, commits, regenerated)
-        res.cases = list(cases.values())
+        res.cases, res.together = list(cases.values()), together
         return res
     # An explicit lease: the remote branch must still be what we built on.
     run(
@@ -1014,7 +1066,7 @@ def push(
             chosen, note = None, str(exc)
         if chosen is not None:
             pr, note = open_pull_request(wc, branch, topic, message, chosen)
-    return PushResult(topic, commits, pr, regenerated, note, cases=list(cases.values()))
+    return PushResult(topic, commits, pr, regenerated, note, cases=list(cases.values()), together=together)
 
 
 def _land_directly(
