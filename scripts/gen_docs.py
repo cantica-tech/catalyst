@@ -201,6 +201,8 @@ def json_drift() -> list[str]:
 EXTERNAL_FLAGS = {
     "--no-verify",
     "--shared",
+    "--allow-tool",
+    "--add-dir",
     "--output-format",
     "--scope",
     "--relocatable",

@@ -6,7 +6,11 @@ The agent is the one `catalyst open --agent` records for this user. It is
 given the command's procedure — the text the `catalyst mcp` prompts give —
 and runs from the project's root under the user's own agent settings:
 catalyst passes no flag that widens its permissions (laws L3, L4), so a tool
-the settings do not allow is refused, and reported as denied.
+the settings do not allow is refused, and reported as denied. One exception:
+an upgrade (`/sync-framework`) with Copilot CLI allows catalyst's own MCP
+server, and reading and editing the project's criterion, for that run only.
+Copilot denies in `-p` mode whatever no rule allows, so without it an upgrade
+could never run catalyst, nor carry out a migration's judgment steps.
 
 Each agent's output is normalized by its adapter to the same events
 (`spec/run-event.schema.json`):
@@ -38,6 +42,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from collections.abc import Callable, Iterable, Iterator
@@ -47,6 +52,17 @@ from pathlib import Path
 from catalyst.journal import VIA_VARIABLE
 
 Event = dict[str, object]
+
+UPGRADE_COMMAND = "sync-framework"
+"""The one command whose run may add to the agent's permissions (`upgrade_permissions`)."""
+
+UPGRADE_NOTE = (
+    "This run cannot ask anyone, and the shell is refused unless the person's settings allow it. Do not try the shell: "
+    "run every catalyst command with the `catalyst` tool of the `catalyst` MCP server, and read, search and edit files "
+    "with your file tools. Tell each sub-agent the same, word for word, with the folder to pass as `cwd`: it can run "
+    "`catalyst check`, `catalyst migrate` and `catalyst journal verify` that way."
+)
+"""Said to Copilot with an upgrade's procedure: without it, its reviewers try the shell and verify nothing."""
 
 
 class RunError(Exception):
@@ -255,12 +271,19 @@ class Copilot:
     """Copilot CLI, `-p … --output-format json`: JSONL of its session events
     (the shapes of the Copilot SDK's `docs/features/streaming-events.md`),
     closed by a `result` record. The run's `end` is made when the CLI exits,
-    its `ok` from the exit code, a `session.error` and the denied permissions."""
+    its `ok` from the exit code, a `session.error` and what was denied: a
+    `permission.completed` that says so, or a tool whose result's error code is
+    `denied` (the only sign of it on the CLI's output, which leaves the
+    permission events to its session file)."""
 
     binary: str = "copilot"
+    permissions: tuple[str, ...] = ()
+    """The permission flags this run adds to the user's own settings; none but for an upgrade."""
+    note: str = ""
+    """What is said after the procedure; nothing but for an upgrade."""
     _tools: dict[str, str] = field(default_factory=dict)  # toolCallId -> tool name
-    _asked: dict[str, str] = field(default_factory=dict)  # permission requestId -> what it asked for
-    _denied: set[str] = field(default_factory=set)
+    _asked: dict[str, tuple[str, str]] = field(default_factory=dict)  # requestId -> tool call, what it asked for
+    _denied: dict[str, str] = field(default_factory=dict)  # tool call -> what was denied, each call counted once
     _errors: list[str] = field(default_factory=list)
     _usage: dict[str, int] = field(default_factory=lambda: {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0})
     _measured: bool = False
@@ -269,7 +292,8 @@ class Copilot:
     _last: str = ""
 
     def argv(self, prompt: str) -> list[str]:
-        return [self.binary, "-p", prompt, "--output-format", "json"]
+        said = f"{prompt}\n\n{self.note}" if self.note else prompt
+        return [self.binary, "-p", said, "--output-format", "json", *self.permissions]
 
     def events(self, line: str) -> Iterator[Event]:
         raw = _json_line(line)
@@ -298,15 +322,21 @@ class Copilot:
             self._tools[str(data.get("toolCallId"))] = name
             yield {"event": "tool", "name": name or None, "input": _summary(data.get("arguments") or {})}
         elif kind == "tool.execution_complete":
-            name = self._tools.get(str(data.get("toolCallId")), "")
+            call = str(data.get("toolCallId"))
+            name = self._tools.get(call, "")
+            if not data.get("success") and _dict(data.get("error")).get("code") == "denied":
+                self._denied.setdefault(call, name or "?")
             yield {"event": "tool_result", "name": name, "ok": bool(data.get("success"))}
         elif kind == "permission.requested":
-            asked = _dict(data.get("permissionRequest"))
-            self._asked[str(data.get("requestId"))] = str(asked.get("toolName") or asked.get("kind") or "?")
+            asked, request = _dict(data.get("permissionRequest")), str(data.get("requestId"))
+            what = str(asked.get("toolName") or asked.get("kind") or "?")
+            self._asked[request] = (str(asked.get("toolCallId") or request), what)
         elif kind == "permission.completed":
             result = _dict(data.get("result"))
             if str(result.get("kind") or "").startswith("denied"):
-                self._denied.add(self._asked.get(str(data.get("requestId")), "?"))
+                request = str(data.get("requestId"))
+                call, what = self._asked.get(request, (request, "?"))
+                self._denied.setdefault(call, what)
         elif kind == "session.error":
             if data.get("message"):
                 self._errors.append(str(data["message"]))
@@ -325,7 +355,7 @@ class Copilot:
             "usage": dict(self._usage),
             "cost_usd": None,  # Copilot bills premium requests, not dollars
             "duration_ms": self._duration,
-            "denied": sorted(self._denied),
+            "denied": sorted(set(self._denied.values())),
             "result": (self._last if code == 0 and not self._errors else reason)[:2000],
             "measured": self._measured,
         }
@@ -376,8 +406,31 @@ ADAPTERS: dict[str, Callable[[], Adapter]] = {
 }
 
 
-def adapter_for(agent: str, which: Callable[[str], str | None] = shutil.which) -> Adapter:
-    """The adapter for `agent`, its CLI found on PATH; a RunError says why not."""
+def upgrade_permissions(criterion: Path | None) -> tuple[str, ...]:
+    """Copilot's flags for an upgrade (BUG-000109): catalyst's MCP server, and
+    the files of `criterion`, which lies outside the project. Never the shell,
+    nor the criterion's `.git` and `.venv`: what is written there runs later,
+    as a hook or as catalyst itself."""
+    from catalyst.agents import SERVER
+
+    flags = [f"--allow-tool={SERVER}"]
+    if criterion is not None:
+        real = os.path.realpath(criterion)
+        # a rule's path is a glob, its separator `/`: what a folder's name holds of a glob is taken literally
+        folder = re.sub(r"([*?\[])", r"[\1]", Path(real).as_posix())
+        flags += [f"--add-dir={real}", f"--allow-tool=write({folder}/**)"]
+        flags += [f"--deny-tool=write({folder}/{kept}/**)" for kept in (".git", ".venv")]
+    return tuple(flags)
+
+
+def adapter_for(
+    agent: str,
+    which: Callable[[str], str | None] = shutil.which,
+    command: str = "",
+    criterion: Path | None = None,
+) -> Adapter:
+    """The adapter for `agent`, its CLI found on PATH; a RunError says why not.
+    For an upgrade, Copilot's gets `upgrade_permissions` on `criterion`."""
     make = ADAPTERS.get(agent)
     if make is None:
         known = ", ".join(sorted(ADAPTERS))
@@ -387,6 +440,9 @@ def adapter_for(agent: str, which: Callable[[str], str | None] = shutil.which) -
     if found is None:
         raise RunError(f"the {agent} CLI (`{adapter.binary}`) is not on PATH")
     adapter.binary = found
+    if isinstance(adapter, Copilot) and command.lstrip("/") == UPGRADE_COMMAND:
+        adapter.permissions = upgrade_permissions(criterion)
+        adapter.note = UPGRADE_NOTE
     return adapter
 
 

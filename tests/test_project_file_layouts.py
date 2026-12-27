@@ -256,6 +256,28 @@ def test_the_launcher_and_the_mcp_server_still_find_a_project_in_the_old_layout(
     assert launcher.project_name(project) == (name, True)
 
 
+def test_an_agents_upgrade_starts_on_the_old_layout_and_no_other_run_does(tmp_path, monkeypatch, capsys):
+    """The upgrade converts the file, so it must start on it (BUG-000109); anything else is told how to convert it."""
+    from catalyst import run as runs
+
+    project, toml = _homed(tmp_path)
+    commands = "- `/check-rules` — check.\n- `/sync-framework [<version>]` — upgrade.\n"
+    (load(project).root / "CODE-OF-CONDUCT.md").write_text(f"## 4. Slash commands\n\n{commands}", encoding="utf-8")
+    _to_flat(toml)
+    asked: list[str] = []
+
+    def no_agent(agent, command="", criterion=None):
+        asked.append(command)
+        raise runs.RunError("no agent here")
+
+    monkeypatch.setattr(runs, "adapter_for", no_agent)
+    assert main(["--project", str(project), "agent", "run", "--agent", "copilot", "sync-framework", "1.0.0"]) == 1
+    assert asked == ["sync-framework"] and "no agent here" in capsys.readouterr().err
+
+    assert main(["--project", str(project), "agent", "run", "--agent", "copilot", "check-rules"]) == 4
+    assert asked == ["sync-framework"] and "old layout" in capsys.readouterr().err
+
+
 # --- writing -------------------------------------------------------------------
 def test_a_write_keeps_what_it_does_not_know(tmp_path):
     toml = _write(tmp_path, SECTIONED.replace("[project]\n", '[project]\nmotto = "ours"\n') + UNKNOWN)

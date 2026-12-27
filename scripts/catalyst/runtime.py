@@ -11,7 +11,8 @@ several criteria pinned to different versions run side by side.
 The launcher (`$CATALYST_HOME/bin/catalyst`, plus `catalyst.cmd` on Windows)
 is a stdlib script any `python3` can run: it finds the project above the
 current directory and runs its criterion's `.venv`, or a legacy deployment's
-vendored `.criterion/bin/catalyst.pyz`.
+vendored `.criterion/bin/catalyst.pyz`. `sync`, and an agent run of
+`/sync-framework`, run the newest runtime instead when the project's is older.
 """
 
 from __future__ import annotations
@@ -177,7 +178,8 @@ def prune(running: str, apply: bool = False) -> dict:
 LAUNCHER = r'''#!/usr/bin/env python3
 """catalyst launcher (installed by `catalyst runtime install`): runs the
 catalyst of the project you are in — its criterion's .venv, or a legacy
-deployment's .criterion/bin/catalyst.pyz. Stdlib only, any Python 3."""
+deployment's .criterion/bin/catalyst.pyz. An upgrade runs the newest runtime
+when the project's is older. Stdlib only, any Python 3."""
 import json, os, re, sys
 from pathlib import Path
 
@@ -206,6 +208,36 @@ def python_of(venv):
     return None
 
 
+def numbers(version):
+    return [int(n) for n in re.findall(r"\d+", re.match(r"[\d.]*", version).group())]
+
+
+def newest_runtime():
+    # the highest X.Y.Z, then the latest built (a build's +g<sha> does not order)
+    runtimes = sorted((home / "runtimes").glob("*/"), key=lambda p: (numbers(p.name), p.stat().st_mtime))
+    return runtimes[-1] if runtimes else None
+
+
+def upgrades(args):
+    """Whether these arguments upgrade the project: `sync`, or an agent run of `/sync-framework`."""
+    args = list(args)
+    while args and args[0].startswith("--"):  # the options before the verb, each with its value
+        option = args.pop(0)
+        if option in ("--project", "--working-copy") and args:
+            args.pop(0)
+    return args[:1] == ["sync"] or (args[:2] == ["agent", "run"] and any(
+        a.lstrip("/") == "sync-framework" for a in args[2:]))
+
+
+def newer_python(criterion):
+    """The newest runtime's Python when it is a later release than the criterion's, else None."""
+    newest, deployed = newest_runtime(), criterion / "version.txt"
+    if newest is None or not deployed.is_file():
+        return None
+    later = numbers(newest.name) > numbers(deployed.read_text(encoding="utf-8").strip())
+    return python_of(newest) if later else None
+
+
 def main():
     cwd, pwd = os.getcwd(), os.environ.get("PWD")
     # PWD keeps the path as the shell sees it (through symlinks), but only when it is this directory
@@ -219,15 +251,15 @@ def main():
         criterion = home / "projects" / name / "criterion" if name else None
         py = python_of(criterion / ".venv") if criterion and criterion.is_dir() else None
         if py:
+            if upgrades(sys.argv[1:]):  # an old catalyst may not know how to reach the release asked for
+                py = newer_python(criterion) or py
             os.execv(str(py), [str(py), "-m", "catalyst", *sys.argv[1:]])
         legacy = d / ".criterion" / "bin" / "catalyst.pyz"
         if legacy.is_file():
             os.execv(sys.executable, [sys.executable, str(legacy), *sys.argv[1:]])
         sys.exit(f"catalyst: {d} has no reachable criterion (expected {criterion})")
-    # newest: the highest X.Y.Z, then the latest built (a build's +g<sha> does not order)
-    runtimes = sorted((home / "runtimes").glob("*/"), key=lambda p: (
-        [int(n) for n in re.findall(r"\d+", re.match(r"[\d.]*", p.name).group())], p.stat().st_mtime))
-    py = python_of(runtimes[-1]) if runtimes else None
+    newest = newest_runtime()
+    py = python_of(newest) if newest else None
     if py:                               # outside any project (e.g. `catalyst init`), or `mcp`: the newest runtime
         os.execv(str(py), [str(py), "-m", "catalyst", *sys.argv[1:]])
     sys.exit("catalyst: no project here and no runtime installed (`catalyst runtime install`)")

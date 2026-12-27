@@ -5,6 +5,7 @@ output, or JSON with `--json`, and exits non-zero on failure."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import json
 import os
@@ -1790,9 +1791,19 @@ def cmd_agent(args) -> int:
 
 
 def cmd_agent_run(args) -> int:
-    """`agent run <command> [args]` (R5.5): the command's procedure sent to the
-    project's agent from the project's root; its events streamed, then what
-    it cost. Exit 0 when the agent says it succeeded, 1 when not or when it
+    """`agent run <command> [args]` (R5.5): `_agent_run`. An upgrade also reads a
+    `catalyst.toml` in the old layout: it is what converts it, and the launcher
+    starts it with a newer catalyst than the project's own (BUG-000109)."""
+    from catalyst import run as runs
+
+    upgrade = args.command.lstrip("/") == runs.UPGRADE_COMMAND
+    with project_file.old_layout_accepted() if upgrade else contextlib.nullcontext():
+        return _agent_run(args)
+
+
+def _agent_run(args) -> int:
+    """The command's procedure sent to the project's agent from the project's
+    root; its events streamed, then what it cost. Exit 0 when the agent says it succeeded, 1 when not or when it
     could not start (no adapter, its CLI not on PATH), 2 for a command §4
     does not have (a usage error)."""
     from catalyst import run as runs
@@ -1816,7 +1827,7 @@ def cmd_agent_run(args) -> int:
         print(f"catalyst: {exc}", file=sys.stderr)
         return EXIT_USAGE
     try:
-        adapter = runs.adapter_for(agent)
+        adapter = runs.adapter_for(agent, command=args.command, criterion=dep.root)
     except runs.RunError as exc:  # this machine: no adapter, or the agent's CLI not on PATH
         print(f"catalyst: {exc}", file=sys.stderr)
         return 1
