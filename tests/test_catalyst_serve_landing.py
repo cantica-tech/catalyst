@@ -212,37 +212,109 @@ def test_an_index_both_sides_changed_lands_merged_and_journaled(repo, machines):
     assert {r[0]: r[1] for r in app.derived()[0]}["items/items.md"] == entry["files"][0]["after"]
 
 
-def test_a_conflict_on_an_entity_opens_one_case(repo, machines):  # noqa: F811
-    app, bare, work = repo
-    _signs(app)
+ITEM = "items/ITEM-000001-first-item.md"
+
+
+def _open_policy(app) -> serve_landing.Lander:
+    """A lander whose policy lands everything at once."""
+    lander = _lander(app)
+    lander._policy = lambda: ({**landing.policy("open")}, [])
+    return lander
+
+
+def _holds_cases(app, work: Path, bare: Path) -> None:
+    """The criterion can hold reconciliation cases, on the branch and on the server."""
     cases = work / "reconciliations" / "templates"
     cases.mkdir(parents=True)
     kernel = Path(__file__).resolve().parents[1] / "framework" / "kernel" / "templates" / "reconciliation.template.md"
     (cases / "TEMPLATE-RECONCILIATION-v1.md").write_text(kernel.read_text(encoding="utf-8"), encoding="utf-8")
     _admin_pushes(work, bare, "version.txt", lambda t: t)
     assert _lander(app).tick()["taken_in"]
+
+
+def _edits(who: str, *change: str) -> None:
+    """`who` changes the item, journaled, and publishes it to the server."""
+    f = load(Path.cwd()).root / ITEM
+    f.write_text(f.read_text(encoding="utf-8").replace(*change), encoding="utf-8")
+    _edit(Path.cwd(), who, "")
+    _push(who, "an edit")
+
+
+def test_a_landing_merges_different_parts_of_an_entity(repo, machines):  # noqa: F811
+    app, bare, work = repo
+    _signs(app)
     machines("bob")
-    _edit(Path.cwd(), "bob", "\nBob's note\n")
-    _push("bob", "Bob edits the item")
-    item = "items/ITEM-000001-first-item.md"
-    _admin_pushes(work, bare, item, lambda t: t + "\nAn admin's note\n")
-    out = _lander(app).tick()
-    note = out["conflicts"][0]["note"]
-    case = next(w for w in note.replace("(", " ").split() if w.startswith("RECON-"))
-    assert case.endswith(USERID)
+    base = _on_branch(bare, ITEM) or ""
+    _edits("bob", "| **Status** | Open |", "| **Status** | Done |")
+    _admin_pushes(work, bare, ITEM, lambda t: t.replace("Text.", "An admin's text."))
+    lander = _open_policy(app)
+    out = lander.tick()
+    assert out["conflicts"] == [] and [m["state"] for m in out["merged"]] == ["merged"]
+    done = base.replace("| **Status** | Open |", "| **Status** | Done |").replace("Text.", "An admin's text.")
+    assert _on_branch(bare, ITEM) == done
+    lander.tick()  # it comes back to the server, then to Bob
+    machines("bob")
+    assert main(["share", "pull"]) == 0
+    dep = load(Path.cwd())
+    assert (dep.root / ITEM).read_text(encoding="utf-8") == done
+    entry = next(e for _, e, _ in j.read(dep) if e and e["artifact"].startswith("landing "))
+    assert entry["via"] == "server" and set(entry["versions"]) == {serve.WC + ITEM} and "contested" not in entry
+
+
+def test_a_landing_follows_a_rename_on_the_shared_branch(repo, machines):  # noqa: F811
+    app, bare, work = repo
+    _signs(app)
+    machines("bob")
+    _edits("bob", "Text.", "Bob's text.")
+    _git(work, "mv", ITEM, "items/ITEM-000001-renamed.md")
+    _admin_pushes(work, bare, "items/ITEM-000001-renamed.md", lambda t: t.replace("First item", "Renamed"))
+    out = _open_policy(app).tick()
+    assert out["conflicts"] == [] and [m["state"] for m in out["merged"]] == ["merged"]
+    text = _on_branch(bare, "items/ITEM-000001-renamed.md") or ""
+    assert "Bob's text." in text and "Renamed" in text and _on_branch(bare, ITEM) is None
+
+
+def test_a_contested_part_opens_one_case_and_the_rest_lands(repo, machines):  # noqa: F811
+    app, bare, work = repo
+    _signs(app)
+    _holds_cases(app, work, bare)
+    machines("bob")
+    f = load(Path.cwd()).root / ITEM
+    f.write_text(f.read_text(encoding="utf-8").replace("| Open |", "| Done |"), encoding="utf-8")
+    _edits("bob", "Text.", "Bob's text.")
+    _admin_pushes(work, bare, ITEM, lambda t: t.replace("Text.", "An admin's text."))
+    before = _git(bare, "rev-parse", f"criterion:{ITEM}")
+    lander = _open_policy(app)
+    out = lander.tick()
+    assert out["conflicts"] == [] and "holds both versions" in out["landed"][0]["note"]
+    schema = json.loads((Path(__file__).resolve().parents[1] / "spec" / "serve-landing.schema.json").read_text())
+    assert schema_check.problems(out, schema) == []
+    text = _on_branch(bare, ITEM) or ""
+    assert "An admin's text." in text and "Bob's text." not in text and "| Done |" in text
+    case = next(w for w in out["landed"][0]["note"].split() if w.startswith("RECON-"))
+    assert case.endswith(USERID)  # signed by whoever opened the server's ledger
     _, _, corpus = app.loaded()
     art = corpus.artifacts[case][0]
     assert art.get("Status") == "Open" and "merge-conflict" in art.get("Trigger")
     assert f"ITEM-000001-{USERID}" in art.get("Entity") and "Bob" in art.get("Proposer")
-    text = art.file.read_text(encoding="utf-8")
-    assert _git(bare, "rev-parse", f"criterion:{item}") in text and "{{" not in text
-    assert "An admin's note" in (_on_branch(bare, item) or "")  # nothing was merged
-    stops = [e for _, e, _ in j.read(app.loaded()[1]) if e and e.get("stopped")]
-    assert [(e["artifact"], e["stopped"]) for e in stops] == [(case, [serve.WC + item])]  # on the case's own entry
-    _lander(app).tick()
-    assert _on_branch(bare, f"reconciliations/{art.file.name}")  # the case itself lands
-    assert _lander(app).retry(out["conflicts"][0]["id"])
-    assert "RECON-" not in _lander(app).tick()["conflicts"][0]["note"]  # its case is still open
+    body = art.file.read_text(encoding="utf-8")
+    assert before in body and "Bob's text." in body and "An admin's text." in body and "{{" not in body
+    lander.tick()
+    assert _on_branch(bare, f"reconciliations/{art.file.name}") == body  # the case itself lands
+    lander.tick()
+    entries = [e for _, e, _ in j.read(app.loaded()[1]) if e and e.get("contested")]
+    assert [e["contested"] for e in entries] == [{serve.WC + ITEM: {"section:Description": case}}]
+
+
+def test_a_contested_part_that_no_case_can_hold_stops_the_landing(repo, machines):  # noqa: F811
+    app, bare, work = repo  # no template to open a case with
+    _signs(app)
+    machines("bob")
+    _edits("bob", "Text.", "Bob's text.")
+    _admin_pushes(work, bare, ITEM, lambda t: t.replace("Text.", "An admin's text."))
+    out = _open_policy(app).tick()
+    assert [c["state"] for c in out["conflicts"]] == ["conflict"]
+    assert "An admin's text." in (_on_branch(bare, ITEM) or "") and "Bob" not in (_on_branch(bare, ITEM) or "")
 
 
 def test_the_shared_branch_is_taken_in(repo, machines):  # noqa: F811

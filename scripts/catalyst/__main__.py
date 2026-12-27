@@ -2638,28 +2638,27 @@ def _answers(args) -> dict[str, str]:
     return {**dict.fromkeys(taken, SHARED), **dict.fromkeys(disputed, DISPUTED)}
 
 
-def _push_asking(args, push):
-    """`push`, given the answers, asking about each part both sides changed (law L4: the person's to say): on a
-    terminal one by one; anywhere else they are printed for the user, nothing is published, and this returns None."""
-    from catalyst.criterion import Unanswered
-    from catalyst.shared_merge import DISPUTED, SHARED
+def _asking(args, act, undone: str = "nothing was published"):
+    """`act` (a push or a pull), given the answers, asking about each part both sides changed (law L4: the person's to say): on a
+    terminal one by one; anywhere else they are printed for the user, nothing is done, and this returns None."""
+    from catalyst.shared_merge import DISPUTED, SHARED, UnansweredError
 
     answers = _answers(args)
     while True:
         try:
-            return push(answers)
-        except Unanswered as exc:
+            return act(answers)
+        except UnansweredError as exc:
             for q in exc.questions:
                 print(f"{q.title}: changed on both sides  [{q.code}]\n{q.show()}")
                 if sys.stdin.isatty():
                     said = input("keep the [s]hared version, [d]ispute it, or stop? [s/d/N] ").strip().lower()
                     if said not in ("s", "d"):
-                        print("catalyst: nothing was published", file=sys.stderr)
+                        print(f"catalyst: {undone}", file=sys.stderr)
                         return None
                     answers[q.code] = SHARED if said == "s" else DISPUTED
             if not sys.stdin.isatty():
                 print(
-                    "catalyst: nothing was published. Each part above is the user's to answer for, never an agent's "
+                    f"catalyst: {undone}. Each part above is the user's to answer for, never an agent's "
                     "(law L4): show them both versions, then re-run with `--take-shared <code>` (the shared version "
                     "stands) or `--dispute <code>` (it stands until a person decides the RECON- case holding both)",
                     file=sys.stderr,
@@ -2947,9 +2946,7 @@ def cmd_criterion(args) -> int:
             return 0
         if not _assented(args, pv.describe()):
             return NEEDS_ASSENT
-        res = _push_asking(
-            args, lambda answers: cr.push(dep, signer, args.message, open_pr=not args.no_pr, answers=answers)
-        )
+        res = _asking(args, lambda answers: cr.push(dep, signer, args.message, open_pr=not args.no_pr, answers=answers))
         if res is None:
             return NEEDS_ASSENT
         for case in res.cases:
@@ -3070,7 +3067,12 @@ def cmd_share(args) -> int:
         from catalyst.corpus import load_corpus
         from catalyst.ids import resolve_signer
 
-        at = share.pull(lambda: resolve_signer(dep, load_corpus(dep), getattr(args, "as_user", None), "share"))
+        sign = lambda: resolve_signer(dep, load_corpus(dep), getattr(args, "as_user", None), "share")  # noqa: E731
+        at = _asking(args, lambda answers: share.pull(sign, answers), "the pull stopped, no file changed")
+        if at is None:
+            return NEEDS_ASSENT
+        for case in getattr(share, "cases", ()):
+            print(f"{case} holds the versions you dispute: the shared one stands until it is decided")
         print(f"criterion at {at} ({share.driver})")
         return 0
     from catalyst.corpus import load_corpus
@@ -3086,14 +3088,7 @@ def cmd_share(args) -> int:
         return 0
     if not _assented(args, pv.describe()):
         return NEEDS_ASSENT
-    if isinstance(share, store.GitShare):
-        res = _push_asking(
-            args, lambda answers: share.push(signer, args.message, open_pr=not args.no_pr, answers=answers)
-        )
-    elif _answers(args):
-        raise store.ShareError(f"--take-shared and --dispute answer a push through git; this one is {share.driver}")
-    else:
-        res = share.push(signer, args.message, open_pr=not args.no_pr)
+    res = _asking(args, lambda answers: share.push(signer, args.message, open_pr=not args.no_pr, answers=answers))
     if res is None:
         return NEEDS_ASSENT
     if not args.json:
@@ -4947,8 +4942,9 @@ def build_parser() -> argparse.ArgumentParser:
     q.set_defaults(func=cmd_share)
     q = ss.add_parser(
         "pull",
-        help="bring in what the shared copy has (git: refuses with unpublished work; server: stops on a conflict)",
+        help="bring in what the shared copy has (git: refuses with unpublished work; server: merges by part, and asks about what both changed)",
     )
+    _add_answers(q)
     q.set_defaults(func=cmd_share)
     q = ss.add_parser("push", help="publish this criterion's changes (git: a topic branch and a pull request)")
     q.add_argument("-m", "--message", required=True, help="what the change is (commit message, pull request title)")
