@@ -16,8 +16,11 @@ messages.
 - Added: work that is fine alone and wrong together opens a case. When one person retires a rule while another adds
   work that leads to it, no file is changed twice, and nobody was told. A push through git, a push to a server and the
   shared branch a server takes in now look for a problem that neither side had alone: both changes land, a `RECON-`
-  case names them, and `share push --json` lists them (`together`) (REQ-000146, FR-000630, STEP-000238). Two pull
-  requests open at the same time are not compared.
+  case names them, and `share push --json` lists them (`together`) (REQ-000146, FR-000630, STEP-000238).
+- Added: `catalyst criterion combined` finds what two pull requests, open at the same time and merged one after the
+  other, made wrong together. `criterion sync` and `share pull` say so, the next push of whoever landed second opens a
+  `RECON-` case, and the criterion's workflow warns on the run after the merge; `--open` lets anyone open the case. A
+  squashed or rebased pull request leaves no merge to look at (REQ-000146, FR-000630, STEP-000239).
 - Changed: a criterion shared through a server merges by the same parts as through git. `share pull`, and a `share push`
   that finds files moved, merge each entity and rule document both sides changed, and ask about a part both changed
   (`--take-shared`, `--dispute`, exit `3`). A landing lands what nobody else changed; for a part the shared branch

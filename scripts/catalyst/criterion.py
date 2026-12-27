@@ -29,7 +29,7 @@ import re
 import secrets
 import shutil
 import subprocess
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -102,6 +102,12 @@ jobs:
       - name: catalyst check
         working-directory: change
         run: python3 "$GITHUB_WORKSPACE/gate/bin/catalyst.pyz" --working-copy . check
+      - name: what two pull requests made wrong together, as warnings
+        if: github.event_name == 'push'
+        working-directory: change
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: python3 "$GITHUB_WORKSPACE/gate/bin/catalyst.pyz" --working-copy . criterion combined --since "$BEFORE"
       - name: nothing recorded was lost in the merge
         if: github.event_name == 'pull_request_target'
         working-directory: change
@@ -735,17 +741,12 @@ def _changed(wc: Path, start: str, rev: str) -> shared_merge.Changes:
     return {path: (_named(row.split()[2]), _named(row.split()[3])) for row, path in rows}
 
 
-def _together(dep: Deployment, mine: str, theirs: str, signer: dict) -> list[dict]:
-    """What is wrong in the rebased criterion that neither the shared branch (`theirs`) nor this work before it
-    (`mine`) had alone: a case for each, journaled (FR-000630)."""
+def sides(wc: Path, start: str, mine: str, theirs: str) -> tuple[dict[str, bytes | None], dict[str, bytes | None]]:
+    """What differs from the merge of two commits that left `start` when either's changes are taken back: `theirs`
+    alone, then `mine` alone, as `combination` takes them. The journal is no side's."""
     from catalyst import journal
-    from catalyst.combination import Combination
     from catalyst.serve import read_blobs
 
-    wc = dep.root
-    start = run(wc, "merge-base", mine, theirs, check=False).stdout.strip()
-    if not start:
-        return []
     apart = _changed(wc, theirs, mine)  # path -> its blob there, and here
     apart = {p: v for p, v in apart.items() if not _journal_source(p) and not p.startswith(journal.SHARDS)}
     blobs = read_blobs(wc, sorted({sha for v in apart.values() for sha in v if sha}))
@@ -753,7 +754,14 @@ def _together(dep: Deployment, mine: str, theirs: str, signer: dict) -> list[dic
     def alone(changed: shared_merge.Changes, at: int) -> dict[str, bytes | None]:
         return {p: blobs[sha] if (sha := apart[p][at]) else None for p in changed if p in apart}
 
-    user = str(signer.get("git_username") or signer.get("name"))
+    return alone(_changed(wc, start, mine), 0), alone(_changed(wc, start, theirs), 1)
+
+
+def case_writer(dep: Deployment, signer: dict, command: str) -> Callable[[str, dict[str, str]], None]:
+    """What writes a case's files into the working copy and journals them, given its ID."""
+    from catalyst import journal
+
+    wc = dep.root
 
     def write(case: str, files: dict[str, str]) -> None:
         for name, text in files.items():
@@ -761,19 +769,35 @@ def _together(dep: Deployment, mine: str, theirs: str, signer: dict) -> list[dic
         journal.append(
             dep,
             journal.AppendRequest(
-                command="catalyst criterion push",
+                command=command,
                 action="create",
                 artifact=case,
                 targets=[],
                 intent=["Name two changes that are each fine alone and wrong together"],
                 files=[str(wc / name) for name in files],
-                actor=user,
+                actor=str(signer.get("git_username") or signer.get("name")),
                 allow_unchanged=True,
             ),
         )
 
-    met = Combination(dep, alone(_changed(wc, start, mine), 0), alone(_changed(wc, start, theirs), 1))
-    return met.open_cases(signer, str(signer.get("name") or user), write)
+    return write
+
+
+def _together(dep: Deployment, mine: str, theirs: str, signer: dict) -> list[dict]:
+    """What is wrong in the rebased criterion that neither the shared branch (`theirs`) nor this work before it
+    (`mine`) had alone, and what this person's pull requests made wrong when they landed beside others': a case for
+    each, journaled (FR-000630)."""
+    from catalyst import combined
+    from catalyst.combination import Combination
+
+    wc = dep.root
+    start = run(wc, "merge-base", mine, theirs, check=False).stdout.strip()
+    if not start:
+        return []
+    met = Combination(dep, *sides(wc, start, mine, theirs))
+    who = str(signer.get("name") or signer.get("git_username"))
+    found = met.open_cases(signer, who, case_writer(dep, signer, "catalyst criterion push"))
+    return found + combined.on_push(dep, start, theirs, signer)
 
 
 def _both_sides(wc: Path, mine: str, theirs: str) -> tuple[shared_merge.Versions, dict[str, set[str]]]:

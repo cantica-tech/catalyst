@@ -59,8 +59,8 @@ or pointer around it — the criterion repository checked out on its own,
 as in its CI. The module is the single one under `<dir>/modules/`
 (kernel-only if there is none or several), project files are out of
 scope, and journal paths outside the working copy are not checked.
-`check`, `validate`, `index`, `journal verify` and `criterion integrity`
-work this way. The commands that find the project themselves — `where`,
+`check`, `validate`, `index`, `journal verify`, `criterion integrity` and
+`criterion combined` work this way. The commands that find the project themselves — `where`,
 `open`, `mcp`, `task`, `runtime`, `move`, `migrate`, `init`, `serve`,
 `workspace`, `hook start` — refuse it (exit `2`, a usage error) rather than ignore it.
 `--project <dir>` reaches every command, `serve --local` included (it is
@@ -232,6 +232,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst criterion join` | check out a shared deployment in a clone of the product | `--url` |
 | `catalyst criterion push` | commit, rebase, check, push a topic branch, open a pull request | `--as`, `--dispute`, `--message`, `--no-pr`, `--take-shared`, `--url`, `--yes` |
 | `catalyst criterion sync` | fast-forward to the shared branch (refuses with local work) | `--url`, `--yes` |
+| `catalyst criterion combined` | what pull requests merged one after the other made wrong together | `--as`, `--json`, `--open`, `--since` |
 | `catalyst criterion integrity` | fail if a merge lost any ID, index row or journal line | `--head`, `--parent` |
 | `catalyst criterion protect` | branch protection for the shared branch (GitHub) | `--yes` |
 | `catalyst identity configure` | point the deployment at catalyst-users (writes IAM/identity.json) | `--as`, `--catalyst-client`, `--client`, `--intent`, `--issuer`, `--link`, `--provider` |
@@ -2669,8 +2670,9 @@ order:
    added work that leads to it, through what that work is grounded on, always
    counts. Both changes land; a `RECON-` case names them, or the push says
    why none could be opened. An error is not landed: the next step refuses
-   it. Two pull requests open at the same time are not compared: the push of
-   either sees only what is merged already.
+   it. A push sees only what is merged already, so it also looks at your
+   own pull requests merged since your last push, where they landed beside
+   others', and opens a case for what they made wrong (`criterion combined`).
 5. Runs `catalyst check`, then `integrity` against the shared branch
    (nothing it records may be missing). Either failing pushes nothing.
 6. With no commit ahead of the shared branch, prints `nothing to push`
@@ -2734,6 +2736,32 @@ applies the same guard. It then
 checks out the shared branch at `origin/<shared branch>`. In a product
 repository, the `.criterion` gitlink has moved: commit it to pin these
 rules for the product.
+
+It then looks at the merges it brought in, as `criterion combined` does, and
+says what they made wrong. A failure to look is said and undoes nothing.
+
+#### `catalyst criterion combined [--since <rev>] [--open] [--as <username>] [--json]`
+
+Two pull requests open at the same time are each checked without the other.
+Merged one after the other, they can be fine alone and wrong together: one
+retires a rule, the other adds work that cites it. This looks at the merges on
+the shared branch that had other work beside them, in the working copy's
+history: the latest 10, or those after `--since` (a commit it does not know is
+no limit). Each is compared, as it was merged, with either side's changes
+taken back, as a push does (`criterion push`, step 4). It tells what is still
+wrong today and named by no `RECON-` case, open or decided.
+
+`--open` opens a case for each, signed by you and journaled, naming both
+changes and their authors; `criterion push` then publishes them. It exits `1`
+if one could not be opened. Otherwise the command writes nothing and exits
+`0`. `--json` prints `found` (each with `merge`, `problem`, `entities` and
+`case`) and `merges_left_out`, the earlier merges not looked at.
+
+You seldom run it yourself: `criterion sync` and `share pull` tell the same,
+and whoever landed second opens the case with their next push. A pull request
+that was squashed or rebased leaves no merge, and is not seen. Requiring
+branches to be up to date before merging (`criterion protect`) avoids the
+situation.
 
 #### `catalyst criterion integrity [--head <rev>] [--parent <rev> ...]`
 
@@ -2802,6 +2830,11 @@ data: nothing in it runs), and runs the base's checker on it:
 python3 "$GITHUB_WORKSPACE/gate/bin/catalyst.pyz" --working-copy . check
 python3 "$GITHUB_WORKSPACE/gate/bin/catalyst.pyz" --working-copy . criterion integrity   # pull requests only
 ```
+
+After a merge, on the shared branch, it also runs `criterion combined --since
+<the commit before>`: what two pull requests made wrong together is a warning
+on that run, and never fails it. No case is opened there: a case is signed by
+a person.
 
 Before `check`, a criterion that records a workspace (`workspace.json`,
 read from `gate/`, never from the change) fetches that workspace's
@@ -2906,6 +2939,7 @@ What each command prints with `--json`, and the JSON Schema in `spec/` that desc
 | `catalyst serve landing` | `spec/serve-landing.schema.json` |
 | `catalyst serve members` | `spec/members-check.schema.json` |
 | `catalyst members` | `spec/members.schema.json` |
+| `catalyst criterion combined` | `spec/criterion-combined.schema.json` |
 | `catalyst identity login` | `spec/identity-whoami.schema.json` |
 | `catalyst identity whoami` | `spec/identity-whoami.schema.json` |
 | `catalyst identity status` | `spec/identity-status.schema.json` |
@@ -3410,6 +3444,10 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--dispute` `CODE` | the user's answer for a part both sides changed: open a case holding both versions (repeatable) |
 | `catalyst criterion sync` | `--url` `URL` | the criterion repository, when the deployment is still local only |
 |  | `--yes` | with --url: the user agreed to publish (INV-4) |
+| `catalyst criterion combined` | `--since` `REV` | only merges after this commit (default: the latest 10 of all) |
+|  | `--open` | open a case for each, for a person to decide |
+|  | `--as` `AS_USER` | you, as logged in: names only the verified identity, never another person (fw-IDENTITY-000002) |
+|  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst criterion integrity` | `--head` `HEAD` | the merge commit to check (default `HEAD`) |
 |  | `--parent` `PARENT` | compare against this revision (repeatable; default: the head's own parents) |
 | `catalyst criterion protect` | `--yes` | apply it (without: show what would be set) |

@@ -9,21 +9,22 @@ from pathlib import Path
 import pytest
 
 import schema_check
-from catalyst import combination, criterion as cr, journal as j
+from catalyst import combination, combined, criterion as cr, journal as j
 from catalyst.__main__ import main
 from catalyst.corpus import load_corpus
 from catalyst.deployment import load
 from catalyst_fixtures import USERID, artifact, make_project
-from test_catalyst_criterion import allow_file_submodules, world  # noqa: F401
+from test_catalyst_criterion import allow_file_submodules, merge_topic, world  # noqa: F401
 from test_catalyst_generated import _publish, _rewrite
 from test_catalyst_serve import _app, machines, server  # noqa: F401 (the two-machine fixtures)
 from test_catalyst_serve_landing import _admin_pushes, _holds_cases, _open_policy, _signs, repo  # noqa: F401
-from test_catalyst_shared_merge import _land
+from test_catalyst_shared_merge import _errors, _land
 
 KERNEL = Path(__file__).resolve().parent.parent / "framework" / "kernel"
 RULES = "rules/business/br-business-rules.md"
 RULE, ITEM_ID = f"br-AUTH-000001-{USERID}", f"ITEM-000001-{USERID}"
 SHARE_PUSH = schema_check.load("share-push")
+COMBINED = schema_check.load("criterion-combined")
 RETIRE = ("**Status:** ✅", "**Status:** 🗑")
 
 
@@ -208,6 +209,113 @@ def test_the_shared_branch_taken_in_opens_the_case(repo, machines):  # noqa: F81
     (case,) = corpus.by_prefix["RECON"]
     assert made in case.get("Entity") and RULE in case.get("Entity") and "Bob" in case.get("Proposer")
     assert corpus.rules[RULE][0].retired and made in corpus.artifacts
+
+
+# --- two pull requests merged one after the other
+
+
+def _lands_beside(pair, first: str, second: str) -> None:
+    """Both push, neither seeing the other's work, then both pull requests are merged on the host."""
+    topics = []
+    for who in (first, second):
+        dep = load(pair[who])
+        done = cr.push(dep, load_corpus(dep).user(who), f"{who}'s work", open_pr=False, checker=_errors)
+        assert done.together == []
+        topics.append(done.branch)
+    for topic in topics:
+        merge_topic(pair, topic)
+
+
+@pytest.fixture
+def beside(pair):
+    """Ada retired the rule and Bob added work that cites it, in two pull requests; Bob's landed second."""
+    _retires(pair["ada"], "ada")
+    made = _adds(pair["bob"], "bob")
+    _lands_beside(pair, "ada", "bob")
+    return pair, made
+
+
+def _combined(project, monkeypatch, capsys, *args: str) -> dict:
+    monkeypatch.chdir(project)
+    code = main(["criterion", "combined", "--json", *args])
+    said = json.loads(capsys.readouterr().out)
+    assert code == 0 and schema_check.problems(said, COMBINED) == []
+    return said
+
+
+def test_who_landed_second_opens_the_case_with_their_next_push(beside):
+    both, made = beside
+    _rewrite(load(both["bob"]), "Some text.", "More text.", "bob")
+    (told,) = _land(both, "bob").together
+    assert told["entities"] == [made, RULE] and told["case"] == _cases(both["bob"])[0].id
+    _names_both(both["bob"], made)
+    assert cr.dirty(load(both["bob"]).root) == []
+    _rewrite(load(both["bob"]), "More text.", "Yet more.", "bob")
+    assert _land(both, "bob").together == [] and len(_cases(both["bob"])) == 1
+
+
+def test_who_landed_first_opens_none_with_a_push(beside):
+    both, _ = beside
+    _rewrite(load(both["ada"]), "Some text.", "More text.", "ada")
+    assert _land(both, "ada").together == [] and _cases(both["ada"]) == []
+
+
+def test_a_sync_tells_it_and_the_next_push_still_opens_the_case(beside, monkeypatch, capsys):
+    both, made = beside
+    monkeypatch.chdir(both["bob"])
+    assert main(["criterion", "sync"]) == 0
+    said = capsys.readouterr().out
+    assert "wrong together since merge" in said and made in said and "--open" in said
+    assert main(["criterion", "sync"]) == 0 and "wrong together" not in capsys.readouterr().out
+    _rewrite(load(both["bob"]), "Some text.", "More text.", "bob")
+    assert len(_land(both, "bob").together) == 1
+
+
+def test_anyone_lists_them_and_opens_the_case(beside, monkeypatch, capsys):
+    both, made = beside
+    cr.sync(load(both["ada"]))
+    (one,) = _combined(both["ada"], monkeypatch, capsys)["found"]
+    assert one["entities"] == [made, RULE] and one["case"] is None and _cases(both["ada"]) == []
+    (told,) = _combined(both["ada"], monkeypatch, capsys, "--open", "--as", "ada")["found"]
+    (case,) = _cases(both["ada"])
+    assert told["case"] == case.id and "bob" in case.get("Proposer").lower()
+    _names_both(both["ada"], made)
+    assert j.unjournaled(load(both["ada"])) == []
+    assert _combined(both["ada"], monkeypatch, capsys)["found"] == []  # a case names it
+
+
+def test_what_was_put_right_since_is_not_told(beside, monkeypatch, capsys):
+    both, _ = beside
+    dep = load(both["ada"])
+    cr.sync(dep)
+    text = (dep.root / RULES).read_text(encoding="utf-8")
+    _journaled(both["ada"], "ada", RULES, text.replace(*reversed(RETIRE)))
+    assert _combined(both["ada"], monkeypatch, capsys)["found"] == []
+
+
+def test_a_merge_with_nothing_beside_it_is_not_looked_at(pair, monkeypatch, capsys):
+    """One pull request after another, each from what the last one left; and a commit nobody knows is no limit."""
+    _retires(pair["ada"], "ada")
+    _land(pair, "ada")
+    root = load(pair["ada"]).root
+    shared = cr.out(root, "rev-parse", "origin/criterion")
+    cr.sync(load(pair["ada"]))
+    assert (
+        combined.merges(root, "HEAD")
+        == []
+        == combined.merges(root, "HEAD", shared)
+        == combined.merges(root, "HEAD", "0" * 40)
+    )
+    assert _combined(pair["ada"], monkeypatch, capsys) == {"found": [], "merges_left_out": 0}
+
+
+def test_a_run_on_github_warns_and_does_not_fail(beside, monkeypatch, capsys):
+    both, made = beside
+    cr.sync(load(both["ada"]))
+    monkeypatch.chdir(both["ada"])
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert main(["criterion", "combined", "--since", "0" * 40]) == 0
+    assert capsys.readouterr().out.startswith("::warning::fine alone, wrong together") and made
 
 
 # --- the check itself

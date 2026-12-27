@@ -91,8 +91,15 @@ class _State:
                     todo.append(up)
         return seen
 
+    def has(self, problem: Problem) -> bool:
+        """Whether what was found in another version of the criterion is still so in this one."""
+        if problem.code == LEADS:
+            return problem.about[0] in self.retired & self.leads(problem.entity)
+        return any((p.code, p.entity, p.about) == (problem.code, problem.entity, problem.about) for p in self.problems)
 
-def _read(dep: Deployment) -> _State:
+
+def read_state(dep: Deployment) -> _State:
+    """What is wrong in the criterion `dep`, read from its files."""
     from catalyst.check import ENTITY_IN_TEXT
 
     corpus = load_corpus(dep)
@@ -135,26 +142,28 @@ def _says_nothing(overlay: Overlay) -> bool:
 @dataclass
 class Combination:
     """Two sides' work merged in the criterion `dep`: `theirs` alone, without this side's changes, and `ours` alone,
-    without the changes of the others."""
+    without the changes of the others. The cases are written in `today`, when `dep` is an earlier version of it."""
 
     dep: Deployment
     theirs: Overlay
     ours: Overlay
+    today: Deployment | None = None
     problems: list[Problem] = field(init=False)
     _files: dict[str, str] = field(init=False, default_factory=dict)
+    _kept: dict[Problem, tuple[tuple[str, str], tuple[str, str]]] = field(init=False, default_factory=dict)
 
     def __post_init__(self) -> None:
         self.problems = [] if _says_nothing(self.theirs) or _says_nothing(self.ours) else self._found()
 
     def _found(self) -> list[Problem]:
-        merged = _read(self.dep)
+        merged = read_state(self.dep)
         self._files = merged.files
         if not merged.problems and not merged.retired:
             return []
         with _with(self.dep, self.theirs) as alone:
-            theirs = _read(alone)
+            theirs = read_state(alone)
         with _with(self.dep, self.ours) as alone:
-            ours = _read(alone)
+            ours = read_state(alone)
         found = merged.problems - theirs.problems - ours.problems
         cited = {(p.entity, i) for p in found for i in p.about}
         for rule in sorted(merged.retired):
@@ -188,6 +197,10 @@ class Combination:
         them = next((p for p in paths if p in self.ours and p != us), next((p for p in paths if p != us), us))
         return (them, self._version(self.theirs, them)), (us, self._version(self.ours, us))
 
+    def keep_versions(self, problem: Problem) -> None:
+        """Read now what a case for the problem will name: `dep` is a temporary folder."""
+        self._kept[problem] = self._sides(problem)
+
     def open_cases(
         self, signer: dict, who: str, write: Callable[[str, dict[str, str]], None], held: bool = True
     ) -> list:
@@ -204,7 +217,7 @@ class Combination:
                 continue
             told: dict = {"problem": str(problem), "entities": [problem.entity, *problem.about], "case": None}
             try:
-                told["case"], files = self.case(load_corpus(self.dep), problem, signer, who)
+                told["case"], files = self.case(load_corpus(self.today or self.dep), problem, signer, who)
                 if files:
                     write(told["case"], files)
             except (proposals.ProposalError, EditError, IdError, serve.ServeError, KeyError, OSError) as exc:
@@ -217,20 +230,21 @@ class Combination:
         same entities already. `who` did our side's work."""
         from catalyst import gates, journal, proposals
 
+        home = self.today or self.dep
         named = " and ".join([problem.entity, *problem.about])
         case = proposals.open_about(corpus, named)
         if case is not None:
             return case.id, {}
-        (there, theirs), (here, ours) = self._sides(problem)
+        (there, theirs), (here, ours) = self._kept.get(problem) or self._sides(problem)
         shas = theirs, ours
-        others = ", ".join(gates.authors(self.dep, journal.WC + there, shas[0])) or "the shared branch"
+        others = ", ".join(gates.authors(home, journal.WC + there, shas[0])) or "the shared branch"
         why = (
             f"Two changes landed that are each fine alone and wrong together: `{there}`, by {others}, and `{here}`, by "
             f"{who}. {problem.entity} {problem.message}.\n\nNeither side had this alone. Both changes stand; decide "
             "which one follows the other."
         )
         return proposals.new_case(
-            self.dep,
+            home,
             corpus,
             f"{named} are wrong together",
             {

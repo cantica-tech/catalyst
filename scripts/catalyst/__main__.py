@@ -2645,6 +2645,28 @@ def _wrong_together(found: list[dict]) -> None:
         print(f"fine alone, wrong together with work published meanwhile: {one['problem']} ({case})")
 
 
+def _landed_together(look, github: bool = False) -> None:
+    """Say what merges on the shared branch made wrong together, each a warning on a GitHub run."""
+    for clash in look.clashes:
+        said = f"fine alone, wrong together since merge {clash.merge.commit[:10]} ({clash.author}): {clash.problem}"
+        print(f"::warning::{said}" if github else said)
+    if look.clashes and not github:
+        print("`catalyst criterion combined --open` opens a case for each, which a person decides")
+    if look.left_out:
+        print(f"{look.left_out} earlier merge(s) not looked at")
+
+
+def _look_after_sync(dep, old: str) -> None:
+    """What the merges a sync brought in made wrong. The sync is done: a failure here is only said."""
+    from catalyst import combined
+    from catalyst.criterion import CriterionError
+
+    try:
+        _landed_together(combined.on_sync(dep, old))
+    except (CriterionError, OSError) as exc:
+        print(f"catalyst: the merges brought in were not looked at ({exc})")
+
+
 def _asking(args, act, undone: str = "nothing was published"):
     """`act` (a push or a pull), given the answers, asking about each part both sides changed (law L4: the person's to say): on a
     terminal one by one; anywhere else they are printed for the user, nothing is done, and this returns None."""
@@ -2887,6 +2909,32 @@ def cmd_analysis(args) -> int:
     return 0
 
 
+def _criterion_combined(args, dep) -> int:
+    """`criterion combined`: what pull requests merged one after the other made wrong; `--open` opens the cases."""
+    from catalyst import combined
+
+    look = combined.Look(dep, combined.merges(dep.root, "HEAD", args.since or ""))
+    if args.open:
+        from catalyst.corpus import load_corpus
+        from catalyst.ids import resolve_signer
+
+        signer = resolve_signer(dep, load_corpus(dep), args.as_user, "share")
+        found = look.open_cases(signer, "catalyst criterion combined")
+    else:
+        found = [clash.told() for clash in look.clashes]
+    if args.json:
+        print(json.dumps({"found": found, "merges_left_out": look.left_out}, indent=2, ensure_ascii=False))
+    elif args.open:
+        _wrong_together(found)
+        if any(one["case"] for one in found):
+            print("`catalyst criterion push` publishes them")
+    else:
+        _landed_together(look, github=os.environ.get("GITHUB_ACTIONS") == "true")
+    if not found and not args.json:
+        print("nothing that merges made wrong together is left without a case")
+    return 1 if any(args.open and not one["case"] for one in found) else 0
+
+
 def cmd_criterion(args) -> int:
     from catalyst import criterion as cr
 
@@ -2980,10 +3028,14 @@ def cmd_criterion(args) -> int:
         )
         return 0
     if sub == "sync":
+        old = cr.run(dep.root, "rev-parse", "-q", "--verify", "HEAD", check=False).stdout.strip()
         print(f"working copy at {cr.sync(dep)} (shared branch {cr.shared_branch(dep)})")
+        _look_after_sync(open_deployment(args), old)
         if not dep.standalone and cr.is_submodule(dep.project_root):
             print("the product repository's .criterion pointer moved: commit it to pin these rules")
         return 0
+    if sub == "combined":
+        return _criterion_combined(args, dep)
     if sub == "integrity":
         problems = cr.integrity(dep.root, args.head, args.parent or None)
         for p in problems:
@@ -3072,16 +3124,20 @@ def cmd_share(args) -> int:
             print(f"vs shared: {st.ahead} ahead, {st.behind} behind")
         return 0
     if args.share_command == "pull":
+        from catalyst import criterion as cr
         from catalyst.corpus import load_corpus
         from catalyst.ids import resolve_signer
 
         sign = lambda: resolve_signer(dep, load_corpus(dep), getattr(args, "as_user", None), "share")  # noqa: E731
+        old = cr.run(dep.root, "rev-parse", "-q", "--verify", "HEAD", check=False).stdout.strip()
         at = _asking(args, lambda answers: share.pull(sign, answers), "the pull stopped, no file changed")
         if at is None:
             return NEEDS_ASSENT
         for case in getattr(share, "cases", ()):
             print(f"{case} holds the versions you dispute: the shared one stands until it is decided")
         print(f"criterion at {at} ({share.driver})")
+        if share.driver == "git":
+            _look_after_sync(open_deployment(args), old)
         return 0
     from catalyst.corpus import load_corpus
     from catalyst.ids import resolve_signer
@@ -5108,6 +5164,16 @@ def build_parser() -> argparse.ArgumentParser:
     q = cs.add_parser("sync", help="fast-forward to the shared branch (refuses with local work)")
     q.add_argument("--url", help="the criterion repository, when the deployment is still local only")
     q.add_argument("--yes", action="store_true", help="with --url: the user agreed to publish (INV-4)")
+    q.set_defaults(func=cmd_criterion)
+    q = cs.add_parser("combined", help="what pull requests merged one after the other made wrong together")
+    q.add_argument("--since", metavar="REV", help="only merges after this commit (default: the latest 10 of all)")
+    q.add_argument("--open", action="store_true", help="open a case for each, for a person to decide")
+    q.add_argument(
+        "--as",
+        dest="as_user",
+        help="you, as logged in: names only the verified identity, never another person (fw-IDENTITY-000002)",
+    )
+    q.add_argument("--json", action="store_true", help="machine-readable output (JSON on stdout)")
     q.set_defaults(func=cmd_criterion)
     q = cs.add_parser("integrity", help="fail if a merge lost any ID, index row or journal line")
     q.add_argument("--head", default="HEAD")
