@@ -9,7 +9,7 @@ import random
 import pytest
 
 import test_catalyst_criterion as shared
-from catalyst import criterion as cr, gates, generated, indexes, journal as j, store
+from catalyst import criterion as cr, derived, gates, generated, indexes, journal as j, store
 from catalyst.__main__ import main
 from catalyst.corpus import load_corpus
 from catalyst.deployment import load
@@ -90,7 +90,7 @@ def _errors(dep) -> str:
 
 def test_two_people_cite_one_entity_and_both_publish_on_git(world, monkeypatch):  # noqa: F811
     """Both sides extend the same generated row, which git alone reports as a conflict."""
-    monkeypatch.setattr(generated, "merger", _with_steps(generated.merger))
+    monkeypatch.setattr(derived, "sources", _with_steps(derived.sources))
     for who, step in (("ada", "`S-1`"), ("bob", "`S-2`")):
         _rewrite(load(world[who]), "| Open |\n", f"| Open |\n| **Steps** | {step} |\n", who)
     a = shared.push(world, "ada", "a step")
@@ -111,14 +111,8 @@ def test_a_conflict_in_what_people_wrote_still_stops_a_push_on_git(world):  # no
 
 
 def _with_steps(real):
-    """The fixture module declares no back-reference: treat `Steps` as one, as the merge sees a module's."""
-
-    def merger(dep, rel):
-        if rel.startswith("items/ITEM-"):
-            return lambda b, o, t: generated.merge_entity(b, o, t, {"Steps"})
-        return real(dep, rel)
-
-    return merger
+    """The fixture module declares no back-reference: treat `Steps` as one, as a module's is."""
+    return lambda dep: {**real(dep), ("ITEM", "Steps"): []}
 
 
 def _rewrite(dep, old: str, new: str, who: str, newline: str | None = None) -> None:
@@ -217,7 +211,7 @@ def test_a_pull_merges_generated_content_and_journals_it(machines, capsys):  # n
 
 
 def test_both_authors_of_an_entity_a_pull_merged_are_recorded(machines, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(generated, "merger", _with_steps(generated.merger))
+    monkeypatch.setattr(derived, "sources", _with_steps(derived.sources))
     ada, bob = machines("ada"), machines("bob")
     _rewrite(load(bob), "Text.", "Text, edited by Bob.", "bob")
     machines("ada")
@@ -233,7 +227,7 @@ def test_both_authors_of_an_entity_a_pull_merged_are_recorded(machines, monkeypa
 
 def test_an_editor_that_saves_windows_line_endings_does_not_block_the_merge(machines, monkeypatch, capsys):  # noqa: F811
     """As on Windows: git stores the file with LF (`core.autocrlf`), the working copy holds CRLF on every line."""
-    monkeypatch.setattr(generated, "merger", _with_steps(generated.merger))
+    monkeypatch.setattr(derived, "sources", _with_steps(derived.sources))
     for name, value in {"COUNT": "1", "KEY_0": "core.autocrlf", "VALUE_0": "true"}.items():
         monkeypatch.setenv(f"GIT_CONFIG_{name}", value)
     ada, bob = machines("ada"), machines("bob")

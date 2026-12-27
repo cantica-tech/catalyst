@@ -120,12 +120,34 @@ def case_text(
     return re.sub(r"^\|\s*1\s*\|\s*\{\{proposer\}\}.*$", lambda _m: revision, text, count=1, flags=re.M)
 
 
+def _entity_of(dep: Deployment, corpus: Corpus, rel: str) -> str:
+    """What a case for the criterion file `rel` names: the entity it holds, else the file."""
+    return next((a.id for defs in corpus.artifacts.values() for a in defs if a.file == dep.root / rel), rel)
+
+
+def open_conflict(dep: Deployment, corpus: Corpus, rel: str) -> Artifact | None:
+    """The open case for a merge conflict that names the criterion file `rel`."""
+    entity = _entity_of(dep, corpus, rel)
+    for art in corpus.by_prefix.get(RECONCILIATION, []):
+        if is_open(art) and _clean(art.get("Trigger")) == CONFLICT and _clean(art.get("Entity")) == entity:
+            return art
+    return None
+
+
 def conflict_case(
-    dep: Deployment, corpus: Corpus, rel: str, versions: tuple[str, str], signer: dict, proposer: str, why: str
+    dep: Deployment,
+    corpus: Corpus,
+    rel: str,
+    versions: tuple[str, str],
+    signer: dict,
+    proposer: str,
+    why: str,
+    waiting: str = "as accepted by the server",
+    note: str = "The version waiting to land",
 ) -> tuple[str, dict[str, str]] | None:
-    """An open case for the criterion file `rel`, changed on the shared branch and in a landing (`versions`, their
-    blobs): its ID and the files to write (the case, its index), nothing written here. None when an open case for a
-    merge conflict already names it."""
+    """An open case for the criterion file `rel`, changed on the shared branch and in work that has not landed
+    (`versions`, their blobs; `waiting` and `note` say whose the second is): its ID and the files to write (the case,
+    its index), nothing written here. None when an open case for a merge conflict already names it."""
     from catalyst import indexes
     from catalyst.edit import slug
     from catalyst.ids import next_entity_id
@@ -134,11 +156,10 @@ def conflict_case(
     folder = dep.folder(etd)
     if folder is None:
         raise ProposalError("this deployment has no reconciliations folder")
-    entity = next((a.id for defs in corpus.artifacts.values() for a in defs if a.file == dep.root / rel), rel)
+    if open_conflict(dep, corpus, rel) is not None:
+        return None
+    entity = _entity_of(dep, corpus, rel)
     cases = corpus.by_prefix.get(RECONCILIATION, [])
-    for art in cases:
-        if is_open(art) and _clean(art.get("Trigger")) == CONFLICT and _clean(art.get("Entity")) == entity:
-            return None
     case_id = next_entity_id(dep, corpus, RECONCILIATION, signer)
     title = f"Two versions of {entity} to settle"
     path = folder / f"{RECONCILIATION}-{case_id.split('-')[1]}-{slug(title)}.md"
@@ -148,10 +169,10 @@ def conflict_case(
         "Trigger": f"`{CONFLICT}`",
         "Proposer": proposer,
         "Baseline": f"`{versions[0]}` — `{rel}` on the shared branch",
-        "Proposed": f"`{versions[1]}` — `{rel}` as accepted by the server",
+        "Proposed": f"`{versions[1]}` — `{rel}` {waiting}",
         "Signed-off-by": who,
     }
-    row = f"| 1 | {proposer} | {journal.now()} | `{versions[1]}` | The version waiting to land |"
+    row = f"| 1 | {proposer} | {journal.now()} | `{versions[1]}` | {note} |"
     text = case_text(dep, case_id, title, path.name, fields, why, row)
     index = folder / f"{folder.name}.md"
     listed = Artifact(case_id, RECONCILIATION, path, title, {"Status": "Open", **fields})

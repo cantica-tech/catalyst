@@ -8,6 +8,14 @@ messages.
 
 ## 0.141.0 — unreleased
 
+- Changed: a push through git (`criterion push`, `share push`) merges each entity and rule document both sides changed
+  part by part: changes to different fields, sections or rules land together, neighbouring rows and a renamed file
+  included. A part both changed is asked about, with both versions, before anything is published (exit `3`):
+  `--take-shared <code>` keeps the shared one, `--dispute <code>` opens a `RECON-` case holding both, the shared one
+  standing until it is decided. Two edits of one section, which git blended when their lines were apart, are now asked
+  about. The merge's entry says what was contested (`contested`); `share push --json` lists the cases (REQ-000146,
+  FR-000626, FR-000628, STEP-000235).
+- Fixed: a push after its pull request was squashed no longer meets its own earlier version as a conflict (STEP-000235).
 - Changed: `catalyst reconcile <case> accept` takes a proposal whose entity changed since, when the parts the proposal
   changes did not: what others changed elsewhere stays, and the entry names the authors of both versions. A part both
   changed is refused by name; `accept-with-edits` follows the same rule. Approvals of the proposed version do not count

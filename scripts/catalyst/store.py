@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -211,11 +211,12 @@ class GitShare:
         except cr.NeedsURL:
             raise ShareError(NOT_SHARED) from None
 
-    def push(self, signer: dict, message: str, open_pr: bool = True) -> dict:
+    def push(self, signer: dict, message: str, open_pr: bool = True, answers: Mapping[str, str] | None = None) -> dict:
+        """`answers` are the person's for the parts both sides changed (`criterion.push`)."""
         from catalyst import criterion as cr
 
         try:
-            res = cr.push(self.dep, signer, message, open_pr=open_pr)
+            res = cr.push(self.dep, signer, message, open_pr=open_pr, answers=answers)
         except cr.NeedsURL:
             raise ShareError(NOT_SHARED) from None
         return {
@@ -224,6 +225,7 @@ class GitShare:
             "pull_request": res.pr,
             "pull_request_note": res.pr_note,
             "regenerated": res.regenerated,
+            "cases": res.cases,
         }
 
 

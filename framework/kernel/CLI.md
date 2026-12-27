@@ -73,7 +73,7 @@ also accepted after `serve`).
 | `0` | Success. Also: `check`, `hook stop` and `hook commit-msg` outside any project (below); `hook stop` when it does not block; `hook start`, `inbox`, `report` and `criterion status` always. |
 | `1` | Failure: a check found errors (or warnings under `--strict`), an argument's value was refused once checked, the signer was refused, a git operation failed, or the environment did not allow it (an `agent run` with no adapter for the agent, or the agent's CLI not on `PATH`). The reason is on stderr. |
 | `2` | A usage error: argparse's (an unknown option, a missing argument, a bad choice) and the arguments the commands refuse themselves — `init` with neither or both of `--module`/`--no-module`, no reachable `--kernel` or no user name; `module install\|upgrade` without a reachable kernel; `workspace init` without a user name; `sync plan\|apply` or `module upgrade` on a workspace criterion; `id next --count 0`, or `--peek` with `--count`; `--working-copy` given to a command that finds the project itself; `agent run` of a command §4 does not have. **Also** `hook stop` when it blocks (Claude Code's protocol: exit `2` with the reason on stderr). |
-| `3` | Not done for lack of the user's assent (INV-4): a command that publishes or writes outside the criterion (`share push`, `share create`, `criterion push`, `criterion create <url>`, a first `--url` on `criterion sync`, `criterion protect`, `hook install`, `serve landing connect`, `serve members open`) printed what it would do; show it to the user and re-run with `--yes` once they agree. On a terminal it asks instead (a "no" also exits `3`). |
+| `3` | Not done for lack of the user's assent (INV-4): a command that publishes or writes outside the criterion (`share push`, `share create`, `criterion push`, `criterion create <url>`, a first `--url` on `criterion sync`, `criterion protect`, `hook install`, `serve landing connect`, `serve members open`) printed what it would do; show it to the user and re-run with `--yes` once they agree. On a terminal it asks instead (a "no" also exits `3`). **Also** a push through git that met a part both sides changed: the user answers for each with `--take-shared` or `--dispute` (`criterion push`, step 3). |
 | `4` | No deployment: no `catalyst.toml` (or legacy pointer) at or above the directory or `--project` (`where`, `open`, `move`, `migrate`, `task`, `share join`, `criterion join` and every command that needs one), a project whose criterion is not reachable (`where` and `open` report that one and exit `1`), or `--working-copy` naming no working copy. Until kernel `0.121.0` this was `2` (migration `0.121.0`). |
 
 Other codes: `catalyst task` returns Task's own exit code once Task runs,
@@ -218,7 +218,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst share info` | the driver, where the shared copy is, what it can do | `--json` |
 | `catalyst share status` | this criterion against its shared copy | `--fetch`, `--json` |
 | `catalyst share pull` | bring in what the shared copy has (git: refuses with unpublished work; server: stops on a conflict) | — |
-| `catalyst share push` | publish this criterion's changes (git: a topic branch and a pull request) | `--as`, `--json`, `--message`, `--no-pr`, `--yes` |
+| `catalyst share push` | publish this criterion's changes (git: a topic branch and a pull request) | `--as`, `--dispute`, `--json`, `--message`, `--no-pr`, `--take-shared`, `--yes` |
 | `catalyst share create <url>` | publish a local-only criterion for the first time (git, or a server) | `--as`, `--branch`, `--driver`, `--protect`, `--yes` |
 | `catalyst share join <url>` | bring a shared criterion to this machine (a project with catalyst.toml) | — |
 | `catalyst share login <url>` | keep this user's token for a catalyst serve server (in catalyst's home) | `--token` |
@@ -230,7 +230,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst criterion status` | the working copy against the shared branch | `--fetch` |
 | `catalyst criterion create <url>` | version the working copy for sharing; with a URL, publish it as the .criterion submodule | `--branch`, `--yes` |
 | `catalyst criterion join` | check out a shared deployment in a clone of the product | `--url` |
-| `catalyst criterion push` | commit, rebase, check, push a topic branch, open a pull request | `--as`, `--message`, `--no-pr`, `--url`, `--yes` |
+| `catalyst criterion push` | commit, rebase, check, push a topic branch, open a pull request | `--as`, `--dispute`, `--message`, `--no-pr`, `--take-shared`, `--url`, `--yes` |
 | `catalyst criterion sync` | fast-forward to the shared branch (refuses with local work) | `--url`, `--yes` |
 | `catalyst criterion integrity` | fail if a merge lost any ID, index row or journal line | `--head`, `--parent` |
 | `catalyst criterion protect` | branch protection for the shared branch (GitHub) | `--yes` |
@@ -2260,7 +2260,10 @@ remote, or a project file naming its repository, uses `git`, any other
   prints what it would publish — uncommitted changes, local commits, and
   whether they are added to the open topic branch (its pull request: one
   batch) or start a new one — and exits `3` (INV-4). When the branch is
-  pushed but no pull request could be opened, it says so and why.
+  pushed but no pull request could be opened, it says so and why. On git, a
+  part both sides changed is asked about, and answered with `--take-shared
+  <code>` or `--dispute <code>` (`criterion push`, step 3); `--json` lists
+  the cases opened (`cases`).
 - `create <url> [--branch <name>] [--protect] [--yes]`: publish a local-only
   criterion for the first time (git: `criterion create <url>`); `--protect`
   also makes pull requests and the `catalyst` check required on the shared
@@ -2588,7 +2591,7 @@ the current branch, the count of uncommitted changes and, when the
 remote has the shared branch, how far the working copy is ahead of and
 behind it. `--fetch` fetches first. Always exits `0`.
 
-#### `catalyst criterion push -m <message> [--as <user>] [--no-pr] [--url <url>] [--yes]`
+#### `catalyst criterion push -m <message> [--as <user>] [--no-pr] [--url <url>] [--take-shared <code>]… [--dispute <code>]… [--yes]`
 
 Without `--yes`, it prints what it would publish and exits `3` (INV-4; on a
 terminal it asks). `create <url>` and a first `--url` on `sync` publish too,
@@ -2611,23 +2614,37 @@ order:
    first. Rewrites `.gitattributes`; commits every change with
    `<message>`.
 3. Rebases onto the shared branch (after fetching the other contributors'
-   journal pins, so their entries verify). A file that conflicts only in what
-   catalyst generates (a field derived from other entities' references) is
-   merged by what each side added and removed. Not when one side changed the
-   entity's `Status`: its guard may no longer hold, so a person settles it.
-   Any other conflict aborts the rebase and fails with the conflicting
-   files: nothing is pushed. Resolve by hand, or withdraw your side and
-   record a proposed resolution as a `RECON-` case for a human to accept
-   (`/reconcile`); never apply one automatically. To withdraw a conflicting
-   edit, see below. The conflict is journaled and committed on the topic
-   branch, once per set of versions: `action: "conflict"`, no file, the
-   versions both sides hold (`versions`, REQ-000145).
+   journal pins, so their entries verify). An entity or a rule document both
+   sides changed is merged part by part (its title, a field, a section, a
+   rule), never as git blends its lines (REQ-000146).
+   A part one side changed lands, a renamed file included; a list field, and
+   one catalyst derives from other entities' references, takes both sides'
+   additions and removals.
+
+   A part both changed to different values is asked about, and so is a
+   `Status` one side moved while the other changed what cites the entity:
+   its guard may no longer hold. It prints both versions and a code,
+   publishes nothing and exits `3`; on a terminal it asks. The person
+   whose work this is answers (law L4), never an agent for them.
+   `--take-shared <code>`: the shared version stands, and the matter is
+   closed. `--dispute <code>`: it stands until a person decides the
+   `RECON-` case this opens, which holds both; an open case for the same
+   document takes the version as a revision. Everything else lands. A
+   code is of two versions: when either changes, it is asked again.
+
+   Any other file git cannot merge (under `IAM/`, one a side removed)
+   aborts the rebase and fails with the conflicting files: nothing is
+   pushed, and a person settles them by hand. A push that stops, to ask or
+   on a conflict, is journaled and committed on the topic branch, once per
+   set of versions: `action: "conflict"`, no file, the versions both sides
+   hold (`versions`, REQ-000145).
 4. Regenerates the indexes (`index regen`) and, when the union merge or
    the regeneration changed an index, appends one journal entry
    (`command: "catalyst criterion push"`, `action: "update"`) recording
    their merged state, and commits it. The entry's `authors` name everyone
    whose version a merged file holds; none of them can approve it at a gate.
-   Its `versions` name the three versions of each file both sides changed.
+   Its `versions` name the three versions of each file both sides changed,
+   and `contested` each part asked about, with `shared` or its case.
 5. Runs `catalyst check`, then `integrity` against the shared branch
    (nothing it records may be missing). Either failing pushes nothing.
 6. With no commit ahead of the shared branch, prints `nothing to push`
@@ -2642,9 +2659,9 @@ order:
 
 Once the pull request is merged, `sync` brings the result back.
 
-**To withdraw a conflicting edit** (step 3) and propose it instead. Which
-version stands is a person's decision: an agent runs this only when told to
-(law L4). In the criterion's working copy (`catalyst where` says where), with
+**To withdraw a conflicting edit** by hand (step 3) and propose it instead;
+`--dispute` keeps both versions without this. Which version stands is a
+person's decision: an agent runs this only when told to (law L4). In the criterion's working copy (`catalyst where` says where), with
 the edit already committed by the push that stopped:
 
 ```sh
@@ -3314,6 +3331,8 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--as` `AS_USER` | you, as logged in: names only the verified identity, never another person (fw-IDENTITY-000002) |
 |  | `--no-pr` | git: push the branch without opening a pull request |
 |  | `--yes` | the user agreed to publish what the preview shows (INV-4) |
+|  | `--take-shared` `CODE` | the user's answer for a part both sides changed: the shared version stands (repeatable) |
+|  | `--dispute` `CODE` | the user's answer for a part both sides changed: open a case holding both versions (repeatable) |
 |  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst share create` | `<url>` | the criterion repository (empty, or holding this history), or a server's URL |
 |  | `--driver` `DRIVER` | git (default) or a catalyst serve server (one of `git`, `serve`; default `git`) |
@@ -3360,6 +3379,8 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--no-pr` | push the branch without opening a pull request |
 |  | `--url` `URL` | the criterion repository, when the deployment is still local only |
 |  | `--yes` | the user agreed to publish what the preview shows (INV-4) |
+|  | `--take-shared` `CODE` | the user's answer for a part both sides changed: the shared version stands (repeatable) |
+|  | `--dispute` `CODE` | the user's answer for a part both sides changed: open a case holding both versions (repeatable) |
 | `catalyst criterion sync` | `--url` `URL` | the criterion repository, when the deployment is still local only |
 |  | `--yes` | with --url: the user agreed to publish (INV-4) |
 | `catalyst criterion integrity` | `--head` `HEAD` | the merge commit to check (default `HEAD`) |

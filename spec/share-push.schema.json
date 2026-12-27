@@ -45,6 +45,13 @@
       },
       "description": "The generated files rewritten before publishing."
     },
+    "cases": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "git: the RECON- cases that hold what this push disputes (REQ-000146)."
+    },
     "seq": {
       "type": "integer",
       "description": "serve: the batch's sequence number."

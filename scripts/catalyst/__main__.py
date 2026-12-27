@@ -2626,6 +2626,61 @@ def _assented(args, what: str, ask: str = "Publish?", act: str = "publishing") -
     return False
 
 
+def _answers(args) -> dict[str, str]:
+    """The answers given on the command line, by question code."""
+    from catalyst.shared_merge import DISPUTED, SHARED
+
+    taken, disputed = set(args.take_shared or ()), set(args.dispute or ())
+    if both := taken & disputed:
+        raise SystemExit(f"catalyst: {', '.join(sorted(both))}: take the shared version or dispute it, not both")
+    return {**dict.fromkeys(taken, SHARED), **dict.fromkeys(disputed, DISPUTED)}
+
+
+def _push_asking(args, push):
+    """`push`, given the answers, asking about each part both sides changed (law L4: the person's to say): on a
+    terminal one by one; anywhere else they are printed for the user, nothing is published, and this returns None."""
+    from catalyst.criterion import Unanswered
+    from catalyst.shared_merge import DISPUTED, SHARED
+
+    answers = _answers(args)
+    while True:
+        try:
+            return push(answers)
+        except Unanswered as exc:
+            for q in exc.questions:
+                print(f"{q.title}: changed on both sides  [{q.code}]\n{q.show()}")
+                if sys.stdin.isatty():
+                    said = input("keep the [s]hared version, [d]ispute it, or stop? [s/d/N] ").strip().lower()
+                    if said not in ("s", "d"):
+                        print("catalyst: nothing was published", file=sys.stderr)
+                        return None
+                    answers[q.code] = SHARED if said == "s" else DISPUTED
+            if not sys.stdin.isatty():
+                print(
+                    "catalyst: nothing was published. Each part above is the user's to answer for, never an agent's "
+                    "(law L4): show them both versions, then re-run with `--take-shared <code>` (the shared version "
+                    "stands) or `--dispute <code>` (it stands until a person decides the RECON- case holding both)",
+                    file=sys.stderr,
+                )
+                return None
+
+
+def _add_answers(q) -> None:
+    """The options that answer for a part both sides changed."""
+    q.add_argument(
+        "--take-shared",
+        action="append",
+        metavar="CODE",
+        help="the user's answer for a part both sides changed: the shared version stands (repeatable)",
+    )
+    q.add_argument(
+        "--dispute",
+        action="append",
+        metavar="CODE",
+        help="the user's answer for a part both sides changed: open a case holding both versions (repeatable)",
+    )
+
+
 def _ask_url(exc) -> str:
     """Ask for the criterion repository's URL on an interactive terminal;
     elsewhere (an agent, CI) the error stands and names --url."""
@@ -2892,7 +2947,13 @@ def cmd_criterion(args) -> int:
             return 0
         if not _assented(args, pv.describe()):
             return NEEDS_ASSENT
-        res = cr.push(dep, signer, args.message, open_pr=not args.no_pr)
+        res = _push_asking(
+            args, lambda answers: cr.push(dep, signer, args.message, open_pr=not args.no_pr, answers=answers)
+        )
+        if res is None:
+            return NEEDS_ASSENT
+        for case in res.cases:
+            print(f"{case} holds the versions you dispute: the shared one stands until it is decided")
         if res.commits == 0:
             print("nothing to push: the working copy matches the shared branch")
             return 0
@@ -3027,7 +3088,19 @@ def cmd_share(args) -> int:
         return 0
     if not _assented(args, pv.describe()):
         return NEEDS_ASSENT
-    res = share.push(signer, args.message, open_pr=not args.no_pr)
+    if isinstance(share, store.GitShare):
+        res = _push_asking(
+            args, lambda answers: share.push(signer, args.message, open_pr=not args.no_pr, answers=answers)
+        )
+    elif _answers(args):
+        raise store.ShareError(f"--take-shared and --dispute answer a push through git; this one is {share.driver}")
+    else:
+        res = share.push(signer, args.message, open_pr=not args.no_pr)
+    if res is None:
+        return NEEDS_ASSENT
+    if not args.json:
+        for case in res.get("cases") or ():
+            print(f"{case} holds the versions you dispute: the shared one stands until it is decided")
     if args.json:
         print(json.dumps(res, indent=2))
     elif not res["commits"]:
@@ -4888,6 +4961,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     q.add_argument("--no-pr", action="store_true", help="git: push the branch without opening a pull request")
     q.add_argument("--yes", action="store_true", help="the user agreed to publish what the preview shows (INV-4)")
+    _add_answers(q)
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=cmd_share)
     q = ss.add_parser("create", help="publish a local-only criterion for the first time (git, or a server)")
@@ -5026,6 +5100,7 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--no-pr", action="store_true", help="push the branch without opening a pull request")
     q.add_argument("--url", help="the criterion repository, when the deployment is still local only")
     q.add_argument("--yes", action="store_true", help="the user agreed to publish what the preview shows (INV-4)")
+    _add_answers(q)
     q.set_defaults(func=cmd_criterion)
     q = cs.add_parser("sync", help="fast-forward to the shared branch (refuses with local work)")
     q.add_argument("--url", help="the criterion repository, when the deployment is still local only")
