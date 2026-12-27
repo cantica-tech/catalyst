@@ -644,7 +644,10 @@ Through the launcher, `mcp` always runs the newest installed runtime.
 Wires catalyst into an agent at user level — never into a project — or
 removes it: `claude-code` (`claude mcp add --scope user`, and the Stop and
 SessionStart hooks in `~/.claude/settings.json`), `copilot` (`~/.copilot/mcp-config.json`,
-`~/.copilot/hooks/catalyst.json` — read by VS Code's agent too), `vscode`
+`~/.copilot/hooks/catalyst.json` — read by VS Code's agent too — and the
+personal skill `~/.copilot/skills/catalyst/SKILL.md`, which gives Copilot CLI
+the slash command `/catalyst <command> [<arguments>]`; a skill of that name
+catalyst did not write is left alone), `vscode`
 (the user profile's `mcp.json`), `cursor` (`~/.cursor/mcp.json`,
 `hooks.json`), `codex` (`[mcp_servers.catalyst]` in `config.toml`, and the
 Stop and SessionStart hooks in `hooks.json`, both in `$CODEX_HOME`, else
@@ -690,7 +693,19 @@ project's agent (the one `catalyst open --agent` records for this user;
 agent is given the command's procedure — the text the `catalyst mcp`
 prompts give — and runs under the user's own agent settings: catalyst
 passes no flag that widens its permissions, so a tool the settings do not
-allow is refused and reported as denied (laws L3, L4).
+allow is refused and reported as denied (laws L3, L4). One exception:
+`/sync-framework` with Copilot may use every tool of catalyst's MCP server
+(`--allow-tool=catalyst`) and read and edit the files of the project's
+criterion (`--add-dir`, `--allow-tool=write(…)`), for that run only. Copilot
+denies in `-p` mode whatever no rule allows, so an upgrade could neither run
+catalyst nor carry out a migration's judgment steps. The criterion's `.git` and
+`.venv` stay closed to its edits; the shell, and edits in the project, stay the
+user's to allow.
+
+An upgrade is started by the newest runtime on the machine when the project's
+own catalyst is older: the launcher runs it for `agent run sync-framework` and
+for `sync`. An old catalyst may not know how to reach the release asked for.
+Every other command runs the project's own.
 
 Its output is normalized to events (`spec/run-event.schema.json`): `start`
 (agent, command, arguments), `session` (model, session), `text`, `tool` (a

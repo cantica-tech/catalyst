@@ -46,6 +46,18 @@ messages.
   changes did not: what others changed elsewhere stays, and the entry names the authors of both versions. A part both
   changed is refused by name; `accept-with-edits` follows the same rule. Approvals of the proposed version do not count
   for a merged one (REQ-000146, FR-000629, STEP-000234). It refused whenever the file had changed.
+- Fixed: an upgrade with Copilot (`catalyst agent run --agent copilot sync-framework`) can run catalyst. Copilot denies,
+  in `-p` mode, whatever no rule allows, so every such upgrade did nothing. That run, and no other, now passes
+  `--allow-tool=catalyst`: catalyst's own MCP server. It may also read and edit the project's criterion, but its `.git`
+  and `.venv`, for the migrations' judgment steps; never the shell (BUG-000109, STEP-000229).
+- New: `/catalyst <command> [<arguments>]` in Copilot CLI's slash menu, e.g. `/catalyst sync-framework`. `catalyst agent
+  install copilot` writes it as a personal skill; run it again on a machine already wired, which `catalyst agent status`
+  reports as incomplete until then (REQ-000148, STEP-000240).
+- Fixed: a Copilot run whose tools were denied is reported as failed, with the tools named (BUG-000109). It was
+  logged as done.
+- Fixed: `catalyst sync`, and an agent run of `/sync-framework`, run the newest catalyst on the machine when the
+  project's own is older (BUG-000109). One before 0.135.2 refused the version an upgrade asks for. Run `catalyst runtime
+  install` to refresh the launcher. An upgrade also starts on a project whose `catalyst.toml` is still flat.
 
 ## 0.140.0 — 2026-12-26
 

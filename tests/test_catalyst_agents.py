@@ -265,3 +265,48 @@ def test_status_says_which_agents_agent_run_can_drive(home, capsys):
     assert (rows["codex"]["binary"], rows["codex"]["runnable"]) == (None, False)
     assert (rows["vscode"]["binary"], rows["vscode"]["runnable"]) == (None, False)
     assert schema_check.problems(list(rows.values()), schema_check.load("agent-status")) == []
+
+
+# --- Copilot's slash command (REQ-000148) ----------------------------------------
+def test_copilot_gets_one_slash_command_at_user_level(home, tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    skill = home / ".copilot" / "skills" / "catalyst" / "SKILL.md"
+    agents.run("copilot", install=True)
+    first = skill.read_bytes()
+    agents.run("copilot", install=True)
+    assert skill.read_bytes() == first and not list(project.iterdir())
+    assert [p.name for p in (home / ".copilot" / "skills").iterdir()] == ["catalyst"]  # none of Copilot's own names
+    (row,) = [r for r in agents.status() if r["agent"] == "copilot"]
+    assert row["installed"] and row["parts"]["catalyst/SKILL.md"]
+    skill.unlink()
+    (row,) = [r for r in agents.status() if r["agent"] == "copilot"]
+    assert not row["installed"] and not row["parts"]["catalyst/SKILL.md"]
+
+
+def test_copilots_slash_command_asks_the_server_and_allows_no_tool():
+    _, front, body = agents.COPILOT_SKILL.split("---\n", 2)
+    fields = dict(line.split(": ", 1) for line in front.splitlines())
+    assert fields.keys() == {"name", "description", "disable-model-invocation"}  # no `allowed-tools`
+    assert fields["name"] == "catalyst" and len(fields["description"]) <= 1024
+    assert body.count("$ARGUMENTS") == 1
+    for said in ("`command` tool", "`catalyst` MCP server", "`name`", "`arguments`", "`cwd`", "no catalyst project"):
+        assert said in body
+
+
+def test_a_persons_own_copilot_skills_are_never_touched(home):
+    skills = home / ".copilot" / "skills"
+    for name in ("catalyst", "mine"):
+        (skills / name).mkdir(parents=True)
+        (skills / name / "SKILL.md").write_text(f"my own {name}\n", encoding="utf-8")
+    before = {p: p.read_bytes() for p in skills.rglob("*") if p.is_file()}
+    assert any("left alone" in line for line in agents.run("copilot", install=True))
+    agents.run("copilot", install=False)
+    assert {p: p.read_bytes() for p in skills.rglob("*") if p.is_file()} == before
+
+    (skills / "catalyst" / "SKILL.md").unlink()
+    (skills / "catalyst").rmdir()
+    agents.run("copilot", install=True)
+    agents.run("copilot", install=False)
+    assert sorted(p.name for p in skills.iterdir()) == ["mine"]
