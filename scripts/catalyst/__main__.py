@@ -5,6 +5,7 @@ output, or JSON with `--json`, and exits non-zero on failure."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import json
 import os
@@ -14,10 +15,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import project_file
 from catalyst import proc, version_string
 from catalyst.analysis import AnalysisError
 from catalyst.criterion import CriterionError
-from catalyst.deployment import DeploymentNotFound, WorkingCopyMissing, load, logical_cwd
+from catalyst.deployment import DeploymentNotFound, OldLayout, WorkingCopyMissing, load, logical_cwd
 from catalyst.ids import IdError
 from catalyst.journal import JournalError, check_tier as journal_check_tier
 from catalyst.store import ShareError
@@ -1192,6 +1194,7 @@ def cmd_admin(args) -> int:
     return 0
 
 
+@project_file.old_layout_accepted()  # a sync converts it
 def cmd_sync(args) -> int:
     """`sync plan|apply` (R2 W4): the mechanical half of /sync-framework."""
 
@@ -1204,7 +1207,6 @@ def _sync(args, dep, module_spec: str | None, plan_only: bool) -> int:
     a git URL[@ref], fetched for the time of the sync."""
     import tempfile
 
-    import project_file
     from catalyst import distribution, modules, sync
 
     if project_file.is_workspace_criterion(dep.root):
@@ -1603,8 +1605,6 @@ def cmd_settings(args) -> int:
 def cmd_where(args) -> int:
     """Where the project's criterion is (roadmap R3.1): the project file, its
     name, and the criterion it resolves to — the home store, or legacy."""
-    import project_file
-
     start = Path(os.path.abspath(args.project)) if args.project else logical_cwd()
     project = project_file.find_up(start)
     if project is None:  # no deployment: 4, as `open` and every command that needs one
@@ -1745,7 +1745,6 @@ def cmd_why(args) -> int:
 
 def cmd_open(args) -> int:
     """`open` (R3.5): make the project ready on this machine and report it."""
-    import project_file
     from catalyst.open import open_project
 
     start = Path(os.path.abspath(args.project)) if args.project else logical_cwd()
@@ -1758,6 +1757,7 @@ def cmd_open(args) -> int:
     return 0 if o.ready else 1
 
 
+@project_file.old_layout_accepted()  # it hands each project to that project's own catalyst, whatever its version
 def cmd_mcp(args) -> int:
     """`mcp`: the stdio MCP server agents register at user level (R3.1c)."""
     from catalyst import mcp
@@ -1791,12 +1791,21 @@ def cmd_agent(args) -> int:
 
 
 def cmd_agent_run(args) -> int:
-    """`agent run <command> [args]` (R5.5): the command's procedure sent to the
-    project's agent from the project's root; its events streamed, then what
-    it cost. Exit 0 when the agent says it succeeded, 1 when not or when it
+    """`agent run <command> [args]` (R5.5): `_agent_run`. An upgrade also reads a
+    `catalyst.toml` in the old layout: it is what converts it, and the launcher
+    starts it with a newer catalyst than the project's own (BUG-000109)."""
+    from catalyst import run as runs
+
+    upgrade = args.command.lstrip("/") == runs.UPGRADE_COMMAND
+    with project_file.old_layout_accepted() if upgrade else contextlib.nullcontext():
+        return _agent_run(args)
+
+
+def _agent_run(args) -> int:
+    """The command's procedure sent to the project's agent from the project's
+    root; its events streamed, then what it cost. Exit 0 when the agent says it succeeded, 1 when not or when it
     could not start (no adapter, its CLI not on PATH), 2 for a command §4
     does not have (a usage error)."""
-    import project_file
     from catalyst import run as runs
     from catalyst.spec import SpecError, load_section4, procedure
 
@@ -1818,7 +1827,7 @@ def cmd_agent_run(args) -> int:
         print(f"catalyst: {exc}", file=sys.stderr)
         return EXIT_USAGE
     try:
-        adapter = runs.adapter_for(agent)
+        adapter = runs.adapter_for(agent, command=args.command, criterion=dep.root)
     except runs.RunError as exc:  # this machine: no adapter, or the agent's CLI not on PATH
         print(f"catalyst: {exc}", file=sys.stderr)
         return 1
@@ -1876,8 +1885,6 @@ def cmd_task(args) -> int:
     Taskfile; its tasks are reached through this verb (or `task -t`)."""
     import shutil
 
-    import project_file
-
     start = Path(os.path.abspath(args.project)) if args.project else logical_cwd()
     project = project_file.find_up(start)
     if project is None:
@@ -1926,14 +1933,17 @@ def cmd_runtime(args) -> int:
     runtime, the launcher, and the project's criterion .venv."""
     import tempfile
 
-    import project_file
     from catalyst import runtime as rt, version_string
 
     version = version_string()
     start = Path(os.path.abspath(args.project)) if args.project else logical_cwd()
     project = project_file.find_up(start)
-    criterion = project_file.resolve(project) if project else None
-    name = project_file.project_name(project_file.read_dir(project)) if project else None
+    old = None  # a project in the old layout: the machine's runtime is still managed, that project's is left alone
+    try:
+        criterion = project_file.resolve(project) if project else None
+        name = project_file.project_name(project_file.read_dir(project)) if project else None
+    except project_file.OldLayoutError as exc:
+        criterion, name, old = None, None, str(exc)
     home_store = criterion is not None and name is not None and criterion == project_file.home_criterion(name)
     if args.runtime_command == "prune":  # REQ-000104: runtimes are a build cache; criteria run their .venv
         out = rt.prune(version, apply=args.yes)
@@ -1974,6 +1984,8 @@ def cmd_runtime(args) -> int:
             if home_store:
                 venv, changed = rt.install_into(criterion, version, pyz)
                 lines.append(f"criterion runtime: {venv} ({'installed' if changed else 'already ' + version})")
+            elif old is not None:
+                lines.append(f"criterion runtime: not installed, {old}")
             elif criterion is not None:
                 lines.append(
                     "legacy deployment (.criterion in the project): no .venv; `catalyst migrate --apply` first"
@@ -1988,7 +2000,6 @@ def cmd_runtime(args) -> int:
 def cmd_move(args) -> int:
     """`move --to-home | --name <new>` (R2 W5): legacy deployment to the home
     store, or rename a project."""
-    import project_file
     from catalyst import move
 
     start = Path(os.path.abspath(args.project)) if args.project else logical_cwd()
@@ -2009,13 +2020,13 @@ def cmd_move(args) -> int:
     return 0
 
 
+@project_file.old_layout_accepted()  # a migration converts it
 def cmd_migrate(args) -> int:
     """`migrate [--apply]` (R3.4, G-43): what this deployment is behind on —
     a legacy layout, the templates its migrations add, the steps left to a
     person — and, with --apply, the mechanical part, journaled."""
     import tempfile
 
-    import project_file
     from catalyst import migrate
     from catalyst.bundle import default_kernel
 
@@ -2069,7 +2080,6 @@ def cmd_migrate(args) -> int:
                     runtime=not args.no_runtime,
                     templates=set(args.template or []),
                     since=args.since,
-                    sections=args.sections,
                 )
     except (migrate.MigrateError, IdError, JournalError, OSError) as exc:
         print(f"catalyst: {exc}", file=sys.stderr)
@@ -2533,6 +2543,9 @@ def cmd_hook(args) -> int:
         try:
             hook_dep = open_deployment(args)
             corpus = load_corpus(hook_dep)
+        except OldLayout as exc:  # said, since nothing else tells that this commit was not checked
+            print(f"catalyst: commit not checked: {exc}", file=sys.stderr)
+            return 0
         except DeploymentNotFound:
             return 0
         git_dir = subprocess.run(
@@ -2624,6 +2637,89 @@ def _assented(args, what: str, ask: str = "Publish?", act: str = "publishing") -
         file=sys.stderr,
     )
     return False
+
+
+def _answers(args) -> dict[str, str]:
+    """The answers given on the command line, by question code."""
+    from catalyst.shared_merge import DISPUTED, SHARED
+
+    taken, disputed = set(args.take_shared or ()), set(args.dispute or ())
+    if both := taken & disputed:
+        raise SystemExit(f"catalyst: {', '.join(sorted(both))}: take the shared version or dispute it, not both")
+    return {**dict.fromkeys(taken, SHARED), **dict.fromkeys(disputed, DISPUTED)}
+
+
+def _wrong_together(found: list[dict]) -> None:
+    """Say what is wrong only since this work met the others' (FR-000630), and which case names it."""
+    for one in found:
+        case = f"{one['case']} names both changes" if one["case"] else one.get("why") or "no case"
+        print(f"fine alone, wrong together with work published meanwhile: {one['problem']} ({case})")
+
+
+def _landed_together(look, github: bool = False) -> None:
+    """Say what merges on the shared branch made wrong together, each a warning on a GitHub run."""
+    for clash in look.clashes:
+        said = f"fine alone, wrong together since merge {clash.merge.commit[:10]} ({clash.author}): {clash.problem}"
+        print(f"::warning::{said}" if github else said)
+    if look.clashes and not github:
+        print("`catalyst criterion combined --open` opens a case for each, which a person decides")
+    if look.left_out:
+        print(f"{look.left_out} earlier merge(s) not looked at")
+
+
+def _look_after_sync(dep, old: str) -> None:
+    """What the merges a sync brought in made wrong. The sync is done: a failure here is only said."""
+    from catalyst import combined
+    from catalyst.criterion import CriterionError
+
+    try:
+        _landed_together(combined.on_sync(dep, old))
+    except (CriterionError, OSError) as exc:
+        print(f"catalyst: the merges brought in were not looked at ({exc})")
+
+
+def _asking(args, act, undone: str = "nothing was published"):
+    """`act` (a push or a pull), given the answers, asking about each part both sides changed (law L4: the person's to say): on a
+    terminal one by one; anywhere else they are printed for the user, nothing is done, and this returns None."""
+    from catalyst.shared_merge import DISPUTED, SHARED, UnansweredError
+
+    answers = _answers(args)
+    while True:
+        try:
+            return act(answers)
+        except UnansweredError as exc:
+            for q in exc.questions:
+                print(f"{q.title}: changed on both sides  [{q.code}]\n{q.show()}")
+                if sys.stdin.isatty():
+                    said = input("keep the [s]hared version, [d]ispute it, or stop? [s/d/N] ").strip().lower()
+                    if said not in ("s", "d"):
+                        print(f"catalyst: {undone}", file=sys.stderr)
+                        return None
+                    answers[q.code] = SHARED if said == "s" else DISPUTED
+            if not sys.stdin.isatty():
+                print(
+                    f"catalyst: {undone}. Each part above is the user's to answer for, never an agent's "
+                    "(law L4): show them both versions, then re-run with `--take-shared <code>` (the shared version "
+                    "stands) or `--dispute <code>` (it stands until a person decides the RECON- case holding both)",
+                    file=sys.stderr,
+                )
+                return None
+
+
+def _add_answers(q) -> None:
+    """The options that answer for a part both sides changed."""
+    q.add_argument(
+        "--take-shared",
+        action="append",
+        metavar="CODE",
+        help="the user's answer for a part both sides changed: the shared version stands (repeatable)",
+    )
+    q.add_argument(
+        "--dispute",
+        action="append",
+        metavar="CODE",
+        help="the user's answer for a part both sides changed: open a case holding both versions (repeatable)",
+    )
 
 
 def _ask_url(exc) -> str:
@@ -2824,14 +2920,38 @@ def cmd_analysis(args) -> int:
     return 0
 
 
+def _criterion_combined(args, dep) -> int:
+    """`criterion combined`: what pull requests merged one after the other made wrong; `--open` opens the cases."""
+    from catalyst import combined
+
+    look = combined.Look(dep, combined.merges(dep.root, "HEAD", args.since or ""))
+    if args.open:
+        from catalyst.corpus import load_corpus
+        from catalyst.ids import resolve_signer
+
+        signer = resolve_signer(dep, load_corpus(dep), args.as_user, "share")
+        found = look.open_cases(signer, "catalyst criterion combined")
+    else:
+        found = [clash.told() for clash in look.clashes]
+    if args.json:
+        print(json.dumps({"found": found, "merges_left_out": look.left_out}, indent=2, ensure_ascii=False))
+    elif args.open:
+        _wrong_together(found)
+        if any(one["case"] for one in found):
+            print("`catalyst criterion push` publishes them")
+    else:
+        _landed_together(look, github=os.environ.get("GITHUB_ACTIONS") == "true")
+    if not found and not args.json:
+        print("nothing that merges made wrong together is left without a case")
+    return 1 if any(args.open and not one["case"] for one in found) else 0
+
+
 def cmd_criterion(args) -> int:
     from catalyst import criterion as cr
 
     sub = args.criterion_command
     if sub == "join":
         start = Path(os.path.abspath(args.project)) if args.project else Path.cwd()
-        import project_file
-
         project = project_file.find_up(start)
         if project is None:
             raise DeploymentNotFound(f"no catalyst.toml (or legacy *.catalyst pointer) at or above {start}")
@@ -2892,7 +3012,12 @@ def cmd_criterion(args) -> int:
             return 0
         if not _assented(args, pv.describe()):
             return NEEDS_ASSENT
-        res = cr.push(dep, signer, args.message, open_pr=not args.no_pr)
+        res = _asking(args, lambda answers: cr.push(dep, signer, args.message, open_pr=not args.no_pr, answers=answers))
+        if res is None:
+            return NEEDS_ASSENT
+        for case in res.cases:
+            print(f"{case} holds the versions you dispute: the shared one stands until it is decided")
+        _wrong_together(res.together)
         if res.commits == 0:
             print("nothing to push: the working copy matches the shared branch")
             return 0
@@ -2914,10 +3039,14 @@ def cmd_criterion(args) -> int:
         )
         return 0
     if sub == "sync":
+        old = cr.run(dep.root, "rev-parse", "-q", "--verify", "HEAD", check=False).stdout.strip()
         print(f"working copy at {cr.sync(dep)} (shared branch {cr.shared_branch(dep)})")
+        _look_after_sync(open_deployment(args), old)
         if not dep.standalone and cr.is_submodule(dep.project_root):
             print("the product repository's .criterion pointer moved: commit it to pin these rules")
         return 0
+    if sub == "combined":
+        return _criterion_combined(args, dep)
     if sub == "integrity":
         problems = cr.integrity(dep.root, args.head, args.parent or None)
         for p in problems:
@@ -2935,8 +3064,6 @@ def cmd_share(args) -> int:
     from catalyst import store
 
     if args.share_command == "join":
-        import project_file
-
         start = Path(os.path.abspath(args.project)) if args.project else Path.cwd()
         project = project_file.find_up(start)
         if project is None:
@@ -3008,11 +3135,20 @@ def cmd_share(args) -> int:
             print(f"vs shared: {st.ahead} ahead, {st.behind} behind")
         return 0
     if args.share_command == "pull":
+        from catalyst import criterion as cr
         from catalyst.corpus import load_corpus
         from catalyst.ids import resolve_signer
 
-        at = share.pull(lambda: resolve_signer(dep, load_corpus(dep), getattr(args, "as_user", None), "share"))
+        sign = lambda: resolve_signer(dep, load_corpus(dep), getattr(args, "as_user", None), "share")  # noqa: E731
+        old = cr.run(dep.root, "rev-parse", "-q", "--verify", "HEAD", check=False).stdout.strip()
+        at = _asking(args, lambda answers: share.pull(sign, answers), "the pull stopped, no file changed")
+        if at is None:
+            return NEEDS_ASSENT
+        for case in getattr(share, "cases", ()):
+            print(f"{case} holds the versions you dispute: the shared one stands until it is decided")
         print(f"criterion at {at} ({share.driver})")
+        if share.driver == "git":
+            _look_after_sync(open_deployment(args), old)
         return 0
     from catalyst.corpus import load_corpus
     from catalyst.ids import resolve_signer
@@ -3027,7 +3163,13 @@ def cmd_share(args) -> int:
         return 0
     if not _assented(args, pv.describe()):
         return NEEDS_ASSENT
-    res = share.push(signer, args.message, open_pr=not args.no_pr)
+    res = _asking(args, lambda answers: share.push(signer, args.message, open_pr=not args.no_pr, answers=answers))
+    if res is None:
+        return NEEDS_ASSENT
+    if not args.json:
+        for case in res.get("cases") or ():
+            print(f"{case} holds the versions you dispute: the shared one stands until it is decided")
+        _wrong_together(res.get("together") or [])
     if args.json:
         print(json.dumps(res, indent=2))
     elif not res["commits"]:
@@ -3526,7 +3668,6 @@ def cmd_hook_start(args) -> int:
     """SessionStart hook: where the project stands (`catalyst open`, changing
     nothing), then the deployment's invariants (kernel, then module), so
     every session starts grounded. Never blocks a session."""
-    import project_file
     from catalyst.check import hook_input
     from catalyst.open import open_project
 
@@ -3543,6 +3684,8 @@ def cmd_hook_start(args) -> int:
     warning = None
     try:
         dep = open_deployment(args)
+    except OldLayout as exc:  # no other command works until it is converted: said even when quiet
+        text = warning = f"catalyst: {exc}"
     except (WorkingCopyMissing, DeploymentNotFound):
         text = report
     else:
@@ -4678,8 +4821,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--sections",
         action="store_true",
-        help="with --apply: also write a flat catalyst.toml in sections, not committed; only once every catalyst "
-        "(0.139.0 or later) and tool that opens the project reads them (REQ-000143)",
+        help="with --apply: no longer needed, --apply always writes a flat catalyst.toml in sections; still accepted",
     )
     p.add_argument(
         "--decline",
@@ -4876,8 +5018,9 @@ def build_parser() -> argparse.ArgumentParser:
     q.set_defaults(func=cmd_share)
     q = ss.add_parser(
         "pull",
-        help="bring in what the shared copy has (git: refuses with unpublished work; server: stops on a conflict)",
+        help="bring in what the shared copy has (git: refuses with unpublished work; server: merges by part, and asks about what both changed)",
     )
+    _add_answers(q)
     q.set_defaults(func=cmd_share)
     q = ss.add_parser("push", help="publish this criterion's changes (git: a topic branch and a pull request)")
     q.add_argument("-m", "--message", required=True, help="what the change is (commit message, pull request title)")
@@ -4888,6 +5031,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     q.add_argument("--no-pr", action="store_true", help="git: push the branch without opening a pull request")
     q.add_argument("--yes", action="store_true", help="the user agreed to publish what the preview shows (INV-4)")
+    _add_answers(q)
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=cmd_share)
     q = ss.add_parser("create", help="publish a local-only criterion for the first time (git, or a server)")
@@ -5026,10 +5170,21 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--no-pr", action="store_true", help="push the branch without opening a pull request")
     q.add_argument("--url", help="the criterion repository, when the deployment is still local only")
     q.add_argument("--yes", action="store_true", help="the user agreed to publish what the preview shows (INV-4)")
+    _add_answers(q)
     q.set_defaults(func=cmd_criterion)
     q = cs.add_parser("sync", help="fast-forward to the shared branch (refuses with local work)")
     q.add_argument("--url", help="the criterion repository, when the deployment is still local only")
     q.add_argument("--yes", action="store_true", help="with --url: the user agreed to publish (INV-4)")
+    q.set_defaults(func=cmd_criterion)
+    q = cs.add_parser("combined", help="what pull requests merged one after the other made wrong together")
+    q.add_argument("--since", metavar="REV", help="only merges after this commit (default: the latest 10 of all)")
+    q.add_argument("--open", action="store_true", help="open a case for each, for a person to decide")
+    q.add_argument(
+        "--as",
+        dest="as_user",
+        help="you, as logged in: names only the verified identity, never another person (fw-IDENTITY-000002)",
+    )
+    q.add_argument("--json", action="store_true", help="machine-readable output (JSON on stdout)")
     q.set_defaults(func=cmd_criterion)
     q = cs.add_parser("integrity", help="fail if a merge lost any ID, index row or journal line")
     q.add_argument("--head", default="HEAD")
@@ -5300,7 +5455,7 @@ def _run(argv: list[str], failure: list[str]) -> int:
         failure.append(str(exc))
         print(f"catalyst: {exc}", file=sys.stderr)
         return 1
-    except DeploymentNotFound as exc:  # WorkingCopyMissing too: no deployment to work on
+    except (DeploymentNotFound, project_file.OldLayoutError) as exc:  # WorkingCopyMissing too: no deployment to work on
         failure.append(str(exc))
         print(f"catalyst: {exc}", file=sys.stderr)
         return EXIT_NO_DEPLOYMENT

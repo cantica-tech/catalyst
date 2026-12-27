@@ -201,6 +201,8 @@ def json_drift() -> list[str]:
 EXTERNAL_FLAGS = {
     "--no-verify",
     "--shared",
+    "--allow-tool",
+    "--add-dir",
     "--output-format",
     "--scope",
     "--relocatable",
@@ -245,9 +247,9 @@ def project_keys() -> str:
         section, name = project_file.SECTIONS.get(key, ("", key))
         return f"`[{section}]` `{name}`" if section else f"`{name}`, at the top level"
 
-    lines = ["| Field | In sections | Type | Meaning | Checked |", "|---|---|---|---|---|"]
+    lines = ["| Field | Place | Type | Meaning | Checked |", "|---|---|---|---|---|"]
     lines += [f"| `{k}` | {place(k)} | {t} | {m} | {c} |" for k, t, m, c in project_file.KEYS]
-    lines += ["", "Read from an older project file, never written:", ""]
+    lines += ["", "Read only from an older project file, never written:", ""]
     lines += [f"- `{k}`: {m}" for k, m in project_file.LEGACY_KEYS]
     return "\n".join(lines)
 

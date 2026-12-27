@@ -5,6 +5,7 @@ recorded Claude Code stream replayed by a script: no network, no agent."""
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -153,7 +154,7 @@ def project(tmp_path, monkeypatch):
 
 
 def _run(monkeypatch, capsys, adapter: Replay, *argv: str) -> tuple[int, str]:
-    monkeypatch.setattr(runs, "adapter_for", lambda agent, which=None: adapter)
+    monkeypatch.setattr(runs, "adapter_for", lambda agent, which=None, command="", criterion=None: adapter)
     capsys.readouterr()
     code = main(["agent", "run", *argv])
     return code, capsys.readouterr().out
@@ -417,6 +418,70 @@ def test_a_copilot_denial_usage_and_exit_decide_its_end():
     end = list(failed.close(1, ""))[-1]
     assert end["ok"] is False and end["result"] == "quota exceeded"
     assert list(runs.Copilot().close(2, "bad flag"))[-1]["result"] == "bad flag"
+
+
+def test_a_copilot_denial_told_only_by_the_tools_result_is_a_denial():
+    """The CLI's own output has no `permission.*` event: a refused call is a result whose error code is `denied`."""
+    start = {"type": "tool.execution_start", "data": {"toolCallId": "b", "toolName": "catalyst-catalyst"}}
+    refused = {"toolCallId": "b", "success": False, "error": {"message": "Permission denied", "code": "denied"}}
+    adapter = runs.Copilot()
+    told = [*COPILOT, start, {"type": "tool.execution_complete", "data": refused}]
+    end = [*runs.stream(adapter, lines(told)), *adapter.close(0, "")][-1]
+    assert end["ok"] is False and end["denied"] == ["catalyst-catalyst"]
+
+    failed = {**refused, "error": {"message": "exit 1", "code": "failure"}}  # a tool that ran and failed
+    adapter = runs.Copilot()
+    told = [*COPILOT, start, {"type": "tool.execution_complete", "data": failed}]
+    end = [*runs.stream(adapter, lines(told)), *adapter.close(0, "")][-1]
+    assert end["ok"] is True and end["denied"] == []
+
+
+def test_a_copilot_denial_told_twice_is_counted_once():
+    """Its session file has both the permission event and the result, for one call."""
+    told = [
+        {"type": "tool.execution_start", "data": {"toolCallId": "b", "toolName": "bash"}},
+        {
+            "type": "permission.requested",
+            "data": {"requestId": "r", "permissionRequest": {"kind": "shell", "toolCallId": "b"}},
+        },
+        {"type": "permission.completed", "data": {"requestId": "r", "result": {"kind": "denied-by-rules"}}},
+        {
+            "type": "tool.execution_complete",
+            "data": {"toolCallId": "b", "success": False, "error": {"code": "denied"}},
+        },
+    ]
+    adapter = runs.Copilot()
+    end = [*runs.stream(adapter, lines(told)), *adapter.close(0, "")][-1]
+    assert end["ok"] is False and end["denied"] == ["shell"]
+
+
+def test_only_a_copilot_upgrade_adds_permissions(tmp_path):
+    """This command, this agent: catalyst's server and the criterion's files, never the shell, `.git` or `.venv`."""
+    criterion = tmp_path / "a [b]" / "criterion"
+
+    def argv(agent: str, command: str) -> list[str]:
+        make = runs.adapter_for(agent, which=lambda name: f"/bin/{name}", command=command, criterion=criterion)
+        return make.argv("p")
+
+    plain = ["/bin/copilot", "-p", "p", "--output-format", "json"]
+    real = Path(os.path.realpath(criterion))
+    folder = real.as_posix().replace("[", "[[]")
+    assert argv("copilot", "/sync-framework") == argv("copilot", "sync-framework")
+    assert argv("copilot", "sync-framework") == [
+        "/bin/copilot",
+        "-p",
+        f"p\n\n{runs.UPGRADE_NOTE}",
+        *plain[3:],
+        "--allow-tool=catalyst",
+        f"--add-dir={real}",
+        f"--allow-tool=write({folder}/**)",
+        f"--deny-tool=write({folder}/.git/**)",
+        f"--deny-tool=write({folder}/.venv/**)",
+    ]
+    assert runs.upgrade_permissions(None) == ("--allow-tool=catalyst",)
+    assert argv("copilot", "/check-rules") == argv("copilot", "") == plain
+    for agent in ("claude-code", "gemini"):
+        assert argv(agent, "sync-framework") == argv(agent, "check-rules")
 
 
 def test_gemini_and_copilot_are_their_agents_adapters():

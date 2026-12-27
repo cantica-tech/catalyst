@@ -30,11 +30,9 @@ Three kinds of step, in this order:
   Only a file that is as git has it committed is recorded. One changed since,
   or never committed, and any found once this was done, was made by hand: a
   `judgment` step, since recording it here would hide who made it.
-- `sections`: a flat `catalyst.toml` can be written in sections (REQ-000143).
-  Offered, and taken only by `apply` with `sections`: a catalyst before
-  0.139.0, or a tool that reads only the flat keys, finds no project in a
-  sectioned file, and catalyst cannot see which ones open this project. A file
-  that contradicts itself is reported and left as it is.
+- `sections`: a `catalyst.toml` in the old, flat layout is written in sections
+  (fw-STRUCTURE-000042): no other command reads it. A file that contradicts
+  itself is a person's to correct first: `apply` then takes no step at all.
 - `judgment`: each step a migration since the previous sync leaves to a
   person, listed, never taken. One whose outcome catalyst can read on disk
   (`checkable`: a definition's version, `IAM/landing.json`, no mention of the
@@ -805,8 +803,8 @@ def _take_journal(dep: Deployment, actor: str) -> list[str]:
 
 
 def _sections_step(dep: Deployment) -> tuple[Step, Path] | None:
-    """The step that writes a flat `catalyst.toml` in sections, a person's to ask for, and the file; None when it is
-    in sections already, or a legacy pointer (whose move writes sections)."""
+    """The step that writes a flat `catalyst.toml` in sections, a person's while the file contradicts itself, and the
+    file; None when it is in sections already, or a legacy pointer (whose move writes sections)."""
     path = project_file.find(dep.project_root) if not dep.standalone else None
     if path is None or not project_file.is_flat(path):
         return None
@@ -815,12 +813,8 @@ def _sections_step(dep: Deployment) -> tuple[Step, Path] | None:
         detail = f"{path.name} cannot be written in sections yet: {'; '.join(problems)}"
     else:
         lost = project_file.comments(path)
-        detail = (
-            f"write {path.name} in sections, once every catalyst (0.139.0 or later) and tool that opens this project "
-            "reads them (optional: `catalyst migrate --apply --sections`)"
-            + (f"; its {lost} comment line(s) are not kept" if lost else "")
-        )
-    return Step("sections", path.name, detail, False), path
+        detail = f"write {path.name} in sections" + (f"; its {lost} comment line(s) are not kept" if lost else "")
+    return Step("sections", path.name, detail, not problems), path
 
 
 def _section_problems(dep: Deployment, path: Path) -> list[str]:
@@ -974,14 +968,13 @@ def apply(
     runtime: bool = True,
     templates: set[str] | None = None,
     since: str | None = None,
-    sections: bool = False,
 ) -> tuple[Plan, list[str]]:
     """Take the layout step, the kernel's template steps and the module
     template steps `templates` opts into (type prefixes or template names,
-    or `all`), and with `sections` write a flat `catalyst.toml` in sections;
-    return the plan as it stood and what was done. A `catalyst.toml` that
-    cannot be converted refuses the whole run, before anything is taken."""
-    if sections and project_file.resolve(project) is not None:
+    or `all`), and write a flat `catalyst.toml` in sections; return the plan
+    as it stood and what was done. A `catalyst.toml` that cannot be converted
+    refuses the whole run, before anything is taken."""
+    if project_file.resolve(project) is not None:
         dep = load(project)
         step = _sections_step(dep)
         problems = _section_problems(dep, step[1]) if step else []
@@ -1005,6 +998,16 @@ def apply(
         if s.kind == "journal":
             s.taken = bool(recorded)
     touched: list[Path] = []
+    # before the steps below, which write the file in sections as they go
+    flat = _sections_step(dep)
+    if flat is not None:
+        path = flat[1]
+        project_file.write(path, project_file.read(path))
+        touched.append(path)
+        done.append(f"wrote {path.name} in sections (not committed)")
+    for s in before.steps:
+        if s.kind == "sections":
+            s.taken = True
     stamp = datetime.date.today().isoformat()
     named = {(name, step.target) for step, _, name, _ in _template_steps(dep, kernel)}
     refused = _declined(dep.root)
@@ -1048,15 +1051,6 @@ def apply(
         done += said
         for s in before.steps:
             if s.kind == "reference":
-                s.taken = True
-    flat = _sections_step(load(project)) if sections else None
-    if flat is not None:
-        path = flat[1]
-        project_file.write(path, project_file.read(path), sectioned=True)
-        touched.append(path)
-        done.append(f"wrote {path.name} in sections (not committed)")
-        for s in before.steps:
-            if s.kind == "sections":
                 s.taken = True
     if touched:
         journal.append(

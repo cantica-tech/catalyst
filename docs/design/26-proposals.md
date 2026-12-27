@@ -123,6 +123,22 @@ Three departures from §2, each simpler than the text above:
 A revision (`reconcile <case> propose --from <file>`) re-bases the proposal on the entity as it is then, so a moved base
 is settled by revising, as §3 says.
 
+## 7b. A moved base merges by part (REQ-000146, STEP-000234)
+
+Choice 4 of §7 was reopened by the owner on 2026-12-26 and replaces check 1 of §3 and "never merged" in §6. `accept`
+compares three versions of the file, the base, the current text and the proposed one, part by part
+(`catalyst.part_merge`):
+
+- **The proposal's own parts did not change since:** it is accepted, and what others changed elsewhere stays. The
+  entry names the authors of both versions (`authors`), and the case's revisions give the blob that landed.
+- **A part it changes has changed too:** refused, naming the part, and nothing is written. The proposal is revised.
+- **`accept-with-edits`** follows the same rule: nothing tells whether its content was written with the other change in
+  view, so a part changed on both sides is refused there too. As built in 0.81.0 it was refused on any moved base,
+  though §3 and the message both offered it.
+- **Gates:** approvals are of a version. The merged one is a version nobody approved, so a move into a gated state is
+  refused until the proposal is revised against the current text and approved again.
+- **The base is not in the criterion's git:** nothing can be compared, so `accept` is refused.
+
 ## 8. Steps once confirmed
 
 | Step | Content |

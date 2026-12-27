@@ -95,6 +95,44 @@ def test_an_entry_that_depends_on_nothing_keeps_its_place_in_time(project):
     assert order == [("ada", "10"), ("ada", "11"), ("bob", "09")]
 
 
+def _of_one_file(project, rows: dict[str, list[tuple]]) -> list[tuple]:
+    """Write each actor's changes of one file, `(second, before, after)`, and return `(actor, after)` as they read."""
+    dep = load(project)
+    for actor, changes in rows.items():
+        lines = [
+            json.dumps(
+                {
+                    "timestamp": f"2026-10-01T10:00:{second:02}Z",
+                    "actor": actor,
+                    "command": "x",
+                    "action": "update",
+                    "artifact": "a",
+                    "targets": [],
+                    "intent": ["i"],
+                    "files": [{"path": "src/m.md", "before": before, "after": after}],
+                }
+            )
+            for second, before, after in changes
+        ]
+        write(dep.root / "development" / "journal" / f"{actor}@m1" / "2026-10.jsonl", "\n".join(lines) + "\n")
+    return [((e or {}).get("actor"), (e or {})["files"][0]["after"]) for _, e, _ in j.read(dep)]
+
+
+@pytest.mark.parametrize("bobs", [5, 6], ids=["the same second", "a clock a second ahead"])
+def test_a_merge_is_read_after_the_edit_it_took_in(project, bobs):
+    """Ada and Bob change one version, and Ada's merge starts from Bob's (BUG seen on a fast Linux machine). None of the
+    entries left is ready: the merge waits for Bob's edit, which waits for a version Ada's edit replaced."""
+    rows = {"ada": [(4, None, "v1"), (5, "v1", "ada"), (5, "bob", "bob")], "bob": [(bobs, "v1", "bob")]}
+    assert _of_one_file(project, rows) == [("ada", "v1"), ("ada", "ada"), ("bob", "bob"), ("ada", "bob")]
+    assert [i for i in j.verify(load(project)) if i.code == "chain"] == []
+
+
+def test_entries_that_wait_for_each_other_are_read_in_time(project):
+    """Bob later restores the very content Ada's entry started from: that did not cause it, so he does not go first."""
+    rows = {"ada": [(1, None, "v1"), (2, "old", "new")], "bob": [(9, "new", "old")]}
+    assert _of_one_file(project, rows) == [("ada", "v1"), ("ada", "new"), ("bob", "old")]
+
+
 def test_an_entry_that_changes_a_file_twice_waits_on_nothing_of_its_own(project):
     """`catalyst init` writes a file, then rewrites it, in one entry: its second change starts from its first. It
     must not wait on itself, nor be overtaken by a later entry that happens to restore the same content."""
@@ -215,18 +253,20 @@ def test_an_entry_is_stamped_when_written_not_when_requested(project, monkeypatc
 
 
 def test_an_append_waits_for_the_journal_lock(project):
+    """The append starts once the lock is held: taking it runs git first, which can be slow on a busy machine."""
     dep = load(project)
     write(project / "src" / "a.py", "a\n")
-    released = threading.Event()
+    taken, released = threading.Event(), threading.Event()
 
     def hold():
         with j.journal_lock(dep):
+            taken.set()
             time.sleep(0.3)
             released.set()
 
     holder = threading.Thread(target=hold)
     holder.start()
-    time.sleep(0.05)
+    assert taken.wait(30)
     j.append(dep, req(["src/a.py"], action="create"))
     assert released.is_set()
     holder.join()

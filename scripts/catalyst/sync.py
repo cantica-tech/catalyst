@@ -503,6 +503,9 @@ def plan(dep: Deployment, src: Sources, commands: Path | None) -> Plan:
                 )
             )
     p.actions += _retired_types(dep)
+    pointer = _old_pointer(dep)
+    if pointer is not None:
+        p.actions.append(_conversion(dep, pointer))
     if p.from_kernel != p.to_kernel:
         p.actions.append(
             Action("version", ".criterion/version.txt + pointer", "update", f"{p.from_kernel} -> {p.to_kernel}")
@@ -517,6 +520,28 @@ def plan(dep: Deployment, src: Sources, commands: Path | None) -> Plan:
         p.migrations += module_migrations(index, src.deployed, src.version, old, new)
     p.migrations.sort(key=lambda m: (vt(m["to"]), m["owner"] != "kernel"))
     return p
+
+
+def _old_pointer(dep: Deployment) -> Path | None:
+    """The project's `catalyst.toml` when it is in the old layout, which a sync converts (fw-STRUCTURE-000042)."""
+    path = None if dep.standalone else project_file.find(dep.project_root)
+    return path if path is not None and project_file.is_flat(path) else None
+
+
+def _conversion(dep: Deployment, path: Path) -> Action:
+    """The action that writes `path` in sections; a conflict when it contradicts itself, a person's to settle."""
+    from catalyst import proc
+
+    problems = project_file.section_problems(path, bool(proc.git(dep.root, "remote").stdout.strip()))
+    if problems:
+        return Action("project-file", path.name, "conflict", "; ".join(problems))
+    lost = project_file.comments(path)
+    return Action(
+        "project-file",
+        path.name,
+        "update",
+        "written in sections" + (f"; its {lost} comment line(s) are not kept" if lost else ""),
+    )
 
 
 # Kernel types a release dropped: their folder and definition leave a
@@ -673,6 +698,9 @@ def apply(
             + ", ".join(a.target for a in blocking)
             + ": resolve with `catalyst recompose` by hand, then sync"
         )
+    unclear = next((a for a in p.actions if a.change == "conflict" and a.kind == "project-file"), None)
+    if unclear is not None:
+        raise SyncError(f"{unclear.target} cannot be written in sections yet: {unclear.detail}")
     root, touched = dep.root, []
     mod = src.target
     for a in p.actions:
@@ -778,11 +806,13 @@ def apply(
                 shutil.rmtree(where)
             definition.unlink(missing_ok=True)
             touched += gone
+        elif a.kind == "project-file":
+            pointer = dep.project_root / a.target
+            project_file.write(pointer, project_file.read(pointer))
+            touched.append(pointer)
         elif a.kind == "version":
             (root / "version.txt").write_text(src.version + "\n", encoding="utf-8")
             touched.append(root / "version.txt")
-            import project_file
-
             pointer = project_file.find(dep.project_root)
             if pointer is not None and not dep.standalone:
                 data = project_file.read(pointer)

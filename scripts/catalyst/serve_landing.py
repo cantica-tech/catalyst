@@ -39,7 +39,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from catalyst import merge_record, providers
+from catalyst import merge_record, providers, shared_merge
 from catalyst.providers import Opened
 
 TABLES = """
@@ -459,7 +459,26 @@ class Lander:
             c.execute("COMMIT")
         with self.app.changed:
             self.app.changed.notify_all()
+        self._together(rows, theirs, skip)
         return seq
+
+    def _together(self, rows: list[tuple], theirs: dict, pending: set[str]) -> None:
+        """Open a case for what is wrong only since the shared branch's work (`rows`, just taken in) met the batches
+        that wait to land (the files `pending`): neither had it alone (FR-000630)."""
+
+        def there(path: str) -> bytes | None:
+            return git(self.ws, "cat-file", "blob", theirs[path][1]) if path in theirs else None
+
+        waiting = {p: there(p) for p in pending if p.endswith(".md")}
+        if not waiting:
+            return
+        with self.app._conn() as c:
+            one = (
+                "SELECT b.userid FROM held h JOIN batches b ON b.seq = h.seq LEFT JOIN landings l ON l.id = h.landing "
+            )
+            open_ = "WHERE h.landing IS NULL OR (h.landing > 0 AND l.state IN (?, ?, ?, ?, ?)) ORDER BY h.seq DESC"
+            who = c.execute(one + open_, PENDING).fetchone()
+        self.app.combined(waiting, self.app._taken_back({p: [b, a] for p, b, a in rows}), who[0] if who else "")
 
     # 2. held batches, matched and grouped
     def _held(self) -> list[Batch]:
@@ -562,8 +581,9 @@ class Lander:
             lid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
             c.executemany("UPDATE held SET landing = ? WHERE seq = ?", [(lid, b.seq) for b in batches])
         seqs = [b.seq for b in batches]
+        held: list[str] = []
         if conflicts:
-            conflicts = self._merge_generated(lid, net, theirs, conflicts, batches)
+            conflicts, held = self._merge(lid, net, theirs, conflicts, signers)
         if conflicts:
             note = "the shared branch changed since these batches: " + ", ".join(sorted(conflicts))
             stop = self._stop(conflicts, net, theirs)
@@ -586,40 +606,81 @@ class Lander:
         except LandingError as exc:
             self._set(lid, state="failed", note=str(exc))
             return {"id": lid, "state": "failed", "batches": seqs, "note": str(exc)}
-        self._set(lid, state="open", head=head, number=opened.number, url=opened.url)
-        return {"id": lid, "state": "open", "batches": seqs, "url": opened.url, "rule": rule.get("id")}
+        note = f"both sides changed the same part: {', '.join(held)} holds both versions" if held else None
+        self._set(lid, state="open", head=head, number=opened.number, url=opened.url, note=note)
+        out = {"id": lid, "state": "open", "batches": seqs, "url": opened.url, "rule": rule.get("id")}
+        return {**out, "note": note} if note else out
 
-    def _merge_generated(
-        self, lid: int, net: dict[str, list], theirs: dict, conflicts: list[str], batches: list[Batch]
-    ) -> list[str]:
-        """Merge the indexes and the signers ledger that both the shared branch and this landing changed, adding the
-        entry that journals them, the server's own; returns the conflicts left for a human. All or none: a landing
-        with one real conflict merges nothing."""
-        from catalyst import __version__, generated, journal, serve
+    def _meet(self, dep, net: dict[str, list], theirs: dict, conflicts: list[str]) -> shared_merge.Meeting:
+        """What the shared branch and this landing both changed, merged part by part."""
+        from catalyst import serve
+
+        def read(sha: str) -> bytes:
+            if sha in serve.EMPTY:
+                return b""
+            data = self.app.blob(sha)
+            if data is None and sha in on_branch:
+                data = git(self.ws, "cat-file", "blob", sha)
+            if data is None:
+                raise LookupError(sha)
+            return data
+
+        there = {p: sha for p, (_, sha) in theirs.items()}
+        on_branch = set(there.values())
+        found = {p: (net[p][0], there.get(p), net[p][1]) for p in conflicts}
+        shared = {p: (net[p][0], there.get(p)) for p in conflicts}
+        for path in [p for p in conflicts if p not in there]:  # gone from the branch: renamed there?
+            number = "-".join(Path(path).name.split("-")[:2]) + "-"
+            for other, sha in there.items():
+                if Path(other).parent == Path(path).parent and Path(other).name.startswith(number):
+                    shared.setdefault(other, (None, sha))
+        ours = {p: (before, after) for p, (before, after) in net.items()}
+        return shared_merge.Meeting(dep, found, shared_merge.follow_renames(ours, shared, found, read), read)
+
+    def _merge(
+        self, lid: int, net: dict[str, list], theirs: dict, conflicts: list[str], signers: list[str]
+    ) -> tuple[list[str], list[str]]:
+        """Merge what both the shared branch and this landing changed: entities and rule documents part by part, the
+        indexes and the signers ledger by what each side changed, with the entry that journals it, the server's own.
+        A contested part keeps the shared version, and a `RECON-` case of the server's holds both: nobody is there to
+        be asked. Returns the conflicts left for a human, and those cases. All or none: a landing with one of those merges nothing."""
+        from catalyst import __version__, gates, generated, journal, serve
 
         actor = self.app.own_actor()
         if actor is None:
-            return conflicts  # nobody to sign the merge's entry
+            return conflicts, []  # nobody to sign the merge's entry
         _, dep, _ = self.app.loaded()
+        met = self._meet(dep, net, theirs, conflicts)
+        conflicts = sorted(met.found)
         merged: dict[str, bytes] = {}
         for path in conflicts:
+            if path in met.planned:
+                merged[path] = met.content(path)
+                continue
             if generated.merger(dep, path) not in (generated.merge_index, generated.merge_lines):
-                return conflicts  # an entity's file: what its authors wrote is theirs to settle
+                return conflicts, []  # neither generated nor made of parts: a person's to settle
             before, after = net[path]
             sides = [self.app.blob(sha) if sha else None for sha in (before, after)]
             ours = b"" if after in serve.EMPTY else sides[1]
             shared = git(self.ws, "cat-file", "blob", theirs[path][1]) if path in theirs else None
             data = generated.merge(dep, path, sides[0], ours, shared)
             if data is None or (before and sides[0] is None and before not in serve.EMPTY):
-                return conflicts
+                return conflicts, []
             merged[path] = data
+        cases = self._contested_cases(lid, met, signers)
+        if cases is None:
+            return conflicts, []  # a part to settle that no case can hold
+        met.answers = {q.code: shared_merge.DISPUTED for q in met.asked}
         stamp, name = now(), str(actor["name"])
         files = []
         blobs = {}
-        versions = merge_record.versions({p: (net[p][0], theirs[p][1], net[p][1]) for p in merged})
+        versions = merge_record.versions({p: met.found[p] for p in merged})
+        for path in met.names - set(met.planned):
+            net[path] = [theirs.get(path, (None, None))[1], None]
         for path, data in merged.items():
-            held = theirs[path][1]
-            net[path][1] = sha = serve.blob_sha(data, len(held))
+            held = theirs.get(path, (None, None))[1]
+            sha = serve.blob_sha(data, len(held) if held else 40)
+            net[path] = [net.get(path, [None])[0], sha]
             blobs[sha] = data
             files.append({"path": serve.WC + path, "before": held, "after": sha})
         entry = {
@@ -629,12 +690,17 @@ class Lander:
             "action": "update",
             "artifact": f"landing {lid}",
             "targets": [],
-            "intent": ["Indexes the shared branch and these batches both changed, merged by what each side changed"],
+            "intent": [
+                "Files the shared branch and these batches both changed: entities and rules merged part by part, "
+                "indexes and the signers ledger by what each side changed"
+            ],
             "files": files,
             "writer": f"catalyst/{__version__}",
             "tier": "chore",
             "via": "server",
+            **(gates.merged_authors(dep, {serve.WC + p: [b for b in met.found[p][1:] if b] for p in merged}) or {}),
             **({"versions": versions} if versions else {}),
+            **met.record(cases),
         }
         blobs |= self._shared_blobs(versions)
         # a shard of this landing's own: no other landing, and nothing the server holds, ever appends to it
@@ -645,7 +711,49 @@ class Lander:
         net[shard] = [None, sha]
         with self.app._conn() as c:
             c.executemany("INSERT OR IGNORE INTO blobs(sha, bytes) VALUES (?, ?)", list(blobs.items()))
-        return []
+        return [], sorted(set(cases.values()))
+
+    def _contested_cases(self, lid: int, met: shared_merge.Meeting, signers: list[str]) -> dict[str, str] | None:
+        """The case holding both versions of each file with a contested part, by path: opened in a batch of the
+        server's own, or the open one that names the document already. None when one cannot be written."""
+        from catalyst import serve
+        from catalyst.edit import EditError
+        from catalyst.ids import IdError
+        from catalyst.proposals import ProposalError
+
+        asked: dict[str, list[shared_merge.Question]] = {}
+        for q in met.asked:
+            asked.setdefault(q.path, []).append(q)
+        actor = self.app.own_actor()
+        if asked and (actor is None or not actor.get("userid")):
+            return None
+        cases = {}
+        for path, contested in asked.items():
+            try:
+                _, dep, corpus = self.app.loaded()
+                case, files, new = shared_merge.dispute(
+                    dep,
+                    corpus,
+                    path,
+                    met.found,
+                    contested,
+                    actor or {},
+                    ", ".join(signers),
+                    f"which landing {lid} merged",
+                )
+                if files:
+                    self.app.own_batch(
+                        lambda _held, files=files: {p: text.encode("utf-8") for p, text in files.items()},
+                        command="catalyst serve landing",
+                        action="create" if new else "update",
+                        artifact=case,
+                        intent=f"Hold both versions of what landing {lid} could not merge",
+                    )
+            except (serve.ServeError, ProposalError, EditError, IdError, KeyError, OSError) as exc:
+                print(f"catalyst serve: no case for landing {lid}: {exc}", file=sys.stderr)
+                return None
+            cases[path] = case
+        return cases
 
     def _shared_blobs(self, versions: dict[str, dict[str, str | None]]) -> dict[str, bytes]:
         """The shared branch's versions among `versions`: the server takes the branch in only between landings."""
@@ -731,7 +839,9 @@ class Lander:
             with self.app._conn() as c:
                 for path, (_, after) in sorted(net.items()):
                     if after is None:
-                        git(self.ws, "update-index", "--force-remove", "--", path, env=env)
+                        # mode 0 removes it; `--force-remove` refuses to run in a bare repository
+                        gone = f"0 {'0' * len(tip)}\t{path}\0".encode()
+                        git(self.ws, "update-index", "-z", "--index-info", input=gone, env=env)
                         continue
                     row = c.execute("SELECT bytes FROM blobs WHERE sha = ?", (after,)).fetchone()
                     data = bytes(row[0]) if row else b""

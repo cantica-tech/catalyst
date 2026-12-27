@@ -45,6 +45,49 @@
       },
       "description": "The generated files rewritten before publishing."
     },
+    "cases": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "git: the RECON- cases that hold what this push disputes (REQ-000146)."
+    },
+    "together": {
+      "type": "array",
+      "description": "What is wrong only since this work met what others published: neither had it alone (REQ-000146).",
+      "items": {
+        "type": "object",
+        "required": [
+          "problem",
+          "entities",
+          "case"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "problem": {
+            "type": "string"
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The entity with the problem first, then what it is about."
+          },
+          "case": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The RECON- case that names both changes; null when none could be opened."
+          },
+          "why": {
+            "type": "string",
+            "description": "Why no case could be opened."
+          }
+        }
+      }
+    },
     "seq": {
       "type": "integer",
       "description": "serve: the batch's sequence number."

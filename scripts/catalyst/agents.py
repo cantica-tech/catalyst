@@ -225,6 +225,55 @@ def cline_mcp_settings() -> Path:
     return Path(override) if override else Path.home() / ".cline" / "data" / "settings" / "cline_mcp_settings.json"
 
 
+# --- text files of catalyst's own ------------------------------------------------
+TEXT_MARK = "<!-- written by `catalyst agent install`; `catalyst agent uninstall` removes it -->"
+"""In every text file catalyst writes for an agent: a file without it is the person's, never touched."""
+
+COPILOT_SKILL = f"""---
+name: catalyst
+description: Run a catalyst command (such as sync-framework or check-rules) in a project that has a catalyst.toml.
+disable-model-invocation: true
+---
+{TEXT_MARK}
+
+Run a catalyst command. What the person typed after `/catalyst`:
+
+$ARGUMENTS
+
+1. The first word is the command, with or without a leading `/`; the rest are its arguments, passed on as typed.
+2. Call the `command` tool of the `{SERVER}` MCP server with `name`, `arguments` and, as `cwd`, the folder you work in.
+   It returns the project's own procedure for that command. Follow it.
+3. When nothing was typed, call the tool without `name`, show the commands it lists, and ask which one to run.
+4. When the tool says there is no catalyst project here, or no such command, say so and change nothing.
+
+A tool that is refused stays refused: say which one, and do not get the same thing done another way.
+"""
+"""Copilot makes a personal skill a slash command: `/catalyst <command> [<arguments>]` (REQ-000148). One skill
+for all, so it never clashes with Copilot's own `/help` or `/share`, and lists no project's commands."""
+
+
+def text_files(agent: str) -> dict[Path, str]:
+    """The text files `install` writes for an agent, each wholly catalyst's own (`TEXT_MARK`)."""
+    if agent == "copilot":
+        return {Path.home() / ".copilot" / "skills" / SERVER / "SKILL.md": COPILOT_SKILL}
+    return {}
+
+
+def _text_present(file: Path) -> bool:
+    return file.is_file() and TEXT_MARK in file.read_text(encoding="utf-8", errors="replace")
+
+
+def _text_apply(file: Path, text: str, install: bool) -> str:
+    """Write or remove one of catalyst's text files; the person's own of that name is left alone, and said."""
+    if os.path.lexists(file) and not _text_present(file):
+        return f"{file}: left alone, it is not catalyst's" + (" (rename it, then install again)" if install else "")
+    if install:
+        _write(file, text, users=False)
+    elif file.is_file():
+        _remove(file)
+    return f"{file}: {'set' if install else 'removed'} (catalyst's own file)"
+
+
 # --- JSON files ---------------------------------------------------------------
 def _ours(item) -> bool:
     # the launcher's path as it reads inside JSON text (a Windows path's backslashes are escaped)
@@ -499,7 +548,7 @@ def _claude_mcp_present() -> bool | None:
 
 # --- the verbs ---------------------------------------------------------------------
 NOTES = {
-    "copilot": "VS Code's agent reads ~/.copilot/hooks too; register its MCP server with `catalyst agent install vscode`.",
+    "copilot": "In Copilot CLI, type `/catalyst <command>`, e.g. `/catalyst check-rules`. VS Code's agent reads ~/.copilot/hooks too; register its MCP server with `catalyst agent install vscode`.",
     "gemini": "Gemini CLI connects to no MCP server in an untrusted folder: trust the project folder.",
     "codex": "Codex shows no MCP prompts: ask for a command by name, the agent uses the `command` tool.",
     "vibe": "Vibe shows MCP tools, not prompts: ask for a command by name, Vibe calls `catalyst_command`.",
@@ -545,6 +594,7 @@ def run(agent: str, install: bool) -> list[str]:
         by_file.setdefault(block.file, []).append(block)
     for file, blocks in by_file.items():
         lines.append(_toml_apply(file, blocks, install))
+    lines += [_text_apply(file, text, install) for file, text in text_files(agent).items()]
     if agent == "claude-code":
         lines.append(_claude_mcp(install))
     if install and agent in NOTES:
@@ -569,6 +619,8 @@ def status(which: Callable[[str], str | None] = shutil.which) -> list[dict]:
             )
         for block in toml_blocks(agent):
             parts[f"{block.file.name} {block.header}"] = _toml_present(block.file, block.header)
+        for file in text_files(agent):
+            parts[f"{file.parent.name}/{file.name}"] = _text_present(file)
         if agent == "claude-code":
             parts["mcp (user scope)"] = _claude_mcp_present()
         binary, can_run = runs.runnable(agent, which)
