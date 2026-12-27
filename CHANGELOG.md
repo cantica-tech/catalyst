@@ -8,6 +8,15 @@ messages.
 
 ## 0.141.0 — unreleased
 
+- Changed: a criterion shared through a server merges by the same parts as through git. `share pull`, and a `share push`
+  that finds files moved, merge each entity and rule document both sides changed, and ask about a part both changed
+  (`--take-shared`, `--dispute`, exit `3`). A landing lands what nobody else changed; for a part the shared branch
+  changed too, that version stands and the server opens a `RECON-` case holding both (REQ-000146, FR-000627,
+  STEP-000236). It stopped whole on any document both had changed.
+- Fixed: an entity renamed, or a file removed, can be published through a server, and lands: the server took the old
+  name's removal for an unjournaled change, and a landing that removed a file always failed (BUG-000110).
+- Fixed: a merge that is one side's own text keeps its line endings, and leaves nothing uncommitted on Windows
+  (STEP-000236).
 - Changed: a push through git (`criterion push`, `share push`) merges each entity and rule document both sides changed
   part by part: changes to different fields, sections or rules land together, neighbouring rows and a renamed file
   included. A part both changed is asked about, with both versions, before anything is published (exit `3`):

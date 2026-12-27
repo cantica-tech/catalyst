@@ -23,7 +23,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from catalyst import lock
+from catalyst import lock, shared_merge
 from catalyst.deployment import Deployment
 
 if TYPE_CHECKING:
@@ -35,6 +35,13 @@ SHARE_KEY = "share"
 
 class ShareError(Exception):
     pass
+
+
+class UnansweredError(ShareError, shared_merge.UnansweredError):
+    """Parts changed here and on the server, that the person whose copy this is has not answered for."""
+
+    def __init__(self, questions: list[shared_merge.Question], what: str):
+        shared_merge.UnansweredError.__init__(self, questions, what)
 
 
 # --- the working form ---------------------------------------------------------
@@ -125,8 +132,11 @@ class Share(Protocol):
     def status(self, fetch: bool = False) -> ShareStatus: ...
     def head(self) -> str | None: ...
     def preview(self, fetch: bool = True) -> Preview | ServePreview: ...  # what push would publish
-    def pull(self, signer: Callable[[], dict] | None = None) -> str: ...  # who signs what the pull merges
-    def push(self, signer: dict, message: str, open_pr: bool = True) -> dict: ...
+    # who signs what the pull merges, and the person's answers for the parts both sides changed
+    def pull(self, signer: Callable[[], dict] | None = None, answers: Mapping[str, str] | None = None) -> str: ...
+    def push(
+        self, signer: dict, message: str, open_pr: bool = True, answers: Mapping[str, str] | None = None
+    ) -> dict: ...
 
 
 NOT_SHARED = "this criterion is not shared — `catalyst share create <url>` publishes it to a git repository"
@@ -151,10 +161,10 @@ class LocalShare:
     def preview(self, fetch: bool = True) -> Preview:
         raise ShareError(NOT_SHARED)
 
-    def pull(self, signer: Callable[[], dict] | None = None) -> str:
+    def pull(self, signer: Callable[[], dict] | None = None, answers: Mapping[str, str] | None = None) -> str:
         raise ShareError(NOT_SHARED)
 
-    def push(self, signer: dict, message: str, open_pr: bool = True) -> dict:
+    def push(self, signer: dict, message: str, open_pr: bool = True, answers: Mapping[str, str] | None = None) -> dict:
         raise ShareError(NOT_SHARED)
 
 
@@ -203,7 +213,8 @@ class GitShare:
             raise ShareError(NOT_SHARED)
         return cr.preview(self.dep, fetch=fetch)
 
-    def pull(self, signer: Callable[[], dict] | None = None) -> str:
+    def pull(self, signer: Callable[[], dict] | None = None, answers: Mapping[str, str] | None = None) -> str:
+        """Fast-forwards: it merges nothing, so `answers` have nothing to answer."""
         from catalyst import criterion as cr
 
         try:

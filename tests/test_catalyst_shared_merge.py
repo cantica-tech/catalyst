@@ -195,6 +195,19 @@ def test_work_shared_as_another_commit_is_not_the_other_side_of_a_conflict(pair,
     assert "Bob's second." in _text(pair) and shared.git(root, "status", "--porcelain") == ""
 
 
+def test_windows_line_endings_are_no_change_of_ours(pair):
+    """BUG seen on Windows: git holds CRLF, the merge is Bob's own text, and rewriting it with LF left it uncommitted."""
+    _rewrite(load(pair["bob"]), "Second.", "Bob's first.", "bob", newline="\r\n")
+    dep = load(pair["bob"])
+    met = shared_merge.Meeting(dep, {ITEM: ("a", "a", "b")}, {}, {"a": b"# T\n", "b": b"# U\r\n"}.__getitem__)
+    assert met.content(ITEM) == b"# U\r\n"
+    _rewrite(load(pair["ada"]), "| Open |", "| Done |", "ada", newline="\r\n")
+    _land(pair, "ada")
+    _land(pair, "bob")
+    assert "| Done |" in _text(pair) and "Bob's first." in _text(pair)
+    assert shared.git(dep.root, "status", "--porcelain") == ""
+
+
 def test_several_commits_meet_the_shared_version_once(pair):
     root = load(pair["bob"]).root
     for new, old in (("One.", "Second."), ("Two.", "One."), ("Three.", "Two.")):
