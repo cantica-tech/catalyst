@@ -253,18 +253,20 @@ def test_an_entry_is_stamped_when_written_not_when_requested(project, monkeypatc
 
 
 def test_an_append_waits_for_the_journal_lock(project):
+    """The append starts once the lock is held: taking it runs git first, which can be slow on a busy machine."""
     dep = load(project)
     write(project / "src" / "a.py", "a\n")
-    released = threading.Event()
+    taken, released = threading.Event(), threading.Event()
 
     def hold():
         with j.journal_lock(dep):
+            taken.set()
             time.sleep(0.3)
             released.set()
 
     holder = threading.Thread(target=hold)
     holder.start()
-    time.sleep(0.05)
+    assert taken.wait(30)
     j.append(dep, req(["src/a.py"], action="create"))
     assert released.is_set()
     holder.join()
