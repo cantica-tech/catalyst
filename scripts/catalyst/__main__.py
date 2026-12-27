@@ -878,12 +878,84 @@ def cmd_landing(args) -> int:
     return 0
 
 
+def _print_merge_lines(dep, lines: list[dict]) -> None:
+    """The lines of the merge table as a text table."""
+    from catalyst import merge_table
+
+    rows = [("TYPE", "PART", "DECIDES", "WRITES", "COMBINES AS", "FROM")]
+    for line in lines:
+        part = "every other part" if line["part"] == merge_table.REST else line["part"].removeprefix("field:")
+        if line["type"] not in dep.etds:
+            part = "all of it"
+        decides = ", ".join(line["decides"]) or "its workflow"
+        rows.append((line["type"], part, decides, ", ".join(line["writes"]) or "-", line["how"], line["source"]))
+    widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
+    for row in rows:
+        print("  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip())
+
+
+def _merge_switch(args, dep) -> int:
+    """`catalyst merge on|off`: an admin agrees to the table as it is now, or turns it off. Without `--yes` it shows
+    what would decide and changes nothing (exit 3)."""
+    import contextlib
+    import io
+    from dataclasses import asdict
+
+    from catalyst import merge_table, permissions
+    from catalyst.corpus import load_corpus
+    from catalyst.ids import resolve_signer
+
+    on = args.merge_command == "on"
+    try:
+        signer = resolve_signer(dep, load_corpus(dep), args.as_user, None)
+        if not permissions.is_admin(signer):
+            raise merge_table.MergeTableError(
+                f"{signer.get('name')} may not turn the merge table {args.merge_command}: an admin does"
+            )
+        if on and (found := merge_table.problems(dep)):
+            raise merge_table.MergeTableError("the merge table has errors: " + "; ".join(found))
+        known = merge_table.agreed(dep)
+        late, left = merge_table.waiting(dep), merge_table.gone(dep)
+        if (known is None) if not on else (known is not None and not late and not left):
+            said = f"the merge table is {args.merge_command} already: nothing to change"
+            print(json.dumps({"on": on, "changed": False}) if args.json else said)
+            return 0
+        lines = [x for x in merge_table.table(dep) if merge_table.decidable(x)] if known is None else late
+        shown = io.StringIO()
+        with contextlib.redirect_stdout(shown):
+            if on:
+                _print_merge_lines(dep, [asdict(x) for x in lines])
+                for x in left:
+                    print(f"no longer covered: {x.type} {x.part}")
+                print("\nEach role named under DECIDES decides that part, in this criterion, from now on.")
+            else:
+                print("No role decides a part by the merge table any more; its lines stay declared.")
+        ask = f"Turn the merge table {args.merge_command}?"
+        if not _assented(args, shown.getvalue().rstrip(), ask, f"turning the merge table {args.merge_command}"):
+            return 3
+        if on:
+            merge_table.turn_on(dep, signer, args.intent)
+        else:
+            merge_table.turn_off(dep, signer, args.intent)
+    except merge_table.MergeTableError as exc:
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return 1
+    count = len(merge_table.in_force(dep))
+    done = {"on": on, "changed": True, "lines": count}
+    said = f"the merge table is {args.merge_command}: {count} line(s) decide, journaled"
+    print(json.dumps(done) if args.json else said)
+    return 0
+
+
 def cmd_merge(args) -> int:
     """`catalyst merge table [<TYPE>]` and `merge report` (ADR-000053, REQ-000145): who decides each part of an
-    entity, and what that would have decided so far. Read-only."""
+    entity, and what that would have decided so far. Read-only. `merge on` and `merge off` (REQ-000149): an admin
+    turns the table on or off."""
     from catalyst import merge_table
 
     dep = open_deployment(args)
+    if args.merge_command in ("on", "off"):
+        return _merge_switch(args, dep)
     if args.merge_command == "report":
         from catalyst import journal, merge_report
 
@@ -902,17 +974,14 @@ def cmd_merge(args) -> int:
     if args.json:
         print(json.dumps(found, indent=2, ensure_ascii=False))
         return 0
-    rows = [("TYPE", "PART", "DECIDES", "WRITES", "COMBINES AS", "FROM")]
-    for line in found["lines"]:
-        part = "every other part" if line["part"] == merge_table.REST else line["part"].removeprefix("field:")
-        if line["type"] not in dep.etds:
-            part = "all of it"
-        decides = ", ".join(line["decides"]) or "its workflow"
-        rows.append((line["type"], part, decides, ", ".join(line["writes"]) or "-", line["how"], line["source"]))
-    widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
-    for row in rows:
-        print("  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip())
-    print("\nThe table is declared and checked only: it settles no merge yet.")
+    _print_merge_lines(dep, found["lines"])
+    late = merge_table.waiting(dep)
+    if not found["on"]:
+        print("\nThe table is off: it decides nothing until an admin turns it on (`catalyst merge on`).")
+    else:
+        print(f"\nThe table is on: {len(merge_table.in_force(dep))} line(s) an admin agreed to.")
+    if late:
+        print(f"Waiting for an admin's yes (`catalyst merge on`): {', '.join(f'{x.type} {x.part}' for x in late)}")
     if found["undeclared"]:
         print(f"Decided by an admin whole, no line declared: {', '.join(found['undeclared'])}")
     if found["cannot_edit"]:
@@ -4386,6 +4455,19 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--since", help="only merges from this date/time on (ISO 8601)")
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=cmd_merge)
+
+    for verb, text in (
+        ("on", "an admin agrees to the merge table as it is now: its roles decide from here on"),
+        ("off", "an admin turns the merge table off: no role decides a part by it"),
+    ):
+        q = ms.add_parser(verb, help=text)
+        q.add_argument("--yes", action="store_true", help="the admin agreed to what is shown (exit 3 without)")
+        q.add_argument(
+            "--as", dest="as_user", help="you, as logged in (an admin): never another person (fw-IDENTITY-000002)"
+        )
+        q.add_argument("--intent", action="append", help="why (repeatable; journaled)")
+        q.add_argument("--json", action="store_true")
+        q.set_defaults(func=cmd_merge)
 
     p = sub.add_parser("restore", help="write an entity back as it stood at a time: a new journaled change")
     p.add_argument("id")

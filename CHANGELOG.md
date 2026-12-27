@@ -6,6 +6,13 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.142.0 — unreleased
+
+- Added: `catalyst merge on` and `merge off`. The merge table decides nothing until an admin of the criterion agrees to
+  it. What they agreed to is kept line by line, so a line that a module's new version changes waits for a new yes, and
+  `check` says so. `merge table` says whether the table is on (`on`, `in_force` with `--json`) (REQ-000149, FR-000637,
+  STEP-000242).
+
 ## 0.141.0 — 2026-12-27
 
 - **Breaking:** the flat `catalyst.toml` (`project_name = "…"`, no section) is no longer read (REQ-000147, STEP-000237,

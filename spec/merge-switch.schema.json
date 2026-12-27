@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cantica-tech/catalyst/spec/merge-switch.schema.json",
+  "title": "catalyst merge on, catalyst merge off",
+  "description": "The merge table turned on or off by an admin (ADR-000053, REQ-000149).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["on", "changed"],
+  "properties": {
+    "on": { "type": "boolean", "description": "Whether the table is on now." },
+    "changed": { "type": "boolean", "description": "False when it already was, as it is now: nothing was written." },
+    "lines": { "type": "integer", "description": "How many lines decide now; only when it changed." }
+  }
+}

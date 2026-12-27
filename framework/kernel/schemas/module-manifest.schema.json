@@ -124,7 +124,7 @@
     },
     "merge": {
       "type": "object",
-      "description": "The merge table of the module's own types, by its own roles (ADR-000053), by entity type: `title`, `fields` (by name), `sections` (by heading) or `*` (every other part), each a line with `decides`, `writes` and `how`. A criterion replaces a line in its `IAM/merge.json`. `catalyst check` and `catalyst module audit` report a malformed line, or one naming a type, field or role that is not the module's. It settles no merge yet. Without it: an admin decides every part.",
+      "description": "The merge table of the module's own types, by its own roles (ADR-000053), by entity type: `title`, `fields` (by name), `sections` (by heading) or `*` (every other part), each a line with `decides`, `writes` and `how`. A criterion replaces a line in its `IAM/merge.json`. `catalyst check` and `catalyst module audit` report a malformed line, or one naming a type, field or role that is not the module's. It decides nothing until an admin of the criterion turns it on (`catalyst merge on`). Without it: an admin decides every part.",
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,
