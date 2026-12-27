@@ -2,12 +2,15 @@
 
 `catalyst.toml` at the project root names the project and pins its versions;
 it never holds a path. Deployments made before it carry `<name>.catalyst`
-(JSON) instead, read for one minor (ADR-009). `catalyst.toml` has two layouts:
-flat `key = value` lines, and one section per subject (`SECTIONS`, REQ-000143),
-recognised by its `[project]` section. All are read into the same flat
-dictionary (the legacy pointer's keys), so callers never care which file or
-layout a project has; `write` keeps the layout the file has, and writes a new
-file in sections. `catalyst migrate --apply --sections` converts a flat one.
+(JSON) instead, read for one minor (ADR-009). `catalyst.toml` has one section
+per subject (`SECTIONS`, fw-STRUCTURE-000042). Both are read into the same
+dictionary, whose keys are the legacy pointer's, so callers never care which
+file a project has.
+
+`catalyst.toml` was once flat: those same keys as `key = value` lines, with no
+section. `read` refuses such a file (`OldLayoutError`), except inside
+`old_layout_accepted`: only the commands that convert it, or that hand a project
+to its own catalyst, use it. `write` never writes one.
 
 Stdlib only. `tomllib` (Python 3.11+) is imported only when a TOML file is
 read, so a legacy JSON pointer still works on an older Python.
@@ -15,9 +18,12 @@ read, so a legacy JSON pointer still works on an older Python.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import json
 import re
+from collections.abc import Iterator
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -145,7 +151,7 @@ KEYS: tuple[tuple[str, str, str, str], ...] = (
         "—",
     ),
 )
-# Where each key sits in the sectioned layout: key -> (section, name). A key not listed stays at the top level.
+# Where each key sits in the file: key -> (section, name). A key not listed stays at the top level.
 SECTIONS: dict[str, tuple[str, str]] = {
     "project_name": ("project", "name"),
     "workspace": ("project", "workspace"),
@@ -170,7 +176,7 @@ SECTIONS: dict[str, tuple[str, str]] = {
     "analysis_passes": ("policy", "analysis_passes"),
     "embed_origins": ("serve", "embed_origins"),
 }
-# The section that tells the sectioned layout from the flat one; `format` never does.
+# The section every `catalyst.toml` has, unless it is in the old layout; `format` tells nothing.
 LAYOUT_SECTION = "project"
 # Keys that say what another key already tells: dropped whenever the file is written.
 REMOVED_KEYS = ("repoed", "catalyst_repo")
@@ -197,8 +203,33 @@ LEGACY_KEYS: tuple[tuple[str, str], ...] = (
 LEGACY_SUFFIX = ".catalyst"
 HEADER = (
     "# catalyst project file: names this project's criterion "
-    "($HOME/.catalyst/projects/<project_name>/criterion). Never a path.\n"
+    "($HOME/.catalyst/projects/<name>/criterion). Never a path.\n"
 )
+# The header of a file in the old layout.
+OLD_HEADER = HEADER.replace("<name>", "<project_name>", 1)
+
+
+class OldLayoutError(Exception):
+    """A `catalyst.toml` in the old, flat layout, which only its conversion reads (fw-STRUCTURE-000042)."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(
+            f"{path} is in the old layout, without sections, which this catalyst no longer reads: "
+            "`catalyst migrate --apply` converts it"
+        )
+
+
+_ACCEPTED: ContextVar[bool] = ContextVar("old_layout_accepted", default=False)
+
+
+@contextlib.contextmanager
+def old_layout_accepted() -> Iterator[None]:
+    """Within it (or a function it decorates), `read` also reads a `catalyst.toml` in the old layout."""
+    token = _ACCEPTED.set(True)
+    try:
+        yield
+    finally:
+        _ACCEPTED.reset(token)
 
 
 def find(directory: Path) -> Path | None:
@@ -240,16 +271,19 @@ def find_up(start: Path) -> Path | None:
     return None
 
 
-def _sectioned(raw: dict[str, Any]) -> bool:
-    """Whether a parsed `catalyst.toml` is in the sectioned layout."""
-    return isinstance(raw.get(LAYOUT_SECTION), dict)
+def _old(raw: dict[str, Any]) -> bool:
+    """Whether a parsed `catalyst.toml` is in the old layout, whole or in part: a key that belongs in a section is at
+    the top level, or there is no `[project]` and a key only older catalysts wrote names the project."""
+    if any(key in raw and not isinstance(raw[key], dict) for key in SECTIONS):
+        return True
+    return not isinstance(raw.get(LAYOUT_SECTION), dict) and isinstance(raw.get("name"), str)
 
 
 def _flat(raw: dict[str, Any]) -> dict[str, Any]:
-    """A parsed `catalyst.toml` under its flat keys, whichever its layout. What no key names stays where it was:
-    a table under its own name, an unknown entry of a known section in a table of that section's name."""
+    """A parsed `catalyst.toml` under its flat keys. What no key names stays where it was: a table under its own name,
+    an unknown entry of a known section in a table of that section's name."""
     data = dict(raw)
-    if _sectioned(raw):
+    if isinstance(raw.get(LAYOUT_SECTION), dict):
         rest = {name: dict(table) for name, table in raw.items() if isinstance(table, dict)}
         for key, (section, name) in SECTIONS.items():
             if name in rest.get(section, {}):
@@ -289,15 +323,19 @@ def tomllib_loads(text: str) -> dict[str, Any]:
 
 
 def _parse_toml(path: Path) -> dict[str, Any]:
-    """`path` as TOML, in its own layout."""
+    """`path` as TOML, as written."""
     return tomllib_loads(path.read_text(encoding="utf-8"))
 
 
 def read(path: Path) -> dict[str, Any]:
-    """The project file's fields, under their flat keys; {} when it cannot be parsed."""
+    """The project file's fields, under their flat keys; {} when it cannot be parsed. `OldLayoutError` when it is in
+    the old layout, outside `old_layout_accepted`."""
     try:
         if path.name == NAME:
-            return _flat(_parse_toml(path))
+            raw = _parse_toml(path)
+            if _old(raw) and not _ACCEPTED.get():
+                raise OldLayoutError(path)
+            return _flat(raw)
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, ImportError):
         return {}
@@ -349,14 +387,14 @@ def dumps_toml(data: dict[str, Any]) -> str:
 
 
 def dumps_sections(data: dict[str, Any]) -> str:
-    """`data` (flat keys) as the sectioned layout's text; its header names the key as that layout does."""
-    return dumps_toml(_in_sections(data)).replace("<project_name>", "<name>", 1)
+    """`data` (flat keys) as `catalyst.toml`'s text."""
+    return dumps_toml(_in_sections(data))
 
 
 def is_flat(path: Path) -> bool:
-    """Whether `path` is a `catalyst.toml` in the flat layout; False when it cannot be parsed."""
+    """Whether `path` is a `catalyst.toml` in the old, flat layout; False when it cannot be parsed."""
     try:
-        return path.name == NAME and not _sectioned(_parse_toml(path))
+        return path.name == NAME and _old(_parse_toml(path))
     except (OSError, ValueError, ImportError):
         return False
 
@@ -365,7 +403,8 @@ def section_problems(path: Path, shared: bool) -> list[str]:
     """Why the flat `catalyst.toml` at `path` is not converted to sections as it is: what it says twice and
     differently, or would read differently afterwards. Each is a person's to settle, never guessed (FR-000614).
     `shared`: whether the criterion has a git remote."""
-    data = read(path)
+    raw = _parse_toml(path)
+    data = _flat(raw)
     url = str(data.get("catalyst_repo_url") or "")
     out = []
     if data.get("repoed") is True and not (url or data.get("share_url") or shared):
@@ -373,6 +412,10 @@ def section_problems(path: Path, shared: bool) -> list[str]:
             "`repoed = true` says the criterion is shared, but there is no `catalyst_repo_url`, no `share_url` and no "
             "git remote: name where it is shared, or remove `repoed`"
         )
+    for key, (section, name) in SECTIONS.items():
+        table = raw.get(section)
+        if key in raw and isinstance(table, dict) and name in table and _flat({key: raw[key]})[key] != data[key]:
+            out.append(f"`{key}` at the top and `{name}` in [{section}] differ: keep the right one")
     named = str(data.get("catalyst_repo") or "")
     held = re.split(r"[/:]", url.rstrip("/"))[-1].removesuffix(".git")
     if named and held and named.rstrip("/").split("/")[-1].removesuffix(".git") != held:
@@ -389,22 +432,19 @@ def section_problems(path: Path, shared: bool) -> list[str]:
 
 def comments(path: Path) -> int:
     """How many comment lines `path` holds besides catalyst's own header: writing the file drops them."""
-    own = {HEADER.strip(), HEADER.replace("<project_name>", "<name>", 1).strip()}
+    own = {HEADER.strip(), OLD_HEADER.strip()}
     lines = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
     return sum(line.startswith("#") and line not in own for line in lines)
 
 
-def write(path: Path, data: dict[str, Any], sectioned: bool | None = None) -> None:
-    """Write `data` (flat keys, as `read` returns them) in the file's own format, and in the layout it has: sections
-    for a new file. `sectioned` chooses the layout instead. `REMOVED_KEYS` are dropped; everything else in `data`,
-    known or not, is kept."""
+def write(path: Path, data: dict[str, Any]) -> None:
+    """Write `data` (flat keys, as `read` returns them) in the file's own format: sections for `catalyst.toml`, JSON
+    for a legacy pointer. `REMOVED_KEYS` are dropped; everything else in `data`, known or not, is kept."""
     data = {k: v for k, v in data.items() if k not in REMOVED_KEYS}
     if path.name != NAME:
         path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         return
-    if sectioned is None:
-        sectioned = not is_flat(path)
-    path.write_text(dumps_sections(data) if sectioned else dumps_toml(data), encoding="utf-8")
+    path.write_text(dumps_sections(data), encoding="utf-8")
 
 
 # --- where the criterion is ------------------------------------------------

@@ -1167,17 +1167,16 @@ nothing and lists, in order:
   line of it naming `.criterion`, or the numbered ones), recorded by its text in `modules/declined.json`
   (`references`) and journaled: no step lists it or rewrites it while its text is unchanged (BUG-000106). Like
   `--decline`, it is a run of its own, never with `--apply`.
-- `sections`: a flat `catalyst.toml`, which can be written in sections (`FORMAT.md` §1, REQ-000143). Taken only by
-  `--apply --sections`, once every catalyst (0.139.0 or later) and tool that opens the project reads them: an older
-  one finds no project in the file, and catalyst cannot see which ones open it. The values stay the same, `repoed`
-  and `catalyst_repo` are dropped, comments are not kept, and nothing is committed. A file that contradicts itself
-  (`repoed = true` with no URL, server or git remote; a `catalyst_repo` other than the URL's) is reported, and
-  `--apply --sections` then refuses before taking any step.
+- `sections`: a `catalyst.toml` in the old, flat layout, to be written in sections (`FORMAT.md` §1): no other command
+  but a sync reads it. The values stay the same, `repoed` and `catalyst_repo` are dropped, comments are not kept, and
+  nothing is committed. A file that contradicts itself (`repoed = true` with no URL, server or git remote; a
+  `catalyst_repo` other than the URL's; a key at the top and in its section with two values) is a person's to correct,
+  and `--apply` then refuses before taking any step. `--sections` is no longer needed, and still accepted.
 - `judgment`: each step the migrations since the kernel before the last sync (or `--since <version>`) leave to a
   person, with its qualifier ("optional", "only if the owner asks") and its migration. Never taken.
 
-`--apply` takes the layout, the journal step (an entry of its own), then the kernel's template steps, the module
-templates asked for, the reference steps and, with `--sections`, the sections, journaled as one `catalyst migrate`
+`--apply` takes the layout, the journal step (an entry of its own), then the sections, the kernel's template steps, the
+module templates asked for and the reference steps, journaled as one `catalyst migrate`
 entry, signed by the verified identity's username (`--as` names only that
 identity, as for every writing verb; BUG-000095); a second run finds nothing more to add. `--kernel` is a catalyst checkout's
 `framework/kernel` or a kernel release (directory or zip); from a checkout it defaults to the checkout's own. Without
@@ -2503,10 +2502,9 @@ is in the product:
       CATALYST_HOME: ${{ runner.temp }}/catalyst
     run: |
       read -r name url branch < <(python3 -c 'import tomllib
-      d = tomllib.load(open("catalyst.toml", "rb"))  # in sections, or flat (FORMAT.md §1)
-      p, c = d.get("project", {}), d.get("criterion", {})
-      name, url = p.get("name") or d["project_name"], c.get("url") or d["catalyst_repo_url"]
-      print(name, url, c.get("branch") or d.get("criterion_branch") or "criterion")')
+      d = tomllib.load(open("catalyst.toml", "rb"))  # FORMAT.md §1
+      c = d["criterion"]
+      print(d["project"]["name"], c["url"], c.get("branch") or "criterion")')
       git clone -q -b "$branch" "$url" "$CATALYST_HOME/projects/$name/criterion"
       python3 "$CATALYST_HOME/projects/$name/criterion/bin/catalyst.pyz" trace "$range"
   ```
@@ -3239,7 +3237,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 | `catalyst migrate` | `--kernel` `KERNEL` | framework/kernel of a catalyst checkout, or a kernel release (dir or zip); default: this checkout's, else the one catalyst.pyz carries |
 |  | `--apply` | move a legacy layout and add the templates, journaled |
 |  | `--template` `TYPE` | with --apply: also add this module type's new template (its prefix or template name, or `all`) (repeatable) |
-|  | `--sections` | with --apply: also write a flat catalyst.toml in sections, not committed; only once every catalyst (0.139.0 or later) and tool that opens the project reads them (REQ-000143) |
+|  | `--sections` | with --apply: no longer needed, --apply always writes a flat catalyst.toml in sections; still accepted |
 |  | `--decline` `TYPE` | record that you do not want this module type's new template (its prefix or name, or `all`), journaled; it is no longer offered until the module ships a different one (repeatable) |
 |  | `--keep` `FILE[:N,...]` | keep as written the lines of this criterion file (relative to the criterion) that name `.criterion`, all or the numbered ones, journaled: no longer listed or rewritten while the line is unchanged (BUG-000106) (repeatable) |
 |  | `--since` `VERSION` | list the judgment steps of every migration after this kernel |

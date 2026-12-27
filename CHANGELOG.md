@@ -8,6 +8,11 @@ messages.
 
 ## 0.141.0 — unreleased
 
+- **Breaking:** the flat `catalyst.toml` (`project_name = "…"`, no section) is no longer read (REQ-000147, STEP-000237,
+  fw-STRUCTURE-000042; migration `0.141.0/catalyst-toml-only-in-sections.md`). Every command stops, exit `4` (`check`
+  `1`), and names the one that converts it. `catalyst migrate --apply` now does so without `--sections`, still accepted;
+  so does a `catalyst sync apply` run by this release. The launcher and `catalyst mcp` still find such a project and
+  hand it to its own catalyst, so one not synced yet works as before.
 - Changed: a push through git (`criterion push`, `share push`) merges each entity and rule document both sides changed
   part by part: changes to different fields, sections or rules land together, neighbouring rows and a renamed file
   included. A part both changed is asked about, with both versions, before anything is published (exit `3`):

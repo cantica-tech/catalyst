@@ -14,10 +14,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import project_file
 from catalyst import proc, version_string
 from catalyst.analysis import AnalysisError
 from catalyst.criterion import CriterionError
-from catalyst.deployment import DeploymentNotFound, WorkingCopyMissing, load, logical_cwd
+from catalyst.deployment import DeploymentNotFound, OldLayout, WorkingCopyMissing, load, logical_cwd
 from catalyst.ids import IdError
 from catalyst.journal import JournalError, check_tier as journal_check_tier
 from catalyst.store import ShareError
@@ -1192,6 +1193,7 @@ def cmd_admin(args) -> int:
     return 0
 
 
+@project_file.old_layout_accepted()  # a sync converts it
 def cmd_sync(args) -> int:
     """`sync plan|apply` (R2 W4): the mechanical half of /sync-framework."""
 
@@ -1204,7 +1206,6 @@ def _sync(args, dep, module_spec: str | None, plan_only: bool) -> int:
     a git URL[@ref], fetched for the time of the sync."""
     import tempfile
 
-    import project_file
     from catalyst import distribution, modules, sync
 
     if project_file.is_workspace_criterion(dep.root):
@@ -1603,8 +1604,6 @@ def cmd_settings(args) -> int:
 def cmd_where(args) -> int:
     """Where the project's criterion is (roadmap R3.1): the project file, its
     name, and the criterion it resolves to — the home store, or legacy."""
-    import project_file
-
     start = Path(os.path.abspath(args.project)) if args.project else logical_cwd()
     project = project_file.find_up(start)
     if project is None:  # no deployment: 4, as `open` and every command that needs one
@@ -1745,7 +1744,6 @@ def cmd_why(args) -> int:
 
 def cmd_open(args) -> int:
     """`open` (R3.5): make the project ready on this machine and report it."""
-    import project_file
     from catalyst.open import open_project
 
     start = Path(os.path.abspath(args.project)) if args.project else logical_cwd()
@@ -1758,6 +1756,7 @@ def cmd_open(args) -> int:
     return 0 if o.ready else 1
 
 
+@project_file.old_layout_accepted()  # it hands each project to that project's own catalyst, whatever its version
 def cmd_mcp(args) -> int:
     """`mcp`: the stdio MCP server agents register at user level (R3.1c)."""
     from catalyst import mcp
@@ -1796,7 +1795,6 @@ def cmd_agent_run(args) -> int:
     it cost. Exit 0 when the agent says it succeeded, 1 when not or when it
     could not start (no adapter, its CLI not on PATH), 2 for a command §4
     does not have (a usage error)."""
-    import project_file
     from catalyst import run as runs
     from catalyst.spec import SpecError, load_section4, procedure
 
@@ -1876,8 +1874,6 @@ def cmd_task(args) -> int:
     Taskfile; its tasks are reached through this verb (or `task -t`)."""
     import shutil
 
-    import project_file
-
     start = Path(os.path.abspath(args.project)) if args.project else logical_cwd()
     project = project_file.find_up(start)
     if project is None:
@@ -1926,14 +1922,17 @@ def cmd_runtime(args) -> int:
     runtime, the launcher, and the project's criterion .venv."""
     import tempfile
 
-    import project_file
     from catalyst import runtime as rt, version_string
 
     version = version_string()
     start = Path(os.path.abspath(args.project)) if args.project else logical_cwd()
     project = project_file.find_up(start)
-    criterion = project_file.resolve(project) if project else None
-    name = project_file.project_name(project_file.read_dir(project)) if project else None
+    old = None  # a project in the old layout: the machine's runtime is still managed, that project's is left alone
+    try:
+        criterion = project_file.resolve(project) if project else None
+        name = project_file.project_name(project_file.read_dir(project)) if project else None
+    except project_file.OldLayoutError as exc:
+        criterion, name, old = None, None, str(exc)
     home_store = criterion is not None and name is not None and criterion == project_file.home_criterion(name)
     if args.runtime_command == "prune":  # REQ-000104: runtimes are a build cache; criteria run their .venv
         out = rt.prune(version, apply=args.yes)
@@ -1974,6 +1973,8 @@ def cmd_runtime(args) -> int:
             if home_store:
                 venv, changed = rt.install_into(criterion, version, pyz)
                 lines.append(f"criterion runtime: {venv} ({'installed' if changed else 'already ' + version})")
+            elif old is not None:
+                lines.append(f"criterion runtime: not installed, {old}")
             elif criterion is not None:
                 lines.append(
                     "legacy deployment (.criterion in the project): no .venv; `catalyst migrate --apply` first"
@@ -1988,7 +1989,6 @@ def cmd_runtime(args) -> int:
 def cmd_move(args) -> int:
     """`move --to-home | --name <new>` (R2 W5): legacy deployment to the home
     store, or rename a project."""
-    import project_file
     from catalyst import move
 
     start = Path(os.path.abspath(args.project)) if args.project else logical_cwd()
@@ -2009,13 +2009,13 @@ def cmd_move(args) -> int:
     return 0
 
 
+@project_file.old_layout_accepted()  # a migration converts it
 def cmd_migrate(args) -> int:
     """`migrate [--apply]` (R3.4, G-43): what this deployment is behind on —
     a legacy layout, the templates its migrations add, the steps left to a
     person — and, with --apply, the mechanical part, journaled."""
     import tempfile
 
-    import project_file
     from catalyst import migrate
     from catalyst.bundle import default_kernel
 
@@ -2069,7 +2069,6 @@ def cmd_migrate(args) -> int:
                     runtime=not args.no_runtime,
                     templates=set(args.template or []),
                     since=args.since,
-                    sections=args.sections,
                 )
     except (migrate.MigrateError, IdError, JournalError, OSError) as exc:
         print(f"catalyst: {exc}", file=sys.stderr)
@@ -2533,6 +2532,9 @@ def cmd_hook(args) -> int:
         try:
             hook_dep = open_deployment(args)
             corpus = load_corpus(hook_dep)
+        except OldLayout as exc:  # said, since nothing else tells that this commit was not checked
+            print(f"catalyst: commit not checked: {exc}", file=sys.stderr)
+            return 0
         except DeploymentNotFound:
             return 0
         git_dir = subprocess.run(
@@ -2885,8 +2887,6 @@ def cmd_criterion(args) -> int:
     sub = args.criterion_command
     if sub == "join":
         start = Path(os.path.abspath(args.project)) if args.project else Path.cwd()
-        import project_file
-
         project = project_file.find_up(start)
         if project is None:
             raise DeploymentNotFound(f"no catalyst.toml (or legacy *.catalyst pointer) at or above {start}")
@@ -2996,8 +2996,6 @@ def cmd_share(args) -> int:
     from catalyst import store
 
     if args.share_command == "join":
-        import project_file
-
         start = Path(os.path.abspath(args.project)) if args.project else Path.cwd()
         project = project_file.find_up(start)
         if project is None:
@@ -3599,7 +3597,6 @@ def cmd_hook_start(args) -> int:
     """SessionStart hook: where the project stands (`catalyst open`, changing
     nothing), then the deployment's invariants (kernel, then module), so
     every session starts grounded. Never blocks a session."""
-    import project_file
     from catalyst.check import hook_input
     from catalyst.open import open_project
 
@@ -3616,6 +3613,8 @@ def cmd_hook_start(args) -> int:
     warning = None
     try:
         dep = open_deployment(args)
+    except OldLayout as exc:  # no other command works until it is converted: said even when quiet
+        text = warning = f"catalyst: {exc}"
     except (WorkingCopyMissing, DeploymentNotFound):
         text = report
     else:
@@ -4751,8 +4750,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--sections",
         action="store_true",
-        help="with --apply: also write a flat catalyst.toml in sections, not committed; only once every catalyst "
-        "(0.139.0 or later) and tool that opens the project reads them (REQ-000143)",
+        help="with --apply: no longer needed, --apply always writes a flat catalyst.toml in sections; still accepted",
     )
     p.add_argument(
         "--decline",
@@ -5375,7 +5373,7 @@ def _run(argv: list[str], failure: list[str]) -> int:
         failure.append(str(exc))
         print(f"catalyst: {exc}", file=sys.stderr)
         return 1
-    except DeploymentNotFound as exc:  # WorkingCopyMissing too: no deployment to work on
+    except (DeploymentNotFound, project_file.OldLayoutError) as exc:  # WorkingCopyMissing too: no deployment to work on
         failure.append(str(exc))
         print(f"catalyst: {exc}", file=sys.stderr)
         return EXIT_NO_DEPLOYMENT

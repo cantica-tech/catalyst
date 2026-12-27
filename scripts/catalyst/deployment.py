@@ -24,6 +24,10 @@ class WorkingCopyMissing(DeploymentNotFound):
     """A project pointer exists, but its working copy is not reachable."""
 
 
+class OldLayout(WorkingCopyMissing):
+    """The project's `catalyst.toml` is in the old layout, so what it names is not read (`project_file`)."""
+
+
 def logical_cwd() -> Path:
     """The current directory as the shell sees it: through the .criterion
     symlink rather than into agent-owned space, so the project is found."""
@@ -79,6 +83,16 @@ def read_pointer(project_root: Path) -> dict:
 
 
 def load(start: Path | None = None) -> Deployment:
+    """The deployment of the project at or above `start` (the current directory by default)."""
+    import project_file
+
+    try:
+        return _load(start)
+    except project_file.OldLayoutError as exc:
+        raise OldLayout(str(exc)) from exc
+
+
+def _load(start: Path | None) -> Deployment:
     # Never resolve symlinks here: from inside the .criterion symlink,
     # walking up the real (agent-owned) path would miss the project.
     start = Path(os.path.abspath(start)) if start else logical_cwd()
