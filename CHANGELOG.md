@@ -6,6 +6,59 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.141.0 — 2026-12-27
+
+- **Breaking:** the flat `catalyst.toml` (`project_name = "…"`, no section) is no longer read (REQ-000147, STEP-000237,
+  fw-STRUCTURE-000042; migration `0.141.0/catalyst-toml-only-in-sections.md`). Every command stops, exit `4` (`check`
+  `1`), and names the one that converts it. `catalyst migrate --apply` now does so without `--sections`, still accepted;
+  so does a `catalyst sync apply` run by this release. The launcher and `catalyst mcp` still find such a project and
+  hand it to its own catalyst, so one not synced yet works as before.
+- Added: work that is fine alone and wrong together opens a case. When one person retires a rule while another adds
+  work that leads to it, no file is changed twice, and nobody was told. A push through git, a push to a server and the
+  shared branch a server takes in now look for a problem that neither side had alone: both changes land, a `RECON-`
+  case names them, and `share push --json` lists them (`together`) (REQ-000146, FR-000630, STEP-000238).
+- Added: `catalyst criterion combined` finds what two pull requests, open at the same time and merged one after the
+  other, made wrong together. `criterion sync` and `share pull` say so, the next push of whoever landed second opens a
+  `RECON-` case, and the criterion's workflow warns on the run after the merge; `--open` lets anyone open the case. A
+  squashed or rebased pull request leaves no merge to look at (REQ-000146, FR-000630, STEP-000239).
+- Changed: a criterion shared through a server merges by the same parts as through git. `share pull`, and a `share push`
+  that finds files moved, merge each entity and rule document both sides changed, and ask about a part both changed
+  (`--take-shared`, `--dispute`, exit `3`). A landing lands what nobody else changed; for a part the shared branch
+  changed too, that version stands and the server opens a `RECON-` case holding both (REQ-000146, FR-000627,
+  STEP-000236). It stopped whole on any document both had changed.
+- Changed: `catalyst merge report` says who was asked about a part both sides changed, and whether they kept the shared
+  version or which `RECON-` case holds both (`asked` with `--json`) (REQ-000146, STEP-000241).
+- Fixed: a merge journaled in the same second as the edit it took in, or by a computer whose clock is behind, is read
+  after that edit. It was read first, and `check` reported a broken chain that was not there (BUG-000111).
+- Fixed: an entity renamed, or a file removed, can be published through a server, and lands: the server took the old
+  name's removal for an unjournaled change, and a landing that removed a file always failed (BUG-000110).
+- Fixed: a merge that is one side's own text keeps its line endings, and leaves nothing uncommitted on Windows
+  (STEP-000236).
+- Changed: a push through git (`criterion push`, `share push`) merges each entity and rule document both sides changed
+  part by part: changes to different fields, sections or rules land together, neighbouring rows and a renamed file
+  included. A part both changed is asked about, with both versions, before anything is published (exit `3`):
+  `--take-shared <code>` keeps the shared one, `--dispute <code>` opens a `RECON-` case holding both, the shared one
+  standing until it is decided. Two edits of one section, which git blended when their lines were apart, are now asked
+  about. The merge's entry says what was contested (`contested`); `share push --json` lists the cases (REQ-000146,
+  FR-000626, FR-000628, STEP-000235).
+- Fixed: a push after its pull request was squashed no longer meets its own earlier version as a conflict (STEP-000235).
+- Changed: `catalyst reconcile <case> accept` takes a proposal whose entity changed since, when the parts the proposal
+  changes did not: what others changed elsewhere stays, and the entry names the authors of both versions. A part both
+  changed is refused by name; `accept-with-edits` follows the same rule. Approvals of the proposed version do not count
+  for a merged one (REQ-000146, FR-000629, STEP-000234). It refused whenever the file had changed.
+- Fixed: an upgrade with Copilot (`catalyst agent run --agent copilot sync-framework`) can run catalyst. Copilot denies,
+  in `-p` mode, whatever no rule allows, so every such upgrade did nothing. That run, and no other, now passes
+  `--allow-tool=catalyst`: catalyst's own MCP server. It may also read and edit the project's criterion, but its `.git`
+  and `.venv`, for the migrations' judgment steps; never the shell (BUG-000109, STEP-000229).
+- New: `/catalyst <command> [<arguments>]` in Copilot CLI's slash menu, e.g. `/catalyst sync-framework`. `catalyst agent
+  install copilot` writes it as a personal skill; run it again on a machine already wired, which `catalyst agent status`
+  reports as incomplete until then (REQ-000148, STEP-000240).
+- Fixed: a Copilot run whose tools were denied is reported as failed, with the tools named (BUG-000109). It was
+  logged as done.
+- Fixed: `catalyst sync`, and an agent run of `/sync-framework`, run the newest catalyst on the machine when the
+  project's own is older (BUG-000109). One before 0.135.2 refused the version an upgrade asks for. Run `catalyst runtime
+  install` to refresh the launcher. An upgrade also starts on a project whose `catalyst.toml` is still flat.
+
 ## 0.140.0 — 2026-12-26
 
 - Fixed: `catalyst init` journals every file it installs, the install ledger aside, so `catalyst check` reports a hand

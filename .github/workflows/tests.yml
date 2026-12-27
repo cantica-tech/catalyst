@@ -19,11 +19,11 @@ jobs:
   pytest:
     name: pytest (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
-    # About twice the usual duration with pytest-xdist (Linux ~2, macOS ~5, Windows ~11-17 minutes), for a job that
+    # About twice the usual duration with pytest-xdist (Linux ~2, macOS ~5, Windows ~20-29 minutes), for a job that
     # hangs while running.
     # A stalled macOS job never gets a runner (GitHub cancels it after 15 minutes of waiting, so no timeout applies);
     # retry-stalled.yml reruns it once.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 35 || matrix.os == 'macos-latest' && 12 || 5 }}
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 50 || matrix.os == 'macos-latest' && 12 || 5 }}
     continue-on-error: ${{ matrix.python != '3.13' }}  # an optional Python never fails its run
     strategy:
       fail-fast: false

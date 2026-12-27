@@ -390,6 +390,10 @@ def build(dep: Deployment, since: str | None = None) -> dict:
         for path in paths:
             now = _outcome(dep, where, entry, raw, path, blob_of)
             found = _file(reader, lines, path, entry["versions"][path], now)
+            answers = (entry.get("contested") or {}).get(path) or {}
+            for part in found["parts"]:
+                if part["part"] in answers:
+                    part["asked"] = answers[part["part"]]
             if found["type"] is None:
                 other += 1
             elif found["parts"] or not found["readable"]:
@@ -449,6 +453,18 @@ def _says(p: dict) -> str:
     }[p["result"]]
 
 
+def _asked(meeting: dict, file: dict) -> list[str]:
+    """What was answered for each part asked about: the shared version kept, or the case that holds both."""
+    who = meeting["actor"] or "someone"
+    return [
+        f"{who} kept the shared version of {_label(p['part'])}"
+        if p["asked"] == SHARED
+        else f"{who} disputed {_label(p['part'])} ({p['asked']} holds both)"
+        for p in file["parts"]
+        if p.get("asked")
+    ]
+
+
 def _label(part: str) -> str:
     if part == parts.WHOLE:
         return "the whole file"
@@ -492,7 +508,7 @@ def render(report: dict) -> str:
                 end = "a person settled it" if m["settled"] else "not settled yet, as far as this copy shows"
                 out.append(f"  What happened: it stopped on a conflict, {end}")
             else:
-                out.append("  What happened: merged")
+                out.append("  What happened: " + "; ".join(["merged", *_asked(m, f)]))
             out.append("")
     if not report["meetings"]:
         since = f" since {report['since']}" if report["since"] else ""

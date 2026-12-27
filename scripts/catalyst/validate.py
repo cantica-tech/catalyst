@@ -51,7 +51,7 @@ class Validator:
 
     def rel(self, path) -> str:
         try:
-            return f".criterion/{path.relative_to(self.dep.root)}"
+            return f".criterion/{path.relative_to(self.dep.root).as_posix()}"
         except ValueError:
             return str(path)
 

@@ -83,25 +83,16 @@ branch = "criterion"
 since = "4f1c2a9e0b7d3c5e8a6f9b2d1c0e7a3b5d8f6c4e"
 ```
 
-**The flat layout.** A project made before kernel 0.140 has the same values
-as `key = value` lines, and both layouts read the same. The `[project]`
-section is what tells them apart, never `format`:
+Every key has its section; the documents name one by its field in the table
+below, such as `kernel_version` for `kernel` of `[catalyst]`. A command that
+changes the file keeps every key and table it does not know; comments are not
+kept.
 
-```toml
-project_name = "shop"
-format = "1.0-rc"
-kernel_version = "0.139.0"
-module = "example-process"
-```
-
-The documents name a key by its flat name; the table below gives its place
-in sections.
-
-A command that changes the file keeps its layout, and every key and table
-it does not know; comments are not kept. `catalyst migrate --apply
---sections` writes a flat file in sections, only when asked. A catalyst
-before 0.139.0, or another tool that reads only the flat keys, finds no
-project in a sectioned file: update every one that opens the project first.
+**The flat layout, no longer read.** Before kernel 0.140 the file held those
+fields as `key = value` lines, with no section, and one left with such a line
+at its top is in that layout still. Every command refuses it, except
+`catalyst migrate --apply` and `catalyst sync apply`, which write it in
+sections.
 
 **Legacy.** A deployment made before kernel 0.48 has `<app-name>.catalyst`
 instead — one JSON object with the same keys — read for one minor and
@@ -110,7 +101,7 @@ the first, in name order, that parses as a JSON object is read.
 
 <!-- generated: project-keys (scripts/gen_docs.py; do not edit by hand) -->
 
-| Field | In sections | Type | Meaning | Checked |
+| Field | Place | Type | Meaning | Checked |
 |---|---|---|---|---|
 | `project_name` | `[project]` `name` | string | The project's name: its criterion is `$CATALYST_HOME/projects/<project_name>/criterion`. | — |
 | `format` | `format`, at the top level | string | The format version this deployment is written in: `1.0-rc` today, `1.0` read ahead of the release. | `check`: warning if absent, error if not supported. |
@@ -136,7 +127,7 @@ the first, in name order, that parses as a JSON object is read.
 | `journal_since` | `[journal]` `since` | string | The baseline for changes made outside catalyst: the product commit after which every commit's changes must be in the journal (`catalyst init` writes `HEAD`); `""` checks the whole history. | `check`: warning if absent (history not checked); unrecorded changes after it reported (§7). |
 | `strict_journal` | `[journal]` `strict` | boolean | Optional, default `false`: `true` makes unrecorded changes errors before format `1.0`. | — |
 
-Read from an older project file, never written:
+Read only from an older project file, never written:
 
 - `repoed`: Whether the deployment is shared, before `share`, `catalyst_repo_url` and the criterion's git remote alone told it; ignored, and dropped when the file is next written.
 - `catalyst_repo`: The criterion repository's name, which its URL holds; ignored, and dropped when the file is next written.

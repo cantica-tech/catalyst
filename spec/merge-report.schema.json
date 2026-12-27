@@ -266,6 +266,10 @@
                         ],
                         "description": "What stands: a side's text or another (`other`); null when the merge is not settled."
                       },
+                      "asked": {
+                        "type": "string",
+                        "description": "Only for a part both sides changed that was asked about: `shared` when the shared version was kept, else the RECON- case that holds both."
+                      },
                       "differs": {
                         "type": "boolean",
                         "description": "Whether that is not what the table would have made of a part it decides by role or combines."

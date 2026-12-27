@@ -21,7 +21,7 @@
         "required": ["kind", "target", "detail", "auto", "source", "type", "taken"],
         "additionalProperties": false,
         "properties": {
-          "kind": { "enum": ["layout", "journal", "template", "identity", "reference", "sections", "judgment"], "description": "`journal`: the criterion files an older install did not journal, given their first recorded state once by `--apply` (catalyst > 0.139.0). `sections`: a flat `catalyst.toml` to write in sections, taken only by `--apply --sections` (catalyst > 0.139.0). `reference`: a living file's paths under the criterion's old in-project place, `.criterion/`, rewritten to `$HOME/.catalyst/projects/<name>/criterion/` by `--apply`." },
+          "kind": { "enum": ["layout", "journal", "template", "identity", "reference", "sections", "judgment"], "description": "`journal`: the criterion files an older install did not journal, given their first recorded state once by `--apply` (catalyst > 0.139.0). `sections`: a flat `catalyst.toml` to write in sections: taken by `--apply` (catalyst > 0.140.0; only with `--sections` in 0.140.0), a person's while the file contradicts itself. `reference`: a living file's paths under the criterion's old in-project place, `.criterion/`, rewritten to `$HOME/.catalyst/projects/<name>/criterion/` by `--apply`." },
           "target": { "type": "string", "description": "The project, the template file to add, the criterion file a reference or judgment step is about, or the migration's owner and version." },
           "detail": { "type": "string" },
           "auto": { "type": "boolean", "description": "Whether `--apply` takes it without being asked: a layout, the files an older install did not journal, a kernel template." },

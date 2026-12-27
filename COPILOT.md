@@ -46,14 +46,19 @@ Capabilities (use them per `BOOTSTRAP.md §1`):
   reconcile only when all are done. Tell the user this mode in one line.
 - **Persistent memory:** none to rely on; `catalyst where` and `catalyst
   open` read the record each session.
-- **Slash commands:** the commands of `CODE-OF-CONDUCT.md` §4 come from the
-  `catalyst mcp` server. Where the client offers MCP prompts, use them; where
+- **Slash commands:** in Copilot CLI, `/catalyst <command> [<arguments>]`
+  (`/catalyst check-rules`), a personal skill that `catalyst agent install
+  copilot` writes to `~/.copilot/skills/catalyst/`. The commands of
+  `CODE-OF-CONDUCT.md` §4 come from the `catalyst mcp` server. Where the client offers MCP prompts, use them; where
   it does not, treat a `/name` the user types as the command and call the
   server's `command` tool with that name for its procedure (or run `catalyst
   spec <name>`). Run the CLI through the server's `catalyst` tool, or from
   the terminal.
 - **Tool approval:** Copilot asks before it runs a tool unless the user
-  allowed it. Never pass `--allow-all-tools` or widen permissions for the
-  user; a refused tool is reported as denied (laws L3, L4).
+  allowed it; run by `catalyst agent run` it cannot ask, and denies. There,
+  catalyst allows its own MCP server, and the files of the project's
+  criterion, for an upgrade (`/sync-framework`) only; never the shell.
+  Never pass `--allow-all-tools` or widen permissions for the user; a refused
+  tool is reported as denied (laws L3, L4).
 
 Everything else: `BOOTSTRAP.md`.

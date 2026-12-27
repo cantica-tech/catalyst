@@ -29,11 +29,12 @@ import re
 import secrets
 import shutil
 import subprocess
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import project_file
-from catalyst import merge_record, proc, providers
+from catalyst import merge_record, proc, providers, shared_merge
 from catalyst.corpus import meta_key
 from catalyst.deployment import Deployment
 from module_loader import parse_simple_yaml
@@ -101,6 +102,12 @@ jobs:
       - name: catalyst check
         working-directory: change
         run: python3 "$GITHUB_WORKSPACE/gate/bin/catalyst.pyz" --working-copy . check
+      - name: what two pull requests made wrong together, as warnings
+        if: github.event_name == 'push'
+        working-directory: change
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: python3 "$GITHUB_WORKSPACE/gate/bin/catalyst.pyz" --working-copy . criterion combined --since "$BEFORE"
       - name: nothing recorded was lost in the merge
         if: github.event_name == 'pull_request_target'
         working-directory: change
@@ -134,6 +141,14 @@ class CriterionConflict(CriterionError):
             + ". Nothing was pushed. Resolve by hand, or record a proposed resolution "
             "as a RECON case for a human to accept (/reconcile) — never auto-apply one."
         )
+
+
+class Unanswered(CriterionConflict, shared_merge.UnansweredError):
+    """Parts both sides changed, that the person pushing has not answered for: nothing was published."""
+
+    def __init__(self, questions: list[shared_merge.Question]):
+        shared_merge.UnansweredError.__init__(self, questions, "nothing was pushed")
+        self.files = sorted({q.path for q in questions})
 
 
 # --- arguments that reach git ------------------------------------------------
@@ -660,6 +675,8 @@ class PushResult:
     regenerated: list[str]
     pr_note: str | None = None  # why no pull request was opened, when one was asked for
     direct: bool = False  # landed straight on the shared branch (gate i): `branch` is the shared branch
+    cases: list[str] = field(default_factory=list)  # the `RECON-` cases that hold what this push disputes
+    together: list[dict] = field(default_factory=list)  # what is wrong only with the others' work (`combination`)
 
 
 def _topic(user: str) -> str:
@@ -677,9 +694,10 @@ def _ident(wc: Path, user: str) -> list[str]:
     return args
 
 
-def _rebase(dep: Deployment, base: str, user: str) -> None:
+def _rebase(dep: Deployment, base: str, user: str, merging: Collection[str] = ()) -> None:
     """Rebase the working copy onto `base`. A file that conflicts only in what catalyst generates is merged by what
-    each side changed (`generated`); any other conflict undoes the rebase and is a human's (L4)."""
+    each side changed (`generated`). One of `merging` (every name it had) takes the replayed version for now: its
+    merge is known, and written once the rebase is over. Any other conflict undoes the rebase and is a human's (L4)."""
     from catalyst import generated
 
     wc = dep.root
@@ -687,11 +705,14 @@ def _rebase(dep: Deployment, base: str, user: str) -> None:
     res = run(wc, *ident, "rebase", "-q", base, check=False)
     while res.returncode != 0:
         files = [f for f in run(wc, "diff", "-z", "--name-only", "--diff-filter=U").stdout.split("\0") if f]
-        settled = {}
+        settled: dict[str, bytes | None] = {}
         for rel in files:
             # 2 is the shared side and 3 the replayed commit's; a side without the file has no stage
             stages = [run(wc, "rev-parse", "-q", "--verify", f":{n}:{rel}", check=False).stdout.strip() for n in "123"]
             versions = [_blob(wc, sha) if sha else None for sha in stages]
+            if rel in merging:
+                settled[rel] = versions[2] if versions[2] is not None else versions[1]
+                continue
             data = generated.merge(dep, rel, versions[0], versions[2], versions[1])
             if data is not None:
                 settled[rel] = data
@@ -700,8 +721,11 @@ def _rebase(dep: Deployment, base: str, user: str) -> None:
             run(wc, "rebase", "--abort", check=False)
             raise CriterionConflict(left or ["(see git status)"])
         for rel, data in settled.items():
-            (wc / rel).write_bytes(data)
-        run(wc, "add", "--", *settled)
+            if data is None:
+                (wc / rel).unlink(missing_ok=True)
+            else:
+                (wc / rel).write_bytes(data)
+        run(wc, "add", "-A", "--", *settled)
         res = run(wc, *ident, "rebase", "--continue", check=False)
 
 
@@ -710,20 +734,97 @@ def _blob(wc: Path, sha: str) -> bytes:
     return subprocess.run(["git", "-C", str(wc), "cat-file", "blob", sha], capture_output=True, check=True).stdout
 
 
-def _both_sides(wc: Path, mine: str, theirs: str) -> dict[str, tuple[str | None, str | None, str | None]]:
-    """The files both commits changed since they parted: each one's blobs there, at `theirs` (the shared side) and at
-    `mine`. A side without the file has None."""
+def _changed(wc: Path, start: str, rev: str) -> shared_merge.Changes:
+    """The files that differ between two commits: each one's blob at `start` and at `rev`."""
+    fields = run(wc, "diff", "--raw", "-z", "--no-renames", "--no-abbrev", start, rev).stdout.split("\0")
+    rows = zip(fields[::2], fields[1::2], strict=False)  # `:<mode> <mode> <blob> <blob> <status>`, then the path
+    return {path: (_named(row.split()[2]), _named(row.split()[3])) for row, path in rows}
+
+
+def sides(wc: Path, start: str, mine: str, theirs: str) -> tuple[dict[str, bytes | None], dict[str, bytes | None]]:
+    """What differs from the merge of two commits that left `start` when either's changes are taken back: `theirs`
+    alone, then `mine` alone, as `combination` takes them. The journal is no side's."""
+    from catalyst import journal
+    from catalyst.serve import read_blobs
+
+    apart = _changed(wc, theirs, mine)  # path -> its blob there, and here
+    apart = {p: v for p, v in apart.items() if not _journal_source(p) and not p.startswith(journal.SHARDS)}
+    blobs = read_blobs(wc, sorted({sha for v in apart.values() for sha in v if sha}))
+
+    def alone(changed: shared_merge.Changes, at: int) -> dict[str, bytes | None]:
+        return {p: blobs[sha] if (sha := apart[p][at]) else None for p in changed if p in apart}
+
+    return alone(_changed(wc, start, mine), 0), alone(_changed(wc, start, theirs), 1)
+
+
+def case_writer(dep: Deployment, signer: dict, command: str) -> Callable[[str, dict[str, str]], None]:
+    """What writes a case's files into the working copy and journals them, given its ID."""
+    from catalyst import journal
+
+    wc = dep.root
+
+    def write(case: str, files: dict[str, str]) -> None:
+        for name, text in files.items():
+            (wc / name).write_bytes(text.encode("utf-8"))
+        journal.append(
+            dep,
+            journal.AppendRequest(
+                command=command,
+                action="create",
+                artifact=case,
+                targets=[],
+                intent=["Name two changes that are each fine alone and wrong together"],
+                files=[str(wc / name) for name in files],
+                actor=str(signer.get("git_username") or signer.get("name")),
+                allow_unchanged=True,
+            ),
+        )
+
+    return write
+
+
+def _together(dep: Deployment, mine: str, theirs: str, signer: dict) -> list[dict]:
+    """What is wrong in the rebased criterion that neither the shared branch (`theirs`) nor this work before it
+    (`mine`) had alone, and what this person's pull requests made wrong when they landed beside others': a case for
+    each, journaled (FR-000630)."""
+    from catalyst import combined
+    from catalyst.combination import Combination
+
+    wc = dep.root
     start = run(wc, "merge-base", mine, theirs, check=False).stdout.strip()
     if not start:
-        return {}
+        return []
+    met = Combination(dep, *sides(wc, start, mine, theirs))
+    who = str(signer.get("name") or signer.get("git_username"))
+    found = met.open_cases(signer, who, case_writer(dep, signer, "catalyst criterion push"))
+    return found + combined.on_push(dep, start, theirs, signer)
 
-    def changed(rev: str) -> dict[str, tuple[str | None, str | None]]:
-        fields = run(wc, "diff", "--raw", "-z", "--no-renames", "--no-abbrev", start, rev).stdout.split("\0")
-        rows = zip(fields[::2], fields[1::2], strict=False)  # `:<mode> <mode> <blob> <blob> <status>`, then the path
-        return {path: (_named(row.split()[2]), _named(row.split()[3])) for row, path in rows}
 
-    ours, shared = changed(mine), changed(theirs)
-    return {path: (before, shared[path][1], after) for path, (before, after) in ours.items() if path in shared}
+def _both_sides(wc: Path, mine: str, theirs: str) -> tuple[shared_merge.Versions, dict[str, set[str]]]:
+    """The files both commits changed since they parted: each one's blobs there, at `theirs` (the shared side) and at
+    `mine`. A side without the file has None. An entity either side renamed is one file, under the name it will have;
+    its other names are given apart.
+
+    A version both held since is where a file really parted, although git sees two histories (a pull request squashed
+    when it was merged: the shared branch has that work as another commit)."""
+    start = run(wc, "merge-base", mine, theirs, check=False).stdout.strip()
+    if not start:
+        return {}, {}
+
+    ours, shared = _changed(wc, start, mine), _changed(wc, start, theirs)
+    found = {path: (before, shared[path][1], after) for path, (before, after) in ours.items() if path in shared}
+    other_names = shared_merge.follow_renames(ours, shared, found, lambda sha: _blob(wc, sha))
+    for path, (base, there, here) in found.items():
+        if there and here and len({base, there, here}) == 3 and path not in other_names:
+            held = set(_held(wc, start, theirs, path))
+            found[path] = (next((sha for sha in _held(wc, start, mine, path) if sha in held), base), there, here)
+    return found, other_names
+
+
+def _held(wc: Path, start: str, rev: str, path: str) -> list[str]:
+    """The blobs `path` had in the commits after `start`, up to `rev`, the latest first."""
+    log = run(wc, "log", "--format=", "--raw", "--no-abbrev", "--no-renames", f"{start}..{rev}", "--", path)
+    return [sha for row in log.stdout.splitlines() if (sha := _named(row.split()[3]))]
 
 
 def _named(blob: str) -> str | None:
@@ -731,13 +832,19 @@ def _named(blob: str) -> str | None:
     return blob if blob.strip("0") else None
 
 
-def _authors(dep: Deployment, mine: str | None, theirs: str, paths: list[str]) -> dict | None:
+def _authors(
+    dep: Deployment, mine: str | None, theirs: str, paths: list[str], both: shared_merge.Versions
+) -> dict | None:
     """The `authors` of the entry journaling the files a rebase merged: those of the version at `mine` and of the
-    one at `theirs`, so that none of them approves the merged text (`gates.authors`)."""
+    one at `theirs` (as `both` has them, when it does), so that none of them approves the merged text
+    (`gates.authors`)."""
     from catalyst import gates, journal
 
     versions = {}
     for rel in paths:
+        if rel in both:
+            versions[journal.WC + rel] = [b for b in both[rel][1:] if b]
+            continue
         blobs = [
             run(dep.root, "rev-parse", "-q", "--verify", f"{rev}:{rel}", check=False).stdout.strip()
             for rev in (mine, theirs)
@@ -747,12 +854,22 @@ def _authors(dep: Deployment, mine: str | None, theirs: str, paths: list[str]) -
 
 
 def push(
-    dep: Deployment, signer: dict, message: str, open_pr: bool = True, checker=None, direct: bool | None = None
+    dep: Deployment,
+    signer: dict,
+    message: str,
+    open_pr: bool = True,
+    checker=None,
+    direct: bool | None = None,
+    answers: Mapping[str, str] | None = None,
 ) -> PushResult:
     """Commit, rebase onto the shared branch, regenerate, check, then publish: a topic branch and its pull request,
     or, `direct` (by default the landing policy's `pull_requests: false`, gate i of design 35 §4), straight on the
     shared branch, fast-forwarded only from the tip the batch was rebased on. Nothing is pushed when the check or
-    the integrity check fails."""
+    the integrity check fails.
+
+    An entity or a rule document both sides changed is merged part by part, never as git blends its lines. A part both
+    changed is asked about first: `answers` holds the person's, by question code (`shared_merge`); one without an
+    answer raises `Unanswered`, with nothing rebased."""
     from catalyst import landing
     from catalyst.corpus import load_corpus
 
@@ -860,10 +977,17 @@ def push(
         if run(wc, "rev-parse", "-q", "--verify", "HEAD", check=False).returncode == 0
         else None
     )
-    both = _both_sides(wc, pre_rebase, base) if has_base and pre_rebase else {}
+    both, other_names = _both_sides(wc, pre_rebase, base) if has_base and pre_rebase else ({}, {})
+    met = shared_merge.Meeting(dep, both, other_names, lambda sha: _blob(wc, sha), answers or {})
     if has_base:
         try:
-            _rebase(dep, base, user)
+            if met.unanswered:
+                raise Unanswered(met.unanswered)
+            try:
+                met.check(signer)
+            except shared_merge.DisputeRefusedError as exc:
+                raise CriterionError(f"nothing was pushed: {exc}") from None
+            _rebase(dep, base, user, met.names)
         except CriterionConflict as stopped:
             if merge_record.stop(dep, signer, "catalyst criterion push", "push stopped", stopped.files, both):
                 run(wc, "add", "-A")  # committed: a rebase by hand needs a clean working copy
@@ -873,18 +997,23 @@ def push(
     fresh = load_working_copy(wc) if dep.standalone else load(dep.project_root)
     from catalyst import journal
 
+    cases = met.write(fresh, signer, "catalyst criterion push")
+    if met.planned:  # git notes the size it checked out: with other line endings, the same text would look modified
+        run(wc, "add", "-u")
     changes = regenerate(fresh, load_corpus(fresh))
-    regenerated = [str(c.path.relative_to(wc)) for c in changes]
+    regenerated = [c.path.relative_to(wc).as_posix() for c in changes]
     # Files the rebase merged (by union, or a clean three-way merge of both
     # sides' edits) match neither side's journaled version: record their
     # merged state, with the regeneration.
+    together = _together(fresh, pre_rebase, base, signer) if has_base and pre_rebase else []
     rebased = set(out(wc, "diff", "--name-only", pre_rebase, "HEAD").splitlines()) if pre_rebase else set()
+    rebased |= met.names
     merged = [
         p[len(journal.WC) :]
         for p in journal.unjournaled(fresh)
         if p.startswith(journal.WC) and p[len(journal.WC) :] in rebased
     ]
-    touched = sorted(set(regenerated) | set(merged))
+    touched = sorted(set(regenerated) | set(merged) | {q.path for q in met.asked})
     held = merge_record.versions(both)
     if touched:
         journal.pin(wc, merge_record.shas({"versions": held}))
@@ -895,11 +1024,15 @@ def push(
                 action="update",
                 artifact="files merged by rebasing onto the shared branch",
                 targets=[],
-                extra={**(_authors(fresh, pre_rebase, base, merged) or {}), **({"versions": held} if held else {})},
+                extra={
+                    **(_authors(fresh, pre_rebase, base, merged, both) or {}),
+                    **({"versions": held} if held else {}),
+                    **met.record(cases),
+                },
                 intent=[
                     "Rebasing onto the shared branch merged both sides' changes to these files "
-                    "(append-only and index files by union, then indexes rewritten in ID order by "
-                    "catalyst index regen); this records their merged state."
+                    "(entities and rules part by part, append-only and index files by union, then indexes "
+                    "rewritten in ID order by catalyst index regen); this records their merged state."
                 ],
                 files=[str(wc / p) for p in touched],
                 actor=user,
@@ -908,6 +1041,11 @@ def push(
         )
         run(wc, "add", "-A")
         run(wc, *_ident(wc, user), "commit", "-q", "-m", "Regenerate indexes after rebase")
+    else:
+        if any(t["case"] for t in together):
+            run(wc, "add", "-A")
+        if run(wc, "diff", "--cached", "--quiet", check=False).returncode:
+            run(wc, *_ident(wc, user), "commit", "-q", "-m", "Record what the merge wrote")
     report = (checker or _check)(fresh)
     if report:
         raise CriterionError("catalyst check fails on the rebased work — nothing was pushed:\n" + report)
@@ -926,7 +1064,9 @@ def push(
             )
         return PushResult(topic, 0, None, regenerated)
     if direct:
-        return _land_directly(dep, branch, base if has_base else None, topic, remote_topic, commits, regenerated)
+        res = _land_directly(dep, branch, base if has_base else None, topic, remote_topic, commits, regenerated)
+        res.cases, res.together = list(cases.values()), together
+        return res
     # An explicit lease: the remote branch must still be what we built on.
     run(
         wc,
@@ -950,7 +1090,7 @@ def push(
             chosen, note = None, str(exc)
         if chosen is not None:
             pr, note = open_pull_request(wc, branch, topic, message, chosen)
-    return PushResult(topic, commits, pr, regenerated, note)
+    return PushResult(topic, commits, pr, regenerated, note, cases=list(cases.values()), together=together)
 
 
 def _land_directly(

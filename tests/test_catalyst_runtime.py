@@ -125,6 +125,39 @@ def test_mcp_always_runs_the_newest_runtime(tmp_path, pyz):
     assert out.returncode == 0 and out.stdout == "", out.stderr
 
 
+def test_an_upgrade_runs_the_newest_runtime_when_the_projects_is_older(tmp_path, pyz):
+    """A project's old catalyst may not know how to reach the release asked for; everything else keeps running it."""
+    project, criterion = _home_project(tmp_path)
+    venv, _ = rt.install_into(criterion, "1.9.0", pyz)
+    for pth in venv.rglob("catalyst.pth"):  # the project's own catalyst cannot run: what answers is the newest
+        pth.unlink()
+    (criterion / "version.txt").write_text("1.9.0\n", encoding="utf-8")
+    rt.ensure_runtime("1.10.0", pyz)
+    launcher = rt.install_launcher()
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    env["PWD"] = str(project)
+
+    def answers(*args: str) -> bool:
+        out = subprocess.run(
+            [sys.executable, str(launcher), *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            cwd=project,
+            env=env,
+        )
+        return "No module named catalyst" not in out.stderr
+
+    assert answers("sync", "--help")
+    assert answers("--project", str(project), "sync", "--help")
+    assert answers("agent", "run", "--json", "--agent", "nobody", "sync-framework", "1.10.0")
+    assert not answers("agent", "run", "--agent", "nobody", "check-rules")
+    assert not answers("where") and not answers("check", "sync")
+
+    (criterion / "version.txt").write_text("1.10.0\n", encoding="utf-8")  # as new as the newest: its own
+    assert not answers("sync", "--help")
+
+
 def test_newest_runtime_is_by_version_then_build_time_never_by_build_hash(tmp_path, pyz):
     old = rt.ensure_runtime("1.2.0+gf4972074a5fc", pyz)
     for pth in old.rglob("catalyst.pth"):  # the older build cannot run catalyst

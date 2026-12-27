@@ -1,6 +1,7 @@
 """Proposals (design 26, REQ-000053): a change offered for review before it
 lands, as a reconciliation case carrying the proposed content; `accept`
-writes it, refused when the base has moved and for its own author; gates
+writes it, merged with what others changed in other parts since, and refused
+when its own part changed too and for its own author; gates
 count approvals of the proposed version once it lands."""
 
 from __future__ import annotations
@@ -113,14 +114,28 @@ def test_the_author_never_accepts_their_own_proposal(project, tmp_path, capsys):
     assert "never accepts their own proposal" in capsys.readouterr().err
 
 
-def test_a_moved_base_refuses_accept_until_the_proposal_is_revised(project, tmp_path, capsys):
+def _change(project, who, *change, item=ITEM):
+    """`who` changes the entity's file directly, journaled as theirs."""
+    path = _file(project, item)
+    write(path, path.read_text(encoding="utf-8").replace(*change))
+    rel = path.relative_to(project).as_posix()
+    args = ["--command", "/create", "--action", "update", "--artifact", item, "--intent", "Direct", "--as", who]
+    assert main(["journal", "append", *args, "--file", rel]) == 0
+
+
+def test_a_proposal_whose_own_part_changed_is_refused_until_it_is_revised(project, tmp_path, capsys):
     found, _ = _offer(project, tmp_path, capsys)
     case_id = found["case"]
-    assert main(["rename", ITEM, "--title", "Renamed", "--as", "ada", "--intent", "retitle"]) == 0
+    _change(project, "ada", "Text.", "Another text.")
+    before = _file(project).read_text(encoding="utf-8")
     capsys.readouterr()
-    assert main(["reconcile", case_id, "accept", "--as", "ada"]) == 1
-    assert "changed since" in capsys.readouterr().err
-    revised = write(tmp_path / "r.md", _file(project).read_text(encoding="utf-8").replace("Text.", "Best text."))
+    edited = write(tmp_path / "e.md", before.replace("Another text.", "Third text."))
+    for verb in (["accept"], ["accept-with-edits", "--from", str(edited)]):
+        assert main(["reconcile", case_id, *verb, "--as", "ada"]) == 1
+        assert "changed in section Description since" in capsys.readouterr().err
+    assert _file(project).read_text(encoding="utf-8") == before
+    assert _case(project, case_id).get("Status").strip() == "Open"
+    revised = write(tmp_path / "r.md", before.replace("Another text.", "Best text."))
     assert main(["reconcile", case_id, "propose", "--from", str(revised), "--as", "bob"]) == 0
     capsys.readouterr()
     case = _case(project, case_id)
@@ -128,6 +143,76 @@ def test_a_moved_base_refuses_accept_until_the_proposal_is_revised(project, tmp_
     assert main(["reconcile", case_id, "accept", "--as", "ada"]) == 0
     capsys.readouterr()
     assert "Best text." in _file(project).read_text(encoding="utf-8")
+
+
+def test_what_others_changed_elsewhere_stays_when_a_proposal_is_accepted(project, tmp_path, capsys):
+    found, proposed = _offer(project, tmp_path, capsys)
+    assert main(["rename", ITEM, "--title", "Renamed", "--as", "ada", "--intent", "retitle"]) == 0
+    renamed = _file(project).read_text(encoding="utf-8")
+    capsys.readouterr()
+    assert main(["reconcile", found["case"], "accept", "--as", "ada"]) == 0, capsys.readouterr().err
+    path = _file(project)
+    landed = path.read_text(encoding="utf-8")
+    assert landed == renamed.replace("Text.", "Better text.") != proposed
+    entry = journal_entries(project / ".criterion")[-1]
+    rel = path.relative_to(project).as_posix()
+    assert (entry["proposed_by"], entry["authors"]) == ("bob", {rel: ["bob", "ada"]})  # neither approves it
+    dep = load(project)
+    assert gates.authors(dep, *gates.version(dep, load_corpus(dep), ITEM)) == ["bob", "ada"]
+    assert "with what changed elsewhere since" in _case(project, found["case"]).file.read_text(encoding="utf-8")
+    assert [e for e in check.run(dep).errors if e.startswith(("journal", "proposal", "gates:"))] == []
+
+
+def test_edits_of_a_proposal_keep_what_others_changed_elsewhere(project, tmp_path, capsys):
+    found, proposed = _offer(project, tmp_path, capsys)
+    _change(project, "rev", "| **Status** | Open |", "| **Status** | Done |")
+    edited = write(tmp_path / "e.md", proposed.replace("Better text.", "Edited text."))
+    assert main(["reconcile", found["case"], "accept-with-edits", "--from", str(edited), "--as", "ada"]) == 0
+    capsys.readouterr()
+    landed = _file(project).read_text(encoding="utf-8")
+    assert "Edited text." in landed and "| **Status** | Done |" in landed
+    entry = journal_entries(project / ".criterion")[-1]
+    assert "proposed_by" not in entry and list(entry["authors"].values()) == [["ada", "rev"]]
+
+
+def test_a_rule_document_takes_a_proposal_beside_another_rule_s_change(project, tmp_path, capsys):
+    other = f"br-AUTH-000002-{USERID}"
+    end = "## Linked Artifacts"
+    _change(project, "ada", end, f"### `{other}` Logout\n\n**Status:** ✅\n\n{end}", item=RULE)
+    capsys.readouterr()
+    found, _ = _offer(project, tmp_path, capsys, item=RULE, change=("Login flow", "Login flow, with a lockout"))
+    _change(project, "ada", "Logout", "Logout at once", item=RULE)
+    capsys.readouterr()
+    assert main(["reconcile", found["case"], "accept", "--as", "ada"]) == 0, capsys.readouterr().err
+    landed = _file(project, RULE).read_text(encoding="utf-8")
+    assert "Login flow, with a lockout" in landed and "Logout at once" in landed
+
+
+def test_a_base_git_does_not_hold_refuses_accept(project, tmp_path, capsys, monkeypatch):
+    found, _ = _offer(project, tmp_path, capsys)
+    _change(project, "ada", "| **Status** | Open |", "| **Status** | Done |")
+    monkeypatch.setattr("catalyst.history.git_blob", lambda _dep: lambda _sha: None)
+    capsys.readouterr()
+    assert main(["reconcile", found["case"], "accept", "--as", "ada"]) == 1
+    assert "cannot be compared" in capsys.readouterr().err
+
+
+def test_approvals_of_a_proposal_do_not_count_for_the_merged_version(project, tmp_path, capsys):
+    gate = {"id": "item-done", "covers": {"type": "ITEM", "to": "Done"}, "approvals": 1, "role": "Reviewer"}
+    write(project / ".criterion" / gates.GATES, json.dumps({"gates": [gate]}))
+    done, _ = _offer(project, tmp_path, capsys, change=("| **Status** | Open |", "| **Status** | Done |"))
+    assert main(["approve", done["case"], "--gate", "item-done", "--as", "rev"]) == 0
+    _change(project, "ada", "Text.", "Text nobody approved.")
+    capsys.readouterr()
+    assert main(["reconcile", done["case"], "accept", "--as", "ada"]) == 1
+    err = capsys.readouterr().err
+    assert "do not count for the two together" in err and "item-done lacks 1 of 1" in err
+    assert "| **Status** | Open |" in _file(project).read_text(encoding="utf-8")
+    now = _file(project).read_text(encoding="utf-8").replace("| **Status** | Open |", "| **Status** | Done |")
+    revised = write(tmp_path / "r.md", now)
+    assert main(["reconcile", done["case"], "propose", "--from", str(revised), "--as", "bob"]) == 0
+    assert main(["approve", done["case"], "--gate", "item-done", "--as", "rev"]) == 0
+    assert main(["reconcile", done["case"], "accept", "--as", "ada"]) == 0, capsys.readouterr().err
 
 
 def test_accept_with_edits_writes_the_acceptors_content_and_an_author_withdraws(project, tmp_path, capsys):

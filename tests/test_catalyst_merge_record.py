@@ -11,7 +11,7 @@ import pytest
 
 import schema_check
 import test_catalyst_criterion as shared
-from catalyst import criterion as cr, generated, journal as j, merge_record, provider, serve, store
+from catalyst import criterion as cr, derived, journal as j, merge_record, provider, serve, store
 from catalyst.__main__ import main
 from catalyst.deployment import load
 from catalyst_fixtures import journal_entries
@@ -237,7 +237,7 @@ def test_a_stop_nobody_can_sign_still_stops(machines):  # noqa: F811
 
 
 def test_a_pull_that_merged_records_the_three_versions(machines, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(generated, "merger", _with_steps(generated.merger))
+    monkeypatch.setattr(derived, "sources", _with_steps(derived.sources))
     ada, bob = machines("ada"), machines("bob")
     _rewrite(load(bob), "Text.", "Text by Bob.", "bob")
     machines("ada")

@@ -68,11 +68,11 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from catalyst import merge_record
+from catalyst import merge_record, shared_merge
 
 API = "/v1"
 WC = ".criterion/"
@@ -835,8 +835,16 @@ class Server(Reads):
 
     # the one write
     def push(
-        self, userid: str | dict, base: int, changes: list[dict], blobs: dict[str, bytes], message: str = ""
+        self,
+        userid: str | dict,
+        base: int,
+        changes: list[dict],
+        blobs: dict[str, bytes],
+        message: str = "",
+        parted: int | None = None,
     ) -> dict:
+        """Accept a batch, whole or not at all. `parted` is the last batch its author had when the work began (by
+        default `base`, the last one they have): what others published since met it only here."""
         with self._write, self._conn() as c:
             c.execute("BEGIN IMMEDIATE")
             try:
@@ -847,7 +855,80 @@ class Server(Reads):
             c.execute("COMMIT")
         with self.changed:
             self.changed.notify_all()
+        out["together"] = self._together(out["seq"], base if parted is None else parted)
         return out
+
+    def _together(self, seq: int, parted: int) -> list[dict]:
+        """What is wrong now that neither batch `seq` nor what others published since `parted` had alone: a case for
+        each, in a batch of the server's own (FR-000630). The batch is accepted already: nothing here refuses it."""
+        with self._conn() as c:
+            who = c.execute("SELECT userid FROM batches WHERE seq = ?", (seq,)).fetchone()[0]
+            others = c.execute(
+                "SELECT ch.path, ch.before, ch.after FROM changes ch JOIN batches b ON b.seq = ch.seq "
+                "WHERE ch.seq > ? AND ch.seq < ? AND b.userid != ? ORDER BY ch.seq",
+                (parted, seq, who),
+            ).fetchall()
+            batch = c.execute("SELECT path, before, after FROM changes WHERE seq = ?", (seq,)).fetchall()
+        if not parted or not others:
+            return []  # nothing met
+        moved: dict[str, list] = {}
+        for path, before, after in others:
+            moved.setdefault(path, [before, after])[1] = after
+        try:  # taken back from the current files, which a later batch may have changed already
+            theirs = self._taken_back({p: [before, after] for p, before, after in batch})
+            return self.combined(theirs, self._taken_back(moved), who)
+        except ServeError:
+            return []  # no criterion to read here yet
+
+    def _bytes(self, sha: str | None) -> bytes | None:
+        return b"" if sha in EMPTY else self.blob(sha) if sha else None
+
+    def _taken_back(self, moved: dict[str, list]) -> dict[str, bytes | None]:
+        """The current files without the changes `moved` (each path's blob before and after them). In a file changed
+        by others too, only the parts nobody touched since go back."""
+        from catalyst import part_merge
+
+        _, dep, _ = self.loaded()
+        out: dict[str, bytes | None] = {}
+        for path, (before, after) in moved.items():
+            if not path.endswith(".md"):
+                continue
+            file = dep.root / path
+            current = file.read_bytes() if file.is_file() else None
+            was, then = self._bytes(before), self._bytes(after)
+            if current == then:
+                out[path] = was
+            elif None not in (was, then, current):
+                texts = [(b or b"").decode("utf-8", "replace") for b in (then, current, was)]
+                out[path] = part_merge.merge_file(dep, path, *texts).text.encode("utf-8")
+        return out
+
+    def combined(self, theirs: dict[str, bytes | None], ours: dict[str, bytes | None], userid: str) -> list[dict]:
+        """Open a case for each problem the current files have that neither side has alone (`combination`), `userid`
+        having done our side's work."""
+        from catalyst.combination import Combination
+
+        try:
+            _, dep, corpus = self.loaded()
+            met = Combination(dep, theirs, ours)
+            if not met.problems:
+                return []
+            who = str((corpus.user(userid) or {}).get("name") or userid)
+
+            def write(case: str, files: dict[str, str]) -> None:
+                self.own_batch(
+                    lambda _held: {p: text.encode("utf-8") for p, text in files.items()},
+                    command="catalyst serve",
+                    action="create",
+                    artifact=case,
+                    intent="Name two changes that are each fine alone and wrong together",
+                )
+                self.loaded()  # the next case is numbered after this one
+
+            return met.open_cases(self.own_actor() or {}, who, write, held=False)
+        except (ServeError, OSError, ValueError) as exc:
+            print(f"catalyst serve: the combination was not checked: {exc}", file=sys.stderr)
+            return []
 
     def _apply(
         self, c, userid: str | dict, base: int, changes: list[dict], blobs: dict[str, bytes], message: str
@@ -918,6 +999,9 @@ class Server(Reads):
                     403, f"an entry is signed by '{entry.get('actor')}', but this token is {user.get('name')}'s"
                 )
             cli = str(entry.get("writer", "")).startswith("catalyst/")
+            for f in entry.get("files") or []:
+                if isinstance(f, dict) and str(f.get("path", "")).startswith(WC) and f.get("after") is None:
+                    journaled.add((str(f["path"])[len(WC) :], None))  # removed, as a rename leaves the old name
             for path, sha in entry_shas(entry):
                 journaled.add((path, sha))
                 if cli:
@@ -1511,7 +1595,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self._send(200, {"missing": self.app.missing([str(s) for s in body.get("shas", [])])})
                 blobs = {str(k): base64.b64decode(v) for k, v in (body.get("blobs") or {}).items()}
                 res = self.app.push(
-                    userid, int(body.get("base") or 0), body.get("changes") or [], blobs, str(body.get("message") or "")
+                    userid,
+                    int(body.get("base") or 0),
+                    body.get("changes") or [],
+                    blobs,
+                    str(body.get("message") or ""),
+                    int(body["parted"]) if body.get("parted") is not None else None,
                 )
                 return self._send(200, res)
             raise ServeError(404, f"no such endpoint: {method} {url.path}")
@@ -1787,6 +1876,7 @@ class ServeShare:
 
     dep: object
     driver: str = "serve"
+    cases: list[str] = field(default_factory=list)  # the `RECON-` cases its pulls opened for what the person disputes
 
     @property
     def root(self) -> Path:
@@ -1821,10 +1911,13 @@ class ServeShare:
         return state_dir(self.root) / "serve.json"
 
     def base(self) -> dict:
+        """The server's files as this copy last had them, at batch `seq`; `parted`, the batch before others' work was
+        pulled into work not published yet, when there is some."""
         try:
             data = json.loads(self._state_file().read_text(encoding="utf-8"))
             if data.get("url") == _norm(self.url):
-                return {"seq": int(data.get("seq", 0)), "files": dict(data.get("files") or {})}
+                kept = {"parted": int(data["parted"])} if data.get("parted") is not None else {}
+                return {"seq": int(data.get("seq", 0)), "files": dict(data.get("files") or {}), **kept}
         except (OSError, ValueError, AttributeError):
             pass
         return {"seq": 0, "files": {}}
@@ -1862,10 +1955,17 @@ class ServeShare:
     def preview(self, fetch: bool = True) -> ServePreview:
         return ServePreview(self.url, self.changes())
 
-    def push(self, signer: dict, message: str, open_pr: bool = True, _again: int | None = 3) -> dict:
-        """Publish every change as one batch. When all that moved on the server is content catalyst generates, what
-        was published there is pulled, merged with it, and the push tried again, up to `_again` times."""
-        from catalyst.store import ShareError
+    def push(
+        self,
+        signer: dict,
+        message: str,
+        open_pr: bool = True,
+        answers: Mapping[str, str] | None = None,
+        _again: int | None = 3,
+    ) -> dict:
+        """Publish every change as one batch. When files moved on the server, what was published there is pulled,
+        merged with it as `pull` does (`answers` are the person's), and the push tried again, up to `_again` times."""
+        from catalyst.store import ShareError, UnansweredError
 
         changes = self.changes()
         if not changes:
@@ -1897,6 +1997,7 @@ class ServeShare:
                 "/push",
                 {
                     "base": self.base()["seq"],
+                    "parted": self.base().get("parted", self.base()["seq"]),
                     "message": message,
                     "changes": changes,
                     "blobs": {k: base64.b64encode(v).decode() for k, v in blobs.items()},
@@ -1906,11 +2007,13 @@ class ServeShare:
             moved = e.details.get("conflicts", [])
             if retries and moved and all("server" in c for c in moved):
                 try:
-                    self.pull(lambda: signer)
+                    self.pull(lambda: signer, answers)
+                except UnansweredError as asked:
+                    raise UnansweredError(asked.questions, "push refused, nothing published") from None
                 except ShareError:
-                    pass  # something a person wrote moved: the refusal below names every file
+                    pass  # what cannot be merged moved: the refusal below names every file
                 else:
-                    return self.push(signer, message, open_pr, retries - 1)
+                    return self.push(signer, message, open_pr, answers, retries - 1)
             detail = "".join(f"\n  {c.get('path')}" for c in moved)
             raise ShareError(f"push refused, nothing published: {e}{detail}") from None
         base = self.base()
@@ -1919,27 +2022,30 @@ class ServeShare:
                 base["files"].pop(c["path"], None)
             else:
                 base["files"][c["path"]] = c["after"]
+        base.pop("parted", None)  # published: what comes next is made with all this copy holds
         if res["previous"] == base["seq"]:
             base["seq"] = res["seq"]  # nothing of anyone else's in between
         self._save(base)
-        return {"branch": None, "commits": res["files"], "pull_request": None, "regenerated": [], "seq": res["seq"]}
+        done = {"branch": None, "commits": res["files"], "pull_request": None, "regenerated": [], "seq": res["seq"]}
+        return {**done, "cases": self.cases, "together": res.get("together") or []}
 
-    def pull(self, signer: Callable[[], dict] | None = None) -> str:
-        """Bring what the server holds. A file changed on both sides stops it with no file changed, unless what
-        meets is content catalyst generates: that is merged (`generated`), and journaled as `signer`'s, as is the
-        stop. Without a `signer`, nothing is merged and nothing journaled."""
+    def pull(self, signer: Callable[[], dict] | None = None, answers: Mapping[str, str] | None = None) -> str:
+        """Bring what the server holds. An entity or a rule document changed on both sides is merged part by part
+        (`shared_merge`), and what catalyst generates by what each side changed (`generated`), journaled as
+        `signer`'s. A part both changed is asked about: `answers` holds the person's. Without one, and for any other
+        file changed on both sides, it stops with no file changed, and journals that. Without a `signer`, nothing is
+        merged and nothing journaled."""
         from catalyst import journal
-        from catalyst.store import ShareError
+        from catalyst.store import ShareError, UnansweredError
 
-        client, base = self.client(), self.base()
+        client, base, started = self.client(), self.base(), self.base()
         data = client.call("GET", f"/changes?since={base['seq']}")
         incoming = {safe_path(p): sha for p, sha in data["files"].items()}
         local = tracked(self.root) if incoming else {}
-        clashes = sorted(
-            p for p, sha in incoming.items() if local.get(p) != base["files"].get(p) and local.get(p) != sha
-        )
-        merged = self._merge(client, base["files"], incoming, clashes) if signer is not None else {}
-        found = {p: (base["files"].get(p), incoming[p], local.get(p)) for p in clashes}
+        met = self._meet(client, base["files"], incoming, local, answers or {}, merging=signer is not None)
+        found = met.found
+        clashes = sorted(p for p in found if p not in met.planned)
+        merged = self._merge(client, found, clashes) if signer is not None else {}
         clashes = [p for p in clashes if p not in merged]
         if clashes:
             if signer is not None:
@@ -1948,7 +2054,13 @@ class ServeShare:
                 "pull stopped, no file changed: changed here and on the server — publish or set aside your "
                 "version, then pull; a human settles the difference (a RECON- case):\n  " + "\n  ".join(clashes)
             )
-        who = signer() if merged and signer is not None else None  # refused here, before anything is written
+        if met.unanswered and signer is not None:
+            self._journal_stop(client, signer, sorted({q.path for q in met.unanswered}), found)
+            raise UnansweredError(met.unanswered, "pull stopped, no file changed")
+        # refused here, before anything is written
+        who = signer() if (merged or met.planned) and signer is not None else None
+        if who is not None:
+            self._check_disputes(met, who)
 
         def fetch(shas: set[str]) -> dict[str, bytes]:
             have = read_blobs(self.root, sorted(shas))
@@ -1989,6 +2101,8 @@ class ServeShare:
                 target.unlink(missing_ok=True)
             elif p in merged:
                 target.write_bytes(merged[p])
+            elif p in met.names:
+                continue  # written with its parts merged, below
             elif local.get(p) != sha:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(contents[sha])
@@ -1998,24 +2112,81 @@ class ServeShare:
                 base["files"].pop(p, None)
             else:
                 base["files"][p] = sha
+        if incoming:
+            mine = {p for p in {*started["files"], *local} if local.get(p) != started["files"].get(p)}
+            if any(p not in incoming or local.get(p) != incoming[p] for p in mine):
+                base.setdefault("parted", base["seq"])  # work not published yet, begun before this
+            else:
+                base.pop("parted", None)
         base["seq"] = int(data["seq"])
         self._save(base)
         if who is not None:
-            self._journal_merge(who, found)
+            self._journal_merge(who, met)
         return f"batch {base['seq']}"
 
-    def _merge(
-        self, client: Client, base: dict[str, str], incoming: dict[str, str | None], clashes: list[str]
-    ) -> dict[str, bytes]:
+    def _meet(
+        self,
+        client: Client,
+        base: dict[str, str],
+        incoming: dict[str, str | None],
+        local: dict[str, str],
+        answers: Mapping[str, str],
+        merging: bool,
+    ) -> shared_merge.Meeting:
+        """What changed here and on the server since the version this copy last had, merged part by part when
+        `merging`. A file one of whose versions nobody has is left out of that: never guessed."""
+        held: dict[str, bytes | None] = {}
+
+        def read(sha: str) -> bytes:
+            if sha not in held:
+                held[sha] = read_blobs(self.root, [sha]).get(sha)
+                if held[sha] is None and sha in incoming.values():
+                    held[sha] = client.call("GET", f"/blobs/{sha}", raw=True)
+            data = held[sha]
+            if data is None:
+                raise LookupError(sha)
+            return data
+
+        found = {
+            p: (base.get(p), sha, local.get(p))
+            for p, sha in incoming.items()
+            if local.get(p) != base.get(p) and local.get(p) != sha
+        }
+        names: dict[str, set[str]] = {}
+        if merging and found:
+            ours = {p: (base.get(p), local.get(p)) for p in {*base, *local} if base.get(p) != local.get(p)}
+            shared = {p: (base.get(p), sha) for p, sha in incoming.items()}
+            names = shared_merge.follow_renames(ours, shared, found, read)
+        met = shared_merge.Meeting(self.dep, found, names, read, answers)  # type: ignore[arg-type]
+        if not merging:
+            met.planned, met.asked = {}, []
+        return met
+
+    def _check_disputes(self, met: shared_merge.Meeting, signer: dict) -> None:
+        """Refuse, before a file changes, a dispute the server would refuse: opening a case needs the level it checks."""
+        from catalyst.edit import reconciliation_level
+        from catalyst.store import ShareError
+
+        try:
+            if met.disputed and reconciliation_level(self.dep, signer)[0] == "none":  # type: ignore[arg-type]
+                raise shared_merge.DisputeRefusedError(
+                    f"{signer.get('name')} has no reconciliation rights here (no role grants `propose` or `full`): "
+                    "take the shared version, or ask who grants roles"
+                )
+            met.check(signer)
+        except shared_merge.DisputeRefusedError as exc:
+            raise ShareError(f"nothing was changed or published: {exc}") from None
+
+    def _merge(self, client: Client, found: merge_record.Found, clashes: list[str]) -> dict[str, bytes]:
         """The files changed on both sides whose difference is generated content only, merged."""
         from catalyst import generated
 
         out: dict[str, bytes] = {}
         for p in clashes:
-            sha, here = incoming[p], self.root / p
+            was, sha, _ = found[p]
+            here = self.root / p
             if sha is None or not here.is_file() or generated.merger(self.dep, p) is None:  # type: ignore[arg-type]
                 continue
-            was = base.get(p)
             started = read_blobs(self.root, [was]).get(was) if was else b""
             if started is None:
                 continue  # the version both started from is not here: never guessed
@@ -2046,34 +2217,40 @@ class ServeShare:
             return  # a version the server cannot give is no version to record
         merge_record.stop(self.dep, who, "catalyst share pull", "pull stopped", stopped, found)  # type: ignore[arg-type]
 
-    def _journal_merge(self, signer: dict, found: merge_record.Found) -> None:
-        """Rewrite the indexes from the merged files, and journal every file the pull merged, its authors named and
-        its three versions kept."""
+    def _journal_merge(self, signer: dict, met: shared_merge.Meeting) -> None:
+        """Write what merged part by part and the disputes' cases, rewrite the indexes from them, and journal every
+        file the pull merged, its authors named and its three versions kept."""
         from catalyst import gates, indexes, journal
         from catalyst.corpus import load_corpus
         from catalyst.deployment import load, load_working_copy
 
         dep = load_working_copy(self.root) if self.dep.standalone else load(self.dep.project_root)  # type: ignore[attr-defined]
+        found = met.found
+        cases = met.write(dep, signer, "catalyst share pull")
+        self.cases += [c for c in cases.values() if c not in self.cases]
         changed = [str(c.path) for c in indexes.regenerate(dep, load_corpus(dep))]
         authors = gates.merged_authors(dep, {journal.WC + p: [b for b in v[1:] if b] for p, v in found.items()})
         held = merge_record.versions(found)
+        # a renamed file's old name whose removal was journaled last, by the rename itself, is recorded already
+        last = journal.last_after(dep)
+        gone = {p for p in met.names if not (self.root / p).is_file() and last.get(journal.WC + p) is None}
         journal.pin(self.root, merge_record.shas({"versions": held}))
         journal.append(
             dep,
             journal.AppendRequest(
                 command="catalyst share pull",
                 action="update",
-                artifact="generated content merged with the shared copy",
+                artifact="files merged with the shared copy",
                 targets=[],
                 intent=[
-                    "Indexes, back-reference fields or the signers ledger changed here and on the server: merged by "
-                    "what each side added and removed, nothing a person wrote."
+                    "These files changed here and on the server: entities and rules merged part by part, indexes and "
+                    "the signers ledger by what each side added and removed."
                 ],
-                files=[str(self.root / p) for p in found],
+                files=[str(self.root / p) for p in sorted({*found, *met.names} - gone)],
                 actor=str(signer.get("git_username") or signer.get("name")),
                 allow_unchanged=True,
                 derived=changed,
-                extra={**(authors or {}), **({"versions": held} if held else {})},
+                extra={**(authors or {}), **({"versions": held} if held else {}), **met.record(cases)},
             ),
         )
 

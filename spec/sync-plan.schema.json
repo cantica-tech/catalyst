@@ -86,7 +86,7 @@
         "properties": {
           "kind": {
             "type": "string",
-            "description": "What part of the deployment: cli, invariants, module, document, command, definition, guide, version."
+            "description": "What part of the deployment: cli, invariants, module, document, command, definition, guide, project-file (a flat `catalyst.toml` written in sections, catalyst > 0.140.0), version."
           },
           "target": {
             "type": "string",

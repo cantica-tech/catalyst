@@ -75,6 +75,7 @@ against its schema, with the checker in `tests/schema_check.py`.
 | `propose.schema.json` | `catalyst propose <id> --from <file> --json` | — |
 | `open.schema.json` | `catalyst open --json` | — |
 | `share-info.schema.json` | `catalyst share info --json` | — |
+| `criterion-combined.schema.json` | `catalyst criterion combined --json` | — |
 | `share-push.schema.json` | `catalyst share push --yes --json` | — |
 | `migrate.schema.json` | `catalyst migrate [--apply] --json` | — |
 

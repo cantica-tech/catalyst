@@ -261,7 +261,12 @@ bob is a Developer in `catalyst-users`, not an admin; alice is its Criterion Adm
 - **Forges**: `github` (REST: pull requests, check runs, merge; none registered yet is pending, never a pass) and
   `git` (any remote: `catalyst check` on the merge result, then the server merges). The token comes from a command
   (`--token-command`) at each tick; minting a GitHub App's installation token is that command's work until phase 4.
-- **Conflicts** stop a landing (`conflict`, its batches kept) and are listed by `serve landing list`; a human settles
+- **Wrong together** (REQ-000146, FR-000630): when a batch is accepted, and when the shared branch is taken in while
+  batches wait to land, the server looks for a problem that neither side had alone (a rule one retired, work of the
+  other that leads to it). Nothing is refused or undone: the server opens a `RECON-` case naming both changes. One
+  that arises only from the merge of a landing itself, both sides having changed one rule document, is not looked for.
+- **Conflicts** (since REQ-000146 only what cannot be merged by part: `CLI.md`, `serve landing tick`) stop a landing
+  (`conflict`, its batches kept) and are listed by `serve landing list`; a human settles
   the shared branch and runs `serve landing retry <n>`. Opening a `RECON-` case for it is phase 3.
 - **Reviews**: a landing whose rule asks for one waits (`waiting-review`); approving it in catalyst's inbox is phase 3,
   on the host's pull request phase 4. A merge on the host is followed.

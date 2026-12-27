@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cantica-tech/catalyst/spec/criterion-combined.schema.json",
+  "title": "catalyst criterion combined",
+  "description": "What `catalyst criterion combined --json` prints: what pull requests merged one after the other made wrong together, still so and named by no case (REQ-000146).",
+  "type": "object",
+  "required": [
+    "found",
+    "merges_left_out"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "found": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "merge",
+          "problem",
+          "entities",
+          "case"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "merge": {
+            "type": "string",
+            "description": "The merge commit on the shared branch that brought both together."
+          },
+          "problem": {
+            "type": "string"
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The entity with the problem first, then what it is about."
+          },
+          "case": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The RECON- case `--open` opened; null without `--open`, or when none could be opened."
+          },
+          "why": {
+            "type": "string",
+            "description": "Why no case could be opened."
+          }
+        }
+      }
+    },
+    "merges_left_out": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Earlier merges not looked at: only the latest are."
+    }
+  }
+}
