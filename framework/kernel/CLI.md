@@ -1721,7 +1721,9 @@ it settles no merge yet.**
   it warns of a section the type's template does not have.
 - `catalyst merge report [--since <date>] [--json]`: what the table would
   have decided for each file two sides changed at once, part by part
-  (`spec/merge-report.schema.json`). It ends with what a person decided
+  (`spec/merge-report.schema.json`). For a part that was asked about, it
+  says who kept the shared version or which `RECON-` case holds both
+  (`asked`). It ends with what a person decided
   otherwise, what is left to a person, and the parts no line covers. Nothing
   is stored: correct the table, and the whole report follows.
 

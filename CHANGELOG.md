@@ -26,6 +26,8 @@ messages.
   (`--take-shared`, `--dispute`, exit `3`). A landing lands what nobody else changed; for a part the shared branch
   changed too, that version stands and the server opens a `RECON-` case holding both (REQ-000146, FR-000627,
   STEP-000236). It stopped whole on any document both had changed.
+- Changed: `catalyst merge report` says who was asked about a part both sides changed, and whether they kept the shared
+  version or which `RECON-` case holds both (`asked` with `--json`) (REQ-000146, STEP-000241).
 - Fixed: a merge journaled in the same second as the edit it took in, or by a computer whose clock is behind, is read
   after that edit. It was read first, and `check` reported a broken chain that was not there (BUG-000111).
 - Fixed: an entity renamed, or a file removed, can be published through a server, and lands: the server took the old

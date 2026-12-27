@@ -1,10 +1,11 @@
-"""The rehearsal of the merge table (REQ-000145, STEP-000221): the situations a to g of the multi-role review, replayed
-by seven people on one shared criterion, with the software-engineering module, its real types and roles, and real
-pushes. What `catalyst merge report` says of each is what the owner judges the table by.
+"""The rehearsal of the merges (REQ-000145, STEP-000221; replayed for REQ-000146): the situations a to g of the
+multi-role review, played by seven people on one shared criterion, with the software-engineering module, its real types
+and roles, and real pushes. Each shows what landed, what was asked and which cases opened, by part; and what `catalyst
+merge report` says the table would have decided, which settles nothing yet.
 
 What is simulated: who is logged in, and that everyone may run every command, so that each edit meets the other
-instead of becoming a proposal first (today's rule for a linked entity). Edits are made by hand and journaled. A push
-that stops is settled as today's first comer would have it: the shared version stands.
+instead of becoming a proposal first (today's rule for a linked entity). Edits are made by hand and journaled. Whoever
+is asked about a part answers as `ANSWERS` has it.
 
 Runs on the module's checkout beside catalyst, skipped without it."""
 
@@ -14,14 +15,18 @@ import os
 import re
 import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
+import schema_check
 from catalyst import criterion as cr, merge_report, provider
 from catalyst.__main__ import main
-from catalyst.deployment import load
+from catalyst.corpus import Artifact, load_corpus
+from catalyst.deployment import Deployment, load
 from catalyst.identity.provider import Whoami
+from catalyst.shared_merge import DISPUTED, SHARED
 from catalyst_fixtures import USERID, git_init, write
 from test_catalyst_criterion import git, merge_topic
 
@@ -52,6 +57,15 @@ merge:
 """
 RULES = [f"br-AUTH-{n:06d}-{USERID}" for n in (1, 2, 3)]
 RULE_DOC = "rules/business-rules.md"
+
+
+@dataclass
+class Played:
+    """What came of the second push: the parts asked about, the cases disputing them, and what is wrong only together."""
+
+    asked: list[str]
+    cases: list[str]
+    together: list[dict]
 
 
 class Team:
@@ -153,29 +167,27 @@ class Team:
         say = ("--command", "chore", "--action", "update", "--artifact", "rehearsal", "--tier", "chore")
         self.run(who, "journal", "append", *say, "--intent", why, "--file", str(path), "--allow-unchanged")
 
-    def push(self, who: str) -> bool:
-        """Publish and merge a person's work; settle a conflict for the shared version. Whether it stopped."""
-        signer = self._signer(who)
-        dep, stopped = load(self.at[who]), False
-        push = lambda: cr.push(dep, signer, "rehearsal", open_pr=False, checker=lambda _: "")  # noqa: E731
+    def push(self, who: str, answer: str = SHARED) -> Played:
+        """Publish and merge a person's work, answering every question with `answer`."""
+        signer, asked, answers = self._signer(who), [], {}
+        dep = load(self.at[who])
+        push = lambda: cr.push(dep, signer, "rehearsal", False, lambda _: "", answers=answers)  # noqa: E731
         try:
             done = push()
-        except cr.CriterionConflict as conflict:
-            stopped = True
-            git(dep.root, "rebase", "-q", "-X", "ours", "origin/criterion")  # `ours` is the shared side here
-            for rel in conflict.files:
-                self.journal(who, dep.root / rel, "settled: the shared version stands")
+        except cr.Unanswered as stopped:
+            asked = [str(q.contested) for q in stopped.questions]
+            answers = {q.code: answer for q in stopped.questions}
             done = push()
         merge_topic({"tmp": self.tmp, "remote": self.remote}, done.branch)
-        return stopped
+        return Played(asked, done.cases, done.together)
 
-    def together(self, first, second) -> bool:
+    def together(self, first, second, answer: str) -> Played:
         """Two people work from one version; the first one's work lands, then the second's meets it."""
         for who, act in (first, second):
             self.sync(who)
             act(who)
         self.push(first[0])
-        return self.push(second[0])
+        return self.push(second[0], answer)
 
     def sync(self, who: str) -> None:
         """Bring a person's copy to the shared version."""
@@ -208,10 +220,32 @@ CAST = {
     "f": ("paul", "quinn"),
     "g": ("theo", "kim"),
 }
+# what the second answers when asked: Dana gives way to the Product Owner, the others disagree
+ANSWERS = {"b1": DISPUTED, "b2": SHARED, "d": DISPUTED, "g": DISPUTED}
 
 
-def rehearse(tmp_path: Path, monkeypatch, names: str) -> tuple[dict[str, bool], dict[str, str], dict]:
-    """The situations named, played on one criterion: which pushes stopped, the requirements, and the report."""
+@dataclass
+class Rehearsed:
+    """The situations played on one criterion: what came of each, the requirements' files, Paul's copy, the report."""
+
+    played: dict[str, Played]
+    reqs: dict[str, str]
+    dep: Deployment
+    report: dict
+
+    def text(self, rel: str) -> str:
+        return (self.dep.root / rel).read_text(encoding="utf-8")
+
+    def case(self, name: str) -> Artifact:
+        """The one case a situation opened, still open."""
+        (case,) = self.played[name].cases or [t["case"] for t in self.played[name].together]
+        (art,) = load_corpus(self.dep).artifacts[case]
+        assert (art.get("Status") or "").strip() == "Open"
+        return art
+
+
+def rehearse(tmp_path: Path, monkeypatch, names: str) -> Rehearsed:
+    """Play the situations named on one criterion."""
     if not (SIBLING / "module.yaml").is_file():
         pytest.skip("catalyst-software-engineering is not checked out beside catalyst")
     chosen = names.split()
@@ -237,23 +271,26 @@ def rehearse(tmp_path: Path, monkeypatch, names: str) -> tuple[dict[str, bool], 
         "a": (does(req["a"], _section(plan, "Dana's plan.")), does(req["a"], paul)),
         "b1": (does(req["b1"], dana), does(req["b1"], paul)),
         "b2": (does(req["b2"], paul), does(req["b2"], dana)),
-        "c": (does(RULE_DOC, _reword(2, "Wording 2. Retired.")), files_a_bug),
+        "c": (does(RULE_DOC, (r"(?<=Rule 2\n\n)\*\*Status:\*\* ✅", "**Status:** 🗑")), files_a_bug),
         "d": (does(req["d"], _section(plan, "Dana's.")), does(req["d"], _section(plan, "Devi's."))),
         "e": (does(RULE_DOC, _reword(1, "Wording 1, amended.")), breaks_a_rule_in_code),
         "f": (does(req["f"], _section("Summary", "Paul's words.")), does(req["f"], *done)),
         "g": (does(RULE_DOC, _reword(3, "Theo's wording.")), does(RULE_DOC, _reword(3, "Kim's wording."))),
     }
-    stopped = {name: team.together(*zip(CAST[name], acts[name], strict=True)) for name in chosen}
+    played = {
+        name: team.together(*zip(CAST[name], acts[name], strict=True), answer=ANSWERS.get(name, SHARED))
+        for name in chosen
+    }
     team.sync("paul")
-    return stopped, req, merge_report.build(load(team.at["paul"]))
+    dep = load(team.at["paul"])
+    return Rehearsed(played, req, dep, merge_report.build(dep))
 
 
-def _said(rehearsed, path: str) -> dict[str, tuple]:
+def _said(rehearsed: Rehearsed, path: str) -> dict[str, tuple]:
     """Of each part of a file that met: the verdict, who would stand, and whether what was done differs."""
-    _, _, report = rehearsed
     return {
         p["part"]: (p["result"], p["stands"] and p[p["stands"]]["by"][0]["name"], p["differs"])
-        for m in report["meetings"]
+        for m in rehearsed.report["meetings"]
         for f in m["files"]
         if f["path"].endswith(path)
         for p in f["parts"]
@@ -261,49 +298,77 @@ def _said(rehearsed, path: str) -> dict[str, tuple]:
 
 
 PLAN = "section:Design / implementation plan"
+QUIET = Played([], [], [])
 
 
-def _a_a_plan_and_a_feature_both_land(rehearsed) -> None:
-    said = _said(rehearsed, rehearsed[1]["a"])
+def _a_a_plan_and_a_feature_both_land(rehearsed: Rehearsed) -> None:
+    text = rehearsed.text(rehearsed.reqs["a"])
+    assert rehearsed.played["a"] == QUIET and "Dana's plan." in text and "FEAT-000001" in text
+    said = _said(rehearsed, rehearsed.reqs["a"])
     assert said == {PLAN: ("lands", "dana", False), "field:Feature": ("lands", "paul", False)}
 
 
-def _b_the_product_owners_feature_stands_in_either_order(rehearsed) -> None:
-    assert rehearsed[0]["b1"] and rehearsed[0]["b2"]  # today, whoever comes second is stopped
-    assert _said(rehearsed, rehearsed[1]["b1"]) == {"field:Feature": ("role", "paul", True)}  # Dana was first
-    assert _said(rehearsed, rehearsed[1]["b2"]) == {"field:Feature": ("role", "paul", False)}
+def _b_the_first_feature_stands_and_a_dispute_holds_both(rehearsed: Rehearsed) -> None:
+    """The table would have the Product Owner's stand in either order; roles settle nothing before phase 3."""
+    b1, b2 = rehearsed.played["b1"], rehearsed.played["b2"]
+    assert b1.asked == b2.asked == ["field Feature"]
+    body = rehearsed.case("b1").file.read_text(encoding="utf-8")
+    assert "FEAT-000001" in body and "FEAT-000002" in body and "FEAT-000002" in rehearsed.text(rehearsed.reqs["b1"])
+    assert not b2.cases and "FEAT-000001" in rehearsed.text(rehearsed.reqs["b2"])
+    assert _said(rehearsed, rehearsed.reqs["b1"]) == {"field:Feature": ("role", "paul", True)}  # Dana was first
+    assert _said(rehearsed, rehearsed.reqs["b2"]) == {"field:Feature": ("role", "paul", False)}
+    told = merge_report.render(rehearsed.report)
+    assert f"merged; paul disputed Feature ({rehearsed.case('b1').id} holds both)" in told
+    assert "merged; dana kept the shared version of Feature" in told
+    assert schema_check.problems(rehearsed.report, schema_check.load("merge-report")) == []
 
 
-def _c_and_e_are_not_in_the_report(rehearsed) -> None:
-    """No file met: a retired rule someone cites, or code against a rule being amended, is outside phase 1."""
-    stopped, _, report = rehearsed
-    assert not stopped["c"] and not stopped["e"]
-    assert not [p for p in _said(rehearsed, RULE_DOC) if p != f"rule:{RULES[2]}"]  # situation g's, if played
-    assert not [f for m in report["meetings"] for f in m["files"] if f["type"] == "BUG"]
+def _c_a_rule_retired_under_a_new_bug_opens_a_case(rehearsed: Rehearsed) -> None:
+    assert not rehearsed.played["c"].asked and len(rehearsed.played["c"].together) == 1
+    named = rehearsed.case("c").get("Entity")
+    corpus = load_corpus(rehearsed.dep)
+    (bug,) = corpus.by_prefix["BUG"]
+    assert bug.id in named and RULES[1] in named and corpus.rules[RULES[1]][0].retired
 
 
-def _d_two_developers_tie(rehearsed) -> None:
-    assert rehearsed[0]["d"] and _said(rehearsed, rehearsed[1]["d"]) == {PLAN: ("tie", None, False)}
+def _e_is_not_seen(rehearsed: Rehearsed) -> None:
+    """Code against a rule being amended: no file of the criterion met, and nothing says so."""
+    assert rehearsed.played["e"] == QUIET
+    assert "Wording 1, amended." in rehearsed.text(RULE_DOC)
 
 
-def _f_a_status_moved_by_hand_is_not_the_tables_to_judge(rehearsed) -> None:
-    said = _said(rehearsed, rehearsed[1]["f"])
+def _d_two_developers_tie(rehearsed: Rehearsed) -> None:
+    assert rehearsed.played["d"].asked == ["section Design / implementation plan"]
+    body = rehearsed.case("d").file.read_text(encoding="utf-8")
+    assert "Dana's." in body and "Devi's." in body and "Dana's." in rehearsed.text(rehearsed.reqs["d"])
+    assert _said(rehearsed, rehearsed.reqs["d"]) == {PLAN: ("tie", None, False)}
+
+
+def _f_a_status_moved_by_hand_lands_with_the_rest(rehearsed: Rehearsed) -> None:
+    """Making it a proposal is a rule still to build: the table leaves a Status to its workflow."""
+    text = rehearsed.text(rehearsed.reqs["f"])
+    assert rehearsed.played["f"] == QUIET and "Quinn's tests." in text and "Paul's words." in text
+    assert "| **Status** | Completed |" in text
+    said = _said(rehearsed, rehearsed.reqs["f"])
     assert said["field:Status"] == ("workflow", None, False)
     assert said["section:Test plan"] == ("lands", "quinn", False)
     assert said["section:Summary"] == ("lands", "paul", False)
 
 
-def _g_neither_may_reword_a_rule(rehearsed) -> None:
-    assert rehearsed[0]["g"]
+def _g_neither_may_reword_a_rule(rehearsed: Rehearsed) -> None:
+    """The first wording stands and the case holds both; the table would have neither land."""
+    assert len(rehearsed.played["g"].asked) == 1
+    body = rehearsed.case("g").file.read_text(encoding="utf-8")
+    assert "Theo's wording." in body and "Kim's wording." in body and "Theo's wording." in rehearsed.text(RULE_DOC)
     assert _said(rehearsed, RULE_DOC) == {f"rule:{RULES[2]}": ("proposals", None, False)}
 
 
 @pytest.mark.parametrize(
     ("names", "shown"),
     [
-        ("a b1 b2", [_a_a_plan_and_a_feature_both_land, _b_the_product_owners_feature_stands_in_either_order]),
-        ("c d e", [_c_and_e_are_not_in_the_report, _d_two_developers_tie]),
-        ("f g", [_f_a_status_moved_by_hand_is_not_the_tables_to_judge, _g_neither_may_reword_a_rule]),
+        ("a b1 b2", [_a_a_plan_and_a_feature_both_land, _b_the_first_feature_stands_and_a_dispute_holds_both]),
+        ("c d e", [_c_a_rule_retired_under_a_new_bug_opens_a_case, _d_two_developers_tie, _e_is_not_seen]),
+        ("f g", [_f_a_status_moved_by_hand_lands_with_the_rest, _g_neither_may_reword_a_rule]),
     ],
 )
 def test_the_seven_situations(tmp_path, monkeypatch, names, shown):
@@ -311,9 +376,9 @@ def test_the_seven_situations(tmp_path, monkeypatch, names, shown):
     on one criterion instead, and writes what `catalyst merge report` says of it."""
     report_to = os.environ.get("CATALYST_REHEARSAL_REPORT")
     rehearsed = rehearse(tmp_path, monkeypatch, " ".join(CAST) if report_to else names)
-    text = merge_report.render(rehearsed[2])
+    text = merge_report.render(rehearsed.report)
     if report_to:
         Path(report_to).write_text(text, encoding="utf-8")
-    assert rehearsed[2]["counts"]["unknown"] == 0
+    assert rehearsed.report["counts"]["unknown"] == 0
     for check in shown:
         check(rehearsed)
