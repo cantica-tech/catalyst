@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## 0.141.0 — unreleased
+## 0.141.0 — 2026-12-27
 
 - **Breaking:** the flat `catalyst.toml` (`project_name = "…"`, no section) is no longer read (REQ-000147, STEP-000237,
   fw-STRUCTURE-000042; migration `0.141.0/catalyst-toml-only-in-sections.md`). Every command stops, exit `4` (`check`
