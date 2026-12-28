@@ -1608,7 +1608,12 @@ def cmd_inbox(args) -> int:
 
     doc = provider.pointer(dep)
     snapshot = provider.read_snapshot(doc) if doc else None  # the reader's grants, read with no network
-    found = inbox.inbox(dep, load_corpus(dep), snapshot.get("grants") if snapshot else None)
+    reader = None
+    if snapshot and "role_ids" in snapshot:
+        user = {"provider_roles": snapshot["role_ids"], "administers": snapshot.get("administers")}
+        held = provider.held_role_ids(user, (dep.pointer or {}).get("project_name"))
+        reader = {"held": held, "names": [n for n in (snapshot.get("username"), snapshot.get("name")) if n]}
+    found = inbox.inbox(dep, load_corpus(dep), snapshot.get("grants") if snapshot else None, reader)
     print(json.dumps(found, indent=2) if args.json else inbox.render(found), end="\n" if args.json else "")
     return 0
 
@@ -1722,20 +1727,25 @@ def cmd_where(args) -> int:
 def cmd_reconcile(args) -> int:
     """`reconcile <RECON-id> <verb>` (rr-META-016, INV-21): the role-gated
     decision on a reconciliation case."""
-    from catalyst import edit
+    from catalyst import edit, merge_table, proposals
     from catalyst.corpus import load_corpus
-    from catalyst.ids import resolve_signer
+    from catalyst.ids import resolve_signer, writable
 
     dep = open_deployment(args)
     corpus = load_corpus(dep)
     try:
         content = _read_from(args.from_file) if args.from_file else None
+        needed: str | None = edit.reconcile_command(corpus, args.case, args.verb)
+        case = corpus.artifacts.get(args.case)
+        if case and proposals.is_proposal(case[0]) and merge_table.in_force(dep):
+            writable(dep)
+            needed = None  # `reconcile` asks the table first, then for the grant
         res = edit.reconcile(
             dep,
             corpus,
             args.case,
             args.verb,
-            resolve_signer(dep, corpus, args.as_user, edit.reconcile_command(corpus, args.case, args.verb)),
+            resolve_signer(dep, corpus, args.as_user, needed),
             args.text or "",
             args.intent or [],
             content,
@@ -1769,7 +1779,11 @@ def cmd_propose(args) -> int:
         res = proposals.propose(
             dep, corpus, args.id, _read_from(args.from_file), signer, args.title, args.intent or [], args.tier
         )
-        found = proposals.info(dep, load_corpus(dep), load_corpus(dep).artifacts[res.id][0])
+        corpus = load_corpus(dep)
+        case = corpus.artifacts[res.id][0]
+        found = proposals.info(dep, corpus, case)
+        if decided := proposals.decided_by(dep, corpus, case):
+            found["decided_by"] = decided
     except (proposals.ProposalError, EditError, IdError, JournalError, OSError) as exc:
         print(f"catalyst: {exc}", file=sys.stderr)
         return 1
@@ -1780,6 +1794,8 @@ def cmd_propose(args) -> int:
             f"{res.id}: proposes a change to {found['entity']} ({found['path']}), journaled; decided with "
             f"`catalyst reconcile {res.id} accept|accept-with-edits|reject|propose|close`"
         )
+        for part, roles in (found.get("decided_by") or {}).items():
+            print(f"  {part}: decided by {' or '.join(roles)}")
     return 0
 
 

@@ -237,7 +237,9 @@ def _proposal(dep: Deployment, corpus: Corpus, art) -> dict:
     fetch = history.git_blob(dep)
     base = fetch(p["base"]) if p["base"] else None
     proposed = dep.root / p["file"]
+    decided = proposals.decided_by(dep, corpus, art)
     return {
+        **({"decided_by": decided} if decided else {}),
         **{k: p[k] for k in ("entity", "path", "base", "proposed", "author")},
         "content_base": base.decode("utf-8", "replace") if base is not None else None,
         "content_proposed": proposed.read_text(encoding="utf-8") if proposed.is_file() else None,

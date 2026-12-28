@@ -411,6 +411,14 @@ class Ruling:
     barred: dict[str, tuple[str, ...]]  # it is others': the roles that decide it
     free: tuple[str, ...]  # no line in force covers it: the rules it had before the table
 
+    def covered(self) -> dict[str, tuple[str, ...]]:
+        """The parts a line in force covers, each with the roles that decide it."""
+        return {**self.decided, **self.written, **self.barred}
+
+    def roles(self) -> list[str]:
+        """The roles they decide with."""
+        return sorted({r for roles in self.decided.values() for r in roles})
+
 
 def rule_on(lines: list[Line], held: Collection[str], prefix: str, touched: list[str]) -> Ruling:
     """What `lines` (those in force) say when someone who holds the roles `held` changes the parts `touched` of an

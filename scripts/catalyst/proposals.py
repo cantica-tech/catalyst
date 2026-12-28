@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import datetime
 import re
+from collections.abc import Collection
 from pathlib import Path
 
 from catalyst import journal
 from catalyst.corpus import Artifact, Corpus
 from catalyst.deployment import Deployment
+from catalyst.merge_table import Ruling
 
 TRIGGER = "proposal"
 CONFLICT = "merge-conflict"  # a case opened for a landing the shared branch conflicts with
@@ -75,6 +77,35 @@ def info(dep: Deployment, corpus: Corpus, art: Artifact) -> dict:
         "author": gates.author(dep, journal.WC + rel, blob) if blob else None,
         "status": _clean(art.get("Status")),
     }
+
+
+def ruling(dep: Deployment, corpus: Corpus, art: Artifact, held: Collection[str], edited: str | None = None) -> Ruling:
+    """What the merge table in force says, for someone who holds the roles `held`, of the parts a proposal changes,
+    and of those `edited`, content to land in its place, does."""
+    from catalyst import history, merge_table
+    from catalyst.edit import touched_parts
+
+    lines = merge_table.in_force(dep)
+    p = info(dep, corpus, art)
+    if not lines or p["path"] is None:
+        return merge_table.rule_on([], held, "", [])
+    if p["entity"] not in corpus.artifacts:  # its document whole: a rule's text and what stands around it
+        return merge_table.rule_on(lines, held, merge_table.RULE, [merge_table.REST])
+    base = history.git_blob(dep)(p["base"]) if p["base"] else None
+    was = (dep.root / p["path"]).read_text(encoding="utf-8") if base is None else base.decode("utf-8", "replace")
+    offered = dep.root / p["file"]
+    texts = [offered.read_text(encoding="utf-8")] if offered.is_file() else []
+    prefix = corpus.artifacts[p["entity"]][0].prefix
+    texts += [edited] if edited is not None else []
+    touched = [part for text in texts for part in touched_parts(dep, prefix, was, text)]
+    return merge_table.rule_on(lines, held, prefix, list(dict.fromkeys(touched)))
+
+
+def decided_by(dep: Deployment, corpus: Corpus, art: Artifact) -> dict[str, list[str]]:
+    """The roles that decide each part a proposal changes, where the merge table is on and covers it."""
+    from catalyst.edit import shown
+
+    return {shown(part): list(roles) for part, roles in ruling(dep, corpus, art, ()).covered().items()}
 
 
 def _target_file(corpus: Corpus, entity: str) -> Path | None:

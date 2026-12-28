@@ -17,6 +17,11 @@ messages.
   else's change to it is a proposal on an entity of theirs, and refused on another's. The journal records the role used
   (`decided_as`). Where the table is off, nothing changes (REQ-000149, FR-000638,
   STEP-000243).
+- Changed: where the merge table is on, a proposal is decided by whoever decides every part it changes, whatever their
+  reconciliation level, or by an admin; a `full` level alone no longer decides such a part. `inbox`, `view` and
+  `propose` name who decides (`decided_by`), and the inbox lists first what is yours to decide (REQ-000149, FR-000639,
+  STEP-000244).
+- Fixed: `spec/journal-entry.schema.json` describes `proposal` and `proposed_by`, which accepting a proposal records.
 - Fixed: accepting a proposal that changes the `Filename` or a reference left the file under its old name and what it
   cites without its back-reference. Both now follow, as with `rename`, `link` and `unlink` (REQ-000149, FR-000638,
   STEP-000243).

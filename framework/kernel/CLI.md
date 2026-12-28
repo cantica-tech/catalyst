@@ -1763,7 +1763,7 @@ Where the table is on, `edit`, `link`, `unlink`, `rename` (the title) and
 | One decides it | The change is made. The journal records the role (`decided_as`) |
 | One writes it | The change is a proposal, whatever your reconciliation level |
 | None, and the entity is yours | A proposal, as for any edit of yours |
-| None, and it is not yours | Refused, naming who decides |
+| None, and it is not yours | Refused, naming who decides (`propose` still offers it) |
 | No line in force covers the part | As before the table |
 
 The first two need no `/create` grant, for that part and nothing else;
@@ -1771,6 +1771,15 @@ The first two need no `/create` grant, for that part and nothing else;
 outcome, the strictest: make it in two if you decide only one of them.
 With `--json`, `decided_as` gives the roles used, and `waits_for` who decides
 each part a proposal waits for (`spec/change.schema.json`).
+
+A proposal is then decided by who decides every part it changes, or by an
+admin: `reconcile <case> accept`, `accept-with-edits`, `reject` and `close`
+need no other level or grant from them, and a `full` level alone no longer
+decides such a part. A part no line covers still takes that level and
+grant. The case's author may revise it, and nobody accepts their own. A
+proposal for a rule is the Rule Steward's. `inbox`, `view` and `propose`
+name who decides (`decided_by`), and the inbox lists first what is yours to
+decide (`yours`).
 
 The report reads what the journal records of a merge (`versions`, `stopped`)
 and of its signers (`role_ids`): merges from before those were recorded are
@@ -1849,7 +1858,8 @@ reconciliation case with `Trigger: proposal`.
   proposal against the entity as it is now (a new base). Its author may
   `close` it while it is open (withdrawn). Both need the level alone, as
   proposing does, and are journaled as `catalyst propose`. `reject` writes
-  nothing.
+  nothing. Where the merge table is on, the roles it names decide ("The
+  merge table", above).
 - `catalyst approve <case> --gate <gate>` approves the proposed version of
   the case's entity; once it lands those approvals count for the entity,
   and the proposal's author, not the acceptor, is the version's author.

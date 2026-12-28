@@ -257,14 +257,12 @@ class Answer:
 FOLLOW_TITLE = {norm_field("Name"), norm_field("Filename")}  # what `rename` writes with the title
 
 
-def _touched(before: str, after: str) -> list[str]:
-    """The parts a change touches, for the merge table; what follows the title is the title's."""
+def touched_parts(dep: Deployment, prefix: str, before: str, after: str) -> list[str]:
+    """The parts a change touches, for the merge table: not the fields catalyst derives, nor what follows a title that
+    changed."""
     found = parts.changed(before, after)
-    if parts.TITLE in found:
-        found = [
-            p for p in found if not p.startswith(parts.FIELD) or norm_field(p[len(parts.FIELD) :]) not in FOLLOW_TITLE
-        ]
-    return found
+    aside = _derived_fields(dep, prefix) | (FOLLOW_TITLE if parts.TITLE in found else set())
+    return [p for p in found if not p.startswith(parts.FIELD) or norm_field(p[len(parts.FIELD) :]) not in aside]
 
 
 def _ask(dep: Deployment, corpus: Corpus, art: Artifact, text: str, signer: dict, verb: str) -> Answer:
@@ -281,13 +279,14 @@ def _ask(dep: Deployment, corpus: Corpus, art: Artifact, text: str, signer: dict
         return Answer()
     lines = merge_table.in_force(dep)
     held = provider.held_role_ids(signer, (dep.pointer or {}).get("project_name")) if lines else set()
-    said = merge_table.rule_on(lines, held, art.prefix, _touched(art.file.read_text(encoding="utf-8"), text))
+    touched = touched_parts(dep, art.prefix, art.file.read_text(encoding="utf-8"), text)
+    said = merge_table.rule_on(lines, held, art.prefix, touched)
     others = bool(said.free or said.barred)
     theirs = is_theirs(dep, art, signer)
     if not theirs and said.barred:
-        raise EditError(f"{signer.get('name')} may not change {art.id}: {_deciders(said.barred)}")
+        raise EditError(f"{signer.get('name')} may not change {art.id}: {deciders(said.barred)}")
     if not theirs and said.free and verb == "edit":
-        what = f"{', '.join(map(_shown, said.free))} of {art.id}" if said.decided or said.written else art.id
+        what = f"{', '.join(map(shown, said.free))} of {art.id}" if said.decided or said.written else art.id
         raise EditError(
             f"{signer.get('name')} may not edit {what}: it is neither theirs nor assigned to them (design 31)"
         )
@@ -297,19 +296,19 @@ def _ask(dep: Deployment, corpus: Corpus, art: Artifact, text: str, signer: dict
     return Answer(
         proposed=bool(said.written or said.barred or linked),
         standing=not others,
-        decided_as=sorted({r for roles in said.decided.values() for r in roles}),
-        waits_for={_shown(p): list(roles) for p, roles in {**said.written, **said.barred}.items()},
+        decided_as=said.roles(),
+        waits_for={shown(p): list(roles) for p, roles in {**said.written, **said.barred}.items()},
     )
 
 
-def _shown(part: str) -> str:
+def shown(part: str) -> str:
     """A part as a message names it: `title`, `field Summary`, `the file`."""
     return "the file" if part == parts.WHOLE else part.replace(":", " ", 1)
 
 
-def _deciders(waits_for: Mapping[str, Sequence[str]]) -> str:
+def deciders(waits_for: Mapping[str, Sequence[str]]) -> str:
     """Who decides what, as a message says it, a clause for each part."""
-    return "; ".join(f"{_shown(part)} is decided by {' or '.join(roles)}" for part, roles in waits_for.items())
+    return "; ".join(f"{shown(part)} is decided by {' or '.join(roles)}" for part, roles in waits_for.items())
 
 
 def _offer(
@@ -321,7 +320,7 @@ def _offer(
     try:
         res = propose(dep, corpus, art.id, text, signer, intent=why, tier=tier, standing=a.standing)
     except ProposalError as exc:
-        because = _deciders(a.waits_for) or f"{art.id} is linked"
+        because = deciders(a.waits_for) or f"{art.id} is linked"
         raise EditError(f"{because}, so this change to {art.id} is a proposal, and {exc}") from None
     return Edited(art.id, art.file, list(res.touched), proposal=res.id, waits_for=a.waits_for)
 
@@ -362,7 +361,7 @@ def rename(
     why = intent or [f"Rename {item_id}: {title}"]
     if answer.proposed:
         if path != old and f"`{path.name}`" not in text:
-            raise EditError(f"{_deciders(answer.waits_for)}, and {item_id} has no `Filename`: ask them to rename it")
+            raise EditError(f"{deciders(answer.waits_for)}, and {item_id} has no `Filename`: ask them to rename it")
         return _offer(dep, corpus, art, text, signer, why, tier, answer)
     path.write_text(text, encoding="utf-8")
     touched = [path]
@@ -988,7 +987,8 @@ def reconcile(
     `accept` writes the proposed content to the entity (`accept-with-edits`
     writes `content`), keeping what others changed in its other parts since;
     `propose` with `content` revises it, and its author may `close` it while
-    it is open (withdrawn)."""
+    it is open (withdrawn). Where the merge table is on, a proposal is decided
+    by who decides every part it changes, or an admin (`_standing`)."""
     from catalyst import proposals
 
     if verb not in RECON_VERBS:
@@ -1005,12 +1005,15 @@ def reconcile(
         and proposals.is_open(art)
         and _same_user(signer, (art.get("Signed-off-by") or "").strip())
     )
-    if level == "none" and not withdrawing:
+    by = _standing(dep, corpus, art, verb, signer, content) if proposal and not withdrawing else None
+    if by:
+        role = ", ".join(by)
+    if level == "none" and not withdrawing and by is None:
         raise EditError(
             f"{who} has no reconciliation rights (no role grants `propose` or `full`): ask a `full` or "
             "`propose` user to act"
         )
-    if verb != "propose" and level != "full" and not withdrawing:
+    if verb != "propose" and level != "full" and not withdrawing and by is None:
         raise EditError(f"`{verb}` needs a `full` reconciliation role; {who} ({role}) may only `propose`")
     status = (art.get("Status") or "").strip()
     if status == "Closed":
@@ -1060,6 +1063,8 @@ def reconcile(
             body = set_or_add_field(set_or_add_field(body, "Resolved", today), "Resolver", f"{who} ({role})")
     except proposals.ProposalError as exc:
         raise EditError(str(exc)) from None
+    if by and verb != PROPOSE:
+        extra = {**(extra or {}), "decided_as": by}
     body = set_field(body, "Status", new)
     art.file.write_text(body, encoding="utf-8")
     _finish(
@@ -1077,6 +1082,36 @@ def reconcile(
         extra,
     )
     return Result(case_id, art.file, files)
+
+
+def _standing(
+    dep: Deployment, corpus: Corpus, art: Artifact, verb: str, signer: dict, content: str | None
+) -> list[str] | None:
+    """The roles that let the signer use `verb` on a proposal by the merge table in force, whatever their level and
+    grants (REQ-000149); None where the level and the grant decide, as without the table.
+
+    Accepting, rejecting and closing need a role that decides every part the proposal changes, and refuse anyone else
+    but an admin, a `full` level included. A part no line covers still needs that level and grant. Revising is open to
+    the proposal's author, and to who may write every part, with no role named."""
+    from catalyst import ids as identifiers, merge_table, permissions, proposals, provider
+
+    if not merge_table.in_force(dep):
+        return None
+    if not permissions.is_admin(signer):
+        held = provider.held_role_ids(signer, (dep.pointer or {}).get("project_name"))
+        said = proposals.ruling(dep, corpus, art, held, content)
+        others = {**said.written, **said.barred}
+        if verb == PROPOSE:
+            if said.covered() and _same_user(signer, _clean_ref(art.get("Signed-off-by"))):
+                return said.roles()
+            if not said.barred and not said.free:
+                return said.roles()
+        elif others:
+            raise EditError(f"{signer.get('name')} may not {verb} {art.id}: {deciders(others)}")
+        elif not said.free:
+            return said.roles()
+    identifiers.granted(dep, signer, reconcile_command(corpus, art.id, verb))
+    return None
 
 
 def _clean_ref(value: str | None) -> str:

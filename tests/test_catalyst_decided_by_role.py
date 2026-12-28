@@ -9,7 +9,7 @@ import json
 import pytest
 
 import schema_check
-from catalyst import check, merge_table, parts, provider
+from catalyst import check, inbox, merge_table, parts, provider
 from catalyst.__main__ import main
 from catalyst.corpus import load_corpus
 from catalyst.deployment import load
@@ -17,7 +17,7 @@ from catalyst_fixtures import MODULE_YAML, journal_entries, write
 from test_catalyst_edit import TEMPLATE
 from test_catalyst_merge_table import ROLES
 from test_catalyst_permissions import COC
-from test_catalyst_proposals import ITEM, RULE, project  # noqa: F401 (the fixture)
+from test_catalyst_proposals import ITEM, RULE, _file, project  # noqa: F401 (the fixture)
 
 TABLE = """
 merge:
@@ -194,6 +194,125 @@ def test_an_accepted_reference_is_cited_back(staffed, capsys):
     held.add("editor")
     assert _run(capsys, "unlink", sub, "Item", second)["decided_as"] == ["editor"]
     assert sub not in (_art(app, second).get("Subs") or "")
+
+
+# --- who decides a proposal (FR-000639) ------------------------------------------
+def _offered(app, capsys, tmp_path, *changes: tuple[str, str], item=ITEM, who="ada") -> str:
+    """A proposal of `who` with these changes to the entity's file; its case."""
+    text = _file(app, item).read_text(encoding="utf-8")
+    for old, new in changes:
+        assert old in text
+        text = text.replace(old, new)
+    source = write(tmp_path / "offer.md", text)
+    assert main(["propose", item, "--from", str(source), "--as", who, "--json"]) == 0, capsys.readouterr().err
+    found = json.loads(capsys.readouterr().out)
+    assert schema_check.problems(found, schema_check.load("propose")) == []
+    return found["case"]
+
+
+DESCRIBED = ("Text.", "Clearer text.")
+
+
+def test_who_decides_every_part_accepts_with_no_other_right(staffed, capsys, tmp_path, monkeypatch):
+    app, held = staffed
+    _on(capsys)
+    case = _offered(app, capsys, tmp_path, DESCRIBED)
+    _grants(monkeypatch, ["cmd:reconcile"], "full")
+    for verb in ("accept", "reject"):  # a full level no longer decides what a role does
+        assert main(["reconcile", case, verb, "--as", "bob"]) == 1
+        assert "section Description is decided by editor" in capsys.readouterr().err
+    _grants(monkeypatch, [])
+    held.add("author")
+    assert main(["reconcile", case, "accept", "--as", "bob"]) == 1  # writing is not deciding
+    held.add("editor")
+    capsys.readouterr()
+    assert main(["reconcile", case, "accept", "--as", "bob"]) == 0, capsys.readouterr().err
+    entry = journal_entries(app / ".criterion")[-1]
+    assert entry["decided_as"] == ["editor"] and entry["proposed_by"]
+    assert schema_check.problems(entry, schema_check.load("journal-entry")) == []
+    assert "Clearer text." in _file(app).read_text(encoding="utf-8")
+    assert "(editor)" in _art(app, case).get("Resolver")
+    assert main(["reconcile", case, "close", "--as", "bob"]) == 0, capsys.readouterr().err
+
+
+def test_a_part_no_line_covers_still_needs_the_level_and_the_grant(staffed, capsys, tmp_path, monkeypatch):
+    app, held = staffed
+    held.add("editor")
+    _on(capsys)
+    case = _offered(app, capsys, tmp_path, DESCRIBED, ("| `AUTH` |", "| `DATA` |"))
+    assert main(["reconcile", case, "accept", "--as", "bob"]) == 1
+    assert "may not run /reconcile" in capsys.readouterr().err
+    _grants(monkeypatch, ["cmd:reconcile"], "propose")
+    assert main(["reconcile", case, "accept", "--as", "bob"]) == 1
+    assert "`full`" in capsys.readouterr().err
+    _grants(monkeypatch, ["cmd:reconcile"], "full")
+    assert main(["reconcile", case, "accept", "--as", "bob"]) == 0, capsys.readouterr().err
+
+
+def test_what_is_landed_with_edits_is_decided_too(staffed, capsys, tmp_path):
+    app, held = staffed
+    held.add("editor")
+    _on(capsys)
+    case = _offered(app, capsys, tmp_path, DESCRIBED)
+    text = _file(app).read_text(encoding="utf-8")
+    more = write(tmp_path / "more.md", text.replace("| `AUTH` |", "| `DATA` |"))
+    assert main(["reconcile", case, "accept-with-edits", "--from", str(more), "--as", "bob"]) == 1
+    fine = write(tmp_path / "fine.md", text.replace("Text.", "Shorter."))
+    assert main(["reconcile", case, "accept-with-edits", "--from", str(fine), "--as", "bob"]) == 0
+
+
+def test_nobody_accepts_their_own_and_its_author_revises_it(staffed, capsys, tmp_path):
+    app, held = staffed
+    held.add("author")
+    _on(capsys)
+    case = _run(capsys, "edit", ITEM, *WORDING)["proposal"]
+    again = write(tmp_path / "again.md", _file(app).read_text(encoding="utf-8").replace("Text.", "Revised."))
+    assert main(["reconcile", case, "propose", "--from", str(again), "--as", "bob"]) == 0, capsys.readouterr().err
+    held.add("editor")
+    assert main(["reconcile", case, "accept", "--as", "bob"]) == 1
+    assert "never accepts their own" in capsys.readouterr().err
+    _accept(capsys, case)
+    assert "Revised." in _file(app).read_text(encoding="utf-8")
+
+
+def test_a_rule_is_decided_by_the_rule_steward(staffed, capsys, tmp_path, monkeypatch):
+    app, held = staffed
+    _on(capsys)
+    text = _file(app, RULE).read_text(encoding="utf-8")
+    case = _offered(app, capsys, tmp_path, (text, text + "\nMore.\n"), item=RULE)
+    _grants(monkeypatch, ["cmd:reconcile"], "full")
+    assert main(["reconcile", case, "accept", "--as", "bob"]) == 1
+    assert "decided by rule-steward" in capsys.readouterr().err
+    held.add("rule-steward")
+    assert main(["reconcile", case, "accept", "--as", "bob"]) == 0, capsys.readouterr().err
+
+
+def test_the_inbox_says_who_decides_and_what_is_yours(staffed, capsys, tmp_path):
+    app, _ = staffed
+    _offered(app, capsys, tmp_path, ("| `AUTH` |", "| `DATA` |"))
+    dep = load(app)
+    before = inbox.inbox(dep, load_corpus(dep))
+    assert "decided_by" not in before["items"][-1]["evidence"]  # the table is off
+    _on(capsys)
+    case = _offered(app, capsys, tmp_path, DESCRIBED)
+
+    def seen(held: set[str], *names: str) -> dict:
+        found = inbox.inbox(dep, load_corpus(dep), None, {"held": held, "names": names})
+        assert schema_check.problems(found, schema_check.load("inbox")) == []
+        mine = [i for i in found["items"] if i["kind"] == "proposal"]
+        assert (mine[0]["id"] == case) is ("editor" in held and not names)  # what is yours comes first
+        text = inbox.render(found)
+        assert ("yours to decide: section Description" in text) is ("editor" in held and not names)
+        return next(i for i in mine if i["id"] == case)["evidence"]
+
+    assert seen({"editor"})["yours"] and seen({"editor"})["decided_by"] == {"section Description": ["editor"]}
+    assert not seen({"author"})["yours"]
+    assert not seen({"editor"}, "ada")["yours"]  # their own proposal
+    capsys.readouterr()
+    assert main(["view", case, "--json"]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert schema_check.problems(shown, schema_check.load("view")) == []
+    assert shown["proposal"]["decided_by"] == {"section Description": ["editor"]}
 
 
 def test_an_older_version_is_restored_as_any_change(staffed, capsys, monkeypatch):
