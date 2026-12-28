@@ -22,6 +22,11 @@ messages.
   `propose` name who decides (`decided_by`), and the inbox lists first what is yours to decide (REQ-000149, FR-000639,
   STEP-000244).
 - Fixed: `spec/journal-entry.schema.json` describes `proposal` and `proposed_by`, which accepting a proposal records.
+- Added: where the merge table is on, `criterion push` and `share push` look at what was changed by hand. A part others
+  decide is asked about before anything is published (exit `3`); with `--propose` it becomes a proposal for them and the
+  rest is published (`proposed` with `--json`). The preview names what a role of yours decides. A server refuses what a
+  client did not settle, and takes what a role decides without a command's grant or a reconciliation level
+  (REQ-000149, FR-000640, STEP-000245).
 - Fixed: accepting a proposal that changes the `Filename` or a reference left the file under its old name and what it
   cites without its back-reference. Both now follow, as with `rename`, `link` and `unlink` (REQ-000149, FR-000638,
   STEP-000243).

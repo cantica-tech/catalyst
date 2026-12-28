@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import project_file
-from catalyst import merge_record, proc, providers, shared_merge
+from catalyst import by_hand, merge_record, proc, providers, shared_merge
 from catalyst.corpus import meta_key
 from catalyst.deployment import Deployment
 from module_loader import parse_simple_yaml
@@ -677,6 +677,7 @@ class PushResult:
     direct: bool = False  # landed straight on the shared branch (gate i): `branch` is the shared branch
     cases: list[str] = field(default_factory=list)  # the `RECON-` cases that hold what this push disputes
     together: list[dict] = field(default_factory=list)  # what is wrong only with the others' work (`combination`)
+    proposed: list[str] = field(default_factory=list)  # the proposals this push made of what others decide (`by_hand`)
 
 
 def _topic(user: str) -> str:
@@ -853,6 +854,39 @@ def _authors(
     return gates.merged_authors(dep, versions)
 
 
+def changes_by_hand(dep: Deployment, signer: dict) -> list[by_hand.Finding]:
+    """What the signer would publish, by the merge table in force: from where this copy left the shared branch, as last
+    fetched, to its files now, committed or not. A part the shared branch has already is not theirs."""
+    from catalyst import merge_table
+
+    wc, base = dep.root, f"origin/{shared_branch(dep)}"
+    if merge_table.agreed(dep) is None and not (wc / merge_table.MERGE).is_file():
+        return []
+    start = run(wc, "merge-base", "HEAD", base, check=False).stdout.strip()
+    if not start:
+        return []
+
+    def text(rev: str, path: str) -> str | None:
+        done = subprocess.run(
+            ["git", "-C", str(wc), "cat-file", "blob", f"{rev}:{path}"], capture_output=True, check=False
+        )
+        return by_hand.text_of(done.stdout) if done.returncode == 0 else None
+
+    names = {p for p in run(wc, "diff", "--name-only", "-z", "--no-renames", start).stdout.split("\0") if p}
+    names |= {p for p in run(wc, "ls-files", "-o", "--exclude-standard", "-z").stdout.split("\0") if p}
+    looked = {p for p in names if p.endswith(".md") or p == merge_table.MERGE.as_posix()}
+    versions = {p: (text(start, p), by_hand.read_text(wc / p)) for p in looked}
+    return by_hand.look(dep, signer, versions, lambda path: text(base, path))
+
+
+def settle_by_hand(dep: Deployment, signer: dict, answers: Mapping[str, str] | None, command: str) -> list[str]:
+    """Before a push: what others decide of its changes becomes proposals, once their author said so. The cases."""
+    try:
+        return by_hand.settle(dep, signer, changes_by_hand(dep, signer), answers or {}, command)
+    except by_hand.RefusedError as exc:
+        raise CriterionError(str(exc)) from None
+
+
 def push(
     dep: Deployment,
     signer: dict,
@@ -888,6 +922,7 @@ def push(
     except CriterionError:
         pass
     fetch_product_pins(dep)
+    proposed = settle_by_hand(dep, signer, answers, "catalyst criterion push")
     base = f"origin/{branch}"
     has_base = run(wc, "rev-parse", "-q", "--verify", base, check=False).returncode == 0
     current = run(wc, "symbolic-ref", "-q", "--short", "HEAD", check=False).stdout.strip()
@@ -1065,7 +1100,7 @@ def push(
         return PushResult(topic, 0, None, regenerated)
     if direct:
         res = _land_directly(dep, branch, base if has_base else None, topic, remote_topic, commits, regenerated)
-        res.cases, res.together = list(cases.values()), together
+        res.cases, res.together, res.proposed = list(cases.values()), together, proposed
         return res
     # An explicit lease: the remote branch must still be what we built on.
     run(
@@ -1090,7 +1125,9 @@ def push(
             chosen, note = None, str(exc)
         if chosen is not None:
             pr, note = open_pull_request(wc, branch, topic, message, chosen)
-    return PushResult(topic, commits, pr, regenerated, note, cases=list(cases.values()), together=together)
+    return PushResult(
+        topic, commits, pr, regenerated, note, cases=list(cases.values()), together=together, proposed=proposed
+    )
 
 
 def _land_directly(

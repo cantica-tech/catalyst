@@ -2774,15 +2774,53 @@ def _look_after_sync(dep, old: str) -> None:
         print(f"catalyst: the merges brought in were not looked at ({exc})")
 
 
+def _by_hand(args, share, signer: dict) -> str:
+    """For a push's preview: what of it the signer decides by a role, and what others decide (FR-000640). Empty where
+    the merge table is off, and with `--yes`, which shows no preview."""
+    from catalyst.edit import shown
+
+    found = [] if args.yes else share.by_hand(signer)
+    lines = []
+    for one in found:
+        if one.decided:
+            by = ", ".join(sorted({r for roles in one.decided.values() for r in roles}))
+            lines.append(f"  {one.entity}: {', '.join(map(shown, one.decided))}, decided as {by}")
+    waiting = [f"  {one.entity}: {one.waiting()}: becomes a proposal with --propose" for one in found if one.waits_for]
+    if waiting and share.driver == "git":
+        waiting.append(
+            "  (without a server this is advice: who may push to the repository can publish without catalyst)"
+        )
+    return "".join(f"\n{line}" for line in [*lines, *waiting])
+
+
 def _asking(args, act, undone: str = "nothing was published"):
     """`act` (a push or a pull), given the answers, asking about each part both sides changed (law L4: the person's to say): on a
     terminal one by one; anywhere else they are printed for the user, nothing is done, and this returns None."""
+    from catalyst.by_hand import PROPOSE, NotDecidedError
     from catalyst.shared_merge import DISPUTED, SHARED, UnansweredError
 
     answers = _answers(args)
+    if getattr(args, "propose", False):
+        answers[PROPOSE] = "yes"
     while True:
         try:
             return act(answers)
+        except NotDecidedError as exc:
+            print("changed here, and decided by others:")
+            for f in exc.findings:
+                print(f"  {f.entity}: {f.waiting()}")
+            if sys.stdin.isatty():
+                if input("make these a proposal for them, and publish the rest? [y/N] ").strip().lower() == "y":
+                    answers[PROPOSE] = "yes"
+                    continue
+                print(f"catalyst: {undone}", file=sys.stderr)
+                return None
+            print(
+                f"catalyst: {undone}. Show the user the above, then re-run with `--propose` once they agree: each "
+                "becomes a proposal for who decides it, and the rest is published",
+                file=sys.stderr,
+            )
+            return None
         except UnansweredError as exc:
             for q in exc.questions:
                 print(f"{q.title}: changed on both sides  [{q.code}]\n{q.show()}")
@@ -3106,13 +3144,17 @@ def cmd_criterion(args) -> int:
         if pv.empty:
             print(pv.describe())
             return 0
-        if not _assented(args, pv.describe()):
+        from catalyst.store import GitShare
+
+        if not _assented(args, pv.describe() + _by_hand(args, GitShare(dep), signer)):
             return NEEDS_ASSENT
         res = _asking(args, lambda answers: cr.push(dep, signer, args.message, open_pr=not args.no_pr, answers=answers))
         if res is None:
             return NEEDS_ASSENT
         for case in res.cases:
             print(f"{case} holds the versions you dispute: the shared one stands until it is decided")
+        for case in res.proposed:
+            print(f"{case} proposes what others decide of your changes")
         _wrong_together(res.together)
         if res.commits == 0:
             print("nothing to push: the working copy matches the shared branch")
@@ -3257,7 +3299,7 @@ def cmd_share(args) -> int:
         else:
             print(pv.describe())
         return 0
-    if not _assented(args, pv.describe()):
+    if not _assented(args, pv.describe() + _by_hand(args, share, signer)):
         return NEEDS_ASSENT
     res = _asking(args, lambda answers: share.push(signer, args.message, open_pr=not args.no_pr, answers=answers))
     if res is None:
@@ -3265,6 +3307,8 @@ def cmd_share(args) -> int:
     if not args.json:
         for case in res.get("cases") or ():
             print(f"{case} holds the versions you dispute: the shared one stands until it is decided")
+        for case in res.get("proposed") or ():
+            print(f"{case} proposes what others decide of your changes")
         _wrong_together(res.get("together") or [])
     if args.json:
         print(json.dumps(res, indent=2))
@@ -5140,6 +5184,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     q.add_argument("--no-pr", action="store_true", help="git: push the branch without opening a pull request")
     q.add_argument("--yes", action="store_true", help="the user agreed to publish what the preview shows (INV-4)")
+    q.add_argument(
+        "--propose",
+        action="store_true",
+        help="the user agreed: what others decide of the changes becomes proposals for them, and the rest is published",
+    )
     _add_answers(q)
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=cmd_share)
@@ -5279,6 +5328,11 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--no-pr", action="store_true", help="push the branch without opening a pull request")
     q.add_argument("--url", help="the criterion repository, when the deployment is still local only")
     q.add_argument("--yes", action="store_true", help="the user agreed to publish what the preview shows (INV-4)")
+    q.add_argument(
+        "--propose",
+        action="store_true",
+        help="the user agreed: what others decide of the changes becomes proposals for them, and the rest is published",
+    )
     _add_answers(q)
     q.set_defaults(func=cmd_criterion)
     q = cs.add_parser("sync", help="fast-forward to the shared branch (refuses with local work)")
