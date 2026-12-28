@@ -1741,8 +1741,9 @@ turns it on**, for this criterion.
 - `catalyst merge off [--yes] …`: an admin turns it off. The lines stay
   declared.
 - `catalyst merge table [<TYPE>] [--json]`: the table, whether it is on, and
-  where each line is from (`spec/merge-table.schema.json`). It names the roles that
-  cannot edit an entity by themselves: a line grants no command.
+  where each line is from (`spec/merge-table.schema.json`). It names the roles
+  that hold no `/create`: they change an entity only where a line in force
+  names them.
 - `catalyst check` reports a malformed line, or one naming an unknown type,
   field or role, as a `merge table:` error, and leaves it out of the table;
   it warns of a section the type's template does not have.
@@ -1753,6 +1754,23 @@ turns it on**, for this criterion.
   (`asked`). It ends with what a person decided
   otherwise, what is left to a person, and the parts no line covers. Nothing
   is stored: correct the table, and the whole report follows.
+
+Where the table is on, `edit`, `link`, `unlink`, `rename` (the title) and
+`restore` ask it, part by part, about anyone but an admin:
+
+| Your roles, on the part you change | What happens |
+| --- | --- |
+| One decides it | The change is made. The journal records the role (`decided_as`) |
+| One writes it | The change is a proposal, whatever your reconciliation level |
+| None, and the entity is yours | A proposal, as for any edit of yours |
+| None, and it is not yours | Refused, naming who decides |
+| No line in force covers the part | As before the table |
+
+The first two need no `/create` grant, for that part and nothing else;
+`restore` still needs its own. A change that touches several parts has one
+outcome, the strictest: make it in two if you decide only one of them.
+With `--json`, `decided_as` gives the roles used, and `waits_for` who decides
+each part a proposal waits for (`spec/change.schema.json`).
 
 The report reads what the journal records of a merge (`versions`, `stopped`)
 and of its signers (`role_ids`): merges from before those were recorded are
@@ -1855,7 +1873,12 @@ An admin's edit is made. Anyone else edits only an entity of theirs (they
 created it, or a person field names them): directly when it is linked to
 nothing; when it cites or is cited by anything, the edit is opened as a
 proposal (`propose`, which needs reconciliation rights) that an admin
-decides, and the entity's file is untouched until then.
+decides, and the entity's file is untouched until then. Where the merge
+table is on, the roles it names come first ("The merge table", above).
+
+Accepting a proposal that changes the title renames the file, and one that
+changes a reference updates what it cites, as `rename`, `link` and `unlink`
+do.
 
 ### Trying a change: `try`
 

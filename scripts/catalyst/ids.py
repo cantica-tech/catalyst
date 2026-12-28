@@ -56,18 +56,24 @@ def resolve_signer(
         user = provider.signer(dep, as_user)
     except provider.ProviderError as exc:
         raise IdError(str(exc)) from None
-    return provider.enrolled(dep, _granted(dep, user, command, also))
+    return provider.enrolled(dep, granted(dep, user, command, also))
 
 
-def _granted(dep: Deployment, user: dict, command: str | None, also: tuple[str, ...]) -> dict:
+def writable(dep: Deployment) -> None:
+    """Refuse any change to a deployment whose format this catalyst only reads."""
+    from catalyst import unrecorded
+
+    legacy = unrecorded.legacy_message(dep)
+    if legacy and unrecorded.released(dep):
+        raise IdError(f"read-only: {legacy}")
+
+
+def granted(dep: Deployment, user: dict, command: str | None, also: tuple[str, ...] = ()) -> dict:
     """`user`, once one of its roles grants `command` (D5); refused otherwise."""
     if command:
-        from catalyst import permissions, unrecorded
+        from catalyst import permissions
 
-        legacy = unrecorded.legacy_message(dep)
-        if legacy and unrecorded.released(dep):
-            raise IdError(f"read-only: {legacy}")
-
+        writable(dep)
         why = permissions.refusal(dep, user, command, also)
         if why and permissions.mode(dep) == "warn":
             print(f'catalyst: warning: {why} (role_check = "warn")', file=sys.stderr)

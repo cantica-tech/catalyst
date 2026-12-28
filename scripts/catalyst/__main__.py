@@ -985,7 +985,12 @@ def cmd_merge(args) -> int:
     if found["undeclared"]:
         print(f"Decided by an admin whole, no line declared: {', '.join(found['undeclared'])}")
     if found["cannot_edit"]:
-        print(f"Cannot edit with this role alone (no /create): {', '.join(found['cannot_edit'])}")
+        alone = (
+            "These roles change only the parts above that name them"
+            if found["on"]
+            else "Cannot edit with this role alone"
+        )
+        print(f"{alone} (no /create): {', '.join(found['cannot_edit'])}")
     for p in found["problems"]:
         print(f"problem: {p}")
     return 0
@@ -1077,9 +1082,9 @@ def _pairs(specs: list[str] | None, option: str) -> dict[str, str]:
 
 def cmd_edit(args) -> int:
     """Writing verbs (R2 W2): new, edit, rename, restore, status set, link, unlink."""
-    from catalyst import edit
+    from catalyst import edit, merge_table
     from catalyst.corpus import load_corpus
-    from catalyst.ids import resolve_signer
+    from catalyst.ids import resolve_signer, writable
 
     dep = open_deployment(args)
     _warn_thin(getattr(args, "intent", None) or [])
@@ -1087,7 +1092,11 @@ def cmd_edit(args) -> int:
     try:
         if getattr(args, "tier", None) is not None:
             journal_check_tier(dep, args.tier)  # before anything is written (rr-META-006)
-        signer = resolve_signer(dep, corpus, args.as_user, *_edit_command(dep, args))
+        if args.edit in ("edit", "link", "unlink", "rename") and merge_table.in_force(dep):
+            writable(dep)
+            signer = resolve_signer(dep, corpus, args.as_user)  # `edit` asks the table first, then for the grant
+        else:
+            signer = resolve_signer(dep, corpus, args.as_user, *_edit_command(dep, args))
         if args.edit == "new":
             values = {}
             for spec in args.field or []:
@@ -1156,14 +1165,6 @@ def cmd_edit(args) -> int:
                 command=args.cmd or "catalyst edit",
                 tier=args.tier,
             )
-            if getattr(res, "proposal", None):
-                if args.json:
-                    print(
-                        json.dumps({"id": res.id, "proposal": res.proposal, "touched": [str(p) for p in res.touched]})
-                    )
-                else:
-                    print(f"{res.id} is linked: the edit is a proposal, {res.proposal}, waiting for its decision")
-                return 0
         else:
             verb = edit.unlink if args.edit == "unlink" else edit.link
             res = verb(
@@ -1180,10 +1181,20 @@ def cmd_edit(args) -> int:
     except (edit.EditError, IdError, JournalError) as exc:
         print(f"catalyst: {exc}", file=sys.stderr)
         return 1
+    proposal = getattr(res, "proposal", None)
+    by, waits = getattr(res, "decided_as", None) or [], getattr(res, "waits_for", None) or {}
     if args.json:
-        print(json.dumps({"id": res.id, "file": str(res.file), "touched": [str(p) for p in res.touched]}))
+        done = {"id": res.id, **({"proposal": proposal} if proposal else {"file": str(res.file)})}
+        done |= {"touched": [str(p) for p in res.touched]}
+        print(json.dumps(done | ({"decided_as": by} if by else {}) | ({"waits_for": waits} if waits else {})))
+    elif proposal and waits:
+        print(f"{res.id}: the change is a proposal, {proposal}, waiting for its decision")
+        for part, roles in waits.items():
+            print(f"  {part}: decided by {' or '.join(roles)}")
+    elif proposal:
+        print(f"{res.id} is linked: the edit is a proposal, {proposal}, waiting for its decision")
     else:
-        print(f"{res.id}  {res.file}")
+        print(f"{res.id}  {res.file}" + (f"  (decided as {', '.join(by)})" if by else ""))
         for p in res.touched[1:]:
             print(f"  also updated {p}")
     return 0

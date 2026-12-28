@@ -12,6 +12,14 @@ messages.
   it. What they agreed to is kept line by line, so a line that a module's new version changes waits for a new yes, and
   `check` says so. `merge table` says whether the table is on (`on`, `in_force` with `--json`) (REQ-000149, FR-000637,
   STEP-000242).
+- Changed: where the merge table is on, `edit`, `link`, `unlink`, `rename` and `restore` ask it. A role that decides a
+  part changes it, and one that writes it proposes, both without the `/create` grant and on that part only. Anyone
+  else's change to it is a proposal on an entity of theirs, and refused on another's. The journal records the role used
+  (`decided_as`). Where the table is off, nothing changes (REQ-000149, FR-000638,
+  STEP-000243).
+- Fixed: accepting a proposal that changes the `Filename` or a reference left the file under its old name and what it
+  cites without its back-reference. Both now follow, as with `rename`, `link` and `unlink` (REQ-000149, FR-000638,
+  STEP-000243).
 
 ## 0.141.0 — 2026-12-27
 

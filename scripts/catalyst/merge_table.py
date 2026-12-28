@@ -21,7 +21,7 @@ in `IAM/merge.json` `in_force`: a line that differs from it, by a module's new v
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -401,9 +401,35 @@ def line_for(lines: list[Line], prefix: str, part: str) -> Line:
     return next((line for line in own if parts.key(line.part) == parts.key(part)), rest)
 
 
+@dataclass(frozen=True)
+class Ruling:
+    """What the lines in force say of someone's change to one entity, part by part. Each part it touches is in one of
+    the four."""
+
+    decided: dict[str, tuple[str, ...]]  # they decide it: the roles they do it with
+    written: dict[str, tuple[str, ...]]  # they may write it: the roles that decide it
+    barred: dict[str, tuple[str, ...]]  # it is others': the roles that decide it
+    free: tuple[str, ...]  # no line in force covers it: the rules it had before the table
+
+
+def rule_on(lines: list[Line], held: Collection[str], prefix: str, touched: list[str]) -> Ruling:
+    """What `lines` (those in force) say when someone who holds the roles `held` changes the parts `touched` of an
+    entity of type `prefix`."""
+    decided, written, barred, free = {}, {}, {}, []
+    for part in touched:
+        line = line_for(lines, prefix, part)
+        if line not in lines:
+            free.append(part)
+        elif mine := tuple(r for r in line.decides if r in held):
+            decided[part] = mine
+        else:
+            (written if set(line.writes) & set(held) else barred)[part] = line.decides
+    return Ruling(decided, written, barred, tuple(free))
+
+
 def cannot_edit(dep: Deployment, lines: list[Line]) -> list[str]:
-    """The roles `lines` name that let nobody run `catalyst edit` by themselves: a line grants no command, so a
-    person with one of them needs another role that does."""
+    """The roles `lines` name that let nobody run `catalyst edit` by themselves: they change only the parts a
+    line in force gives them (REQ-000149)."""
     known = known_roles(dep)
     named = dict.fromkeys(r for line in lines for r in (*line.decides, *line.writes))
     return [r for r in named if r in known and not EDITS & set(known[r].get("actions") or [])]

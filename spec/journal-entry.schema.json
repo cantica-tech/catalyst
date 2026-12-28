@@ -87,6 +87,11 @@
       "items": { "type": "string" },
       "description": "The ids of the installed roles the signer held when they signed, as the identity provider said (REQ-000145); absent when it verified nobody, and on an entry written before."
     },
+    "decided_as": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "The ids of the signer's roles that decide the parts changed, where the merge table in force let the change be made (REQ-000149)."
+    },
     "versions": {
       "type": "object",
       "additionalProperties": {
