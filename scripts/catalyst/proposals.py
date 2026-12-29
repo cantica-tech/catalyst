@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import datetime
 import re
+from collections.abc import Collection
 from pathlib import Path
 
 from catalyst import journal
 from catalyst.corpus import Artifact, Corpus
 from catalyst.deployment import Deployment
+from catalyst.merge_table import Ruling
 
 TRIGGER = "proposal"
 CONFLICT = "merge-conflict"  # a case opened for a landing the shared branch conflicts with
@@ -50,6 +52,15 @@ def proposed_path(dep: Deployment, case_id: str) -> Path:
     return folder / f"{case_id}{SUFFIX}"
 
 
+def case_file(case_id: str, title: str) -> str:
+    """A case's file name. It ends with its signer's `userid`: the title is catalyst's, and two people who each propose
+    a change to one entity before either's lands take the same number."""
+    from catalyst.edit import slug
+
+    _, number, userid = case_id.split("-", 2)
+    return f"{RECONCILIATION}-{number}-{slug(title)}-{userid.lower()}.md"
+
+
 def _blob_in(value: str | None) -> str | None:
     m = BLOB.search(value or "")
     return m.group(0) if m else None
@@ -75,6 +86,44 @@ def info(dep: Deployment, corpus: Corpus, art: Artifact) -> dict:
         "author": gates.author(dep, journal.WC + rel, blob) if blob else None,
         "status": _clean(art.get("Status")),
     }
+
+
+def ruling(dep: Deployment, corpus: Corpus, art: Artifact, held: Collection[str], edited: str | None = None) -> Ruling:
+    """What the merge table in force says, for someone who holds the roles `held`, of the parts a proposal changes,
+    and of those `edited`, content to land in its place, does."""
+    from catalyst import history, merge_table
+
+    lines = merge_table.in_force(dep)
+    p = info(dep, corpus, art)
+    if not lines or p["path"] is None:
+        return merge_table.rule_on([], held, "", [])
+    base = history.git_blob(dep)(p["base"]) if p["base"] else None
+    was = (dep.root / p["path"]).read_text(encoding="utf-8") if base is None else base.decode("utf-8", "replace")
+    offered = dep.root / p["file"]
+    texts = [offered.read_text(encoding="utf-8")] if offered.is_file() else []
+    texts += [edited] if edited is not None else []
+    found = corpus.artifacts.get(p["entity"])
+    return rule_on_texts(dep, held, found[0].prefix if found else None, was, texts)
+
+
+def rule_on_texts(dep: Deployment, held: Collection[str], prefix: str | None, was: str, texts: list[str]) -> Ruling:
+    """What the merge table in force says of the changes from `was` to each of `texts`, for an entity of type
+    `prefix`; None for a rule, whose document is decided whole."""
+    from catalyst import merge_table
+    from catalyst.edit import touched_parts
+
+    lines = merge_table.in_force(dep)
+    if prefix is None:
+        return merge_table.rule_on(lines, held, merge_table.RULE, [merge_table.REST])
+    touched = [part for text in texts for part in touched_parts(dep, prefix, was, text)]
+    return merge_table.rule_on(lines, held, prefix, list(dict.fromkeys(touched)))
+
+
+def decided_by(dep: Deployment, corpus: Corpus, art: Artifact) -> dict[str, list[str]]:
+    """The roles that decide each part a proposal changes, where the merge table is on and covers it."""
+    from catalyst.edit import shown
+
+    return {shown(part): list(roles) for part, roles in ruling(dep, corpus, art, ()).covered().items()}
 
 
 def _target_file(corpus: Corpus, entity: str) -> Path | None:
@@ -176,7 +225,6 @@ def new_case(
 ) -> tuple[str, dict[str, str]]:
     """An open case signed by `signer`: its ID and the files to write (the case, its index), nothing written here."""
     from catalyst import indexes
-    from catalyst.edit import slug
     from catalyst.ids import next_entity_id
 
     etd = dep.etds[RECONCILIATION]
@@ -185,7 +233,7 @@ def new_case(
         raise ProposalError("this deployment has no reconciliations folder")
     cases = corpus.by_prefix.get(RECONCILIATION, [])
     case_id = next_entity_id(dep, corpus, RECONCILIATION, signer)
-    path = folder / f"{RECONCILIATION}-{case_id.split('-')[1]}-{slug(title)}.md"
+    path = folder / case_file(case_id, title)
     fields = {**fields, "Signed-off-by": str(signer.get("name"))}
     text = case_text(dep, case_id, title, path.name, fields, why, row)
     index = folder / f"{folder.name}.md"
@@ -204,11 +252,14 @@ def propose(
     title: str | None = None,
     intent: list[str] | None = None,
     tier: str | None = None,
+    standing: bool = False,
 ):
     """Open a proposal: a case naming the entity and the base, the proposed
-    content beside it; one journal entry, the entity's own file untouched."""
+    content beside it; one journal entry, the entity's own file untouched.
+    `standing`: the merge table gives the signer the right to propose this
+    change, whatever their reconciliation level (REQ-000149)."""
     from catalyst import views
-    from catalyst.edit import Result, _finish, slug
+    from catalyst.edit import Result, _finish
     from catalyst.ids import next_entity_id
 
     found = views.resolve(corpus, item_id)
@@ -227,7 +278,7 @@ def propose(
     if target.read_text(encoding="utf-8") == content:
         raise ProposalError(f"{found} already has this content: nothing to propose")
     label, level = _signer_label(dep, signer)
-    if level == "none":
+    if level == "none" and not standing:
         raise ProposalError(
             f"{signer.get('name')} has no reconciliation rights (no role grants `propose` or `full`): "
             "a proposal is a reconciliation case"
@@ -237,11 +288,10 @@ def propose(
     etd = dep.etds[RECONCILIATION]
     case_id = next_entity_id(dep, corpus, RECONCILIATION, signer, reserve=True)
     what = title or f"Proposed change to {found}"
-    name = slug(what)
     folder = dep.folder(etd)
     if folder is None:
         raise ProposalError("this deployment has no reconciliations folder")
-    path = folder / f"{RECONCILIATION}-{case_id.split('-')[1]}-{name}.md"
+    path = folder / case_file(case_id, what)
     proposed = proposed_path(dep, case_id)
     proposed.write_text(content, encoding="utf-8")
     blob = _hash(dep, proposed)
@@ -329,13 +379,18 @@ def _merged(dep: Deployment, p: dict, shared: str, content: str) -> str:
     )
 
 
-def apply(dep: Deployment, corpus: Corpus, art: Artifact, signer: dict, edited: str | None) -> tuple[Path, dict]:
+def apply(
+    dep: Deployment, corpus: Corpus, art: Artifact, signer: dict, edited: str | None
+) -> tuple[Path, list[Path], dict]:
     """Write an accepted proposal to its entity (or the acceptor's edited
     content), keeping what others changed in other parts since: refused when a
     part it changes has changed too, for the proposed version's own author,
     and for a move into a gated state the version that would land lacks the
-    approvals of. Returns the entity's file and the fields its journal entry
-    adds: `authors` when the version is merged from two."""
+    approvals of. A new title moves the file, and a reference added or
+    dropped is added to or dropped from what it cites, as `rename`, `link`
+    and `unlink` do. Returns the entity's file, every file written or moved,
+    and the fields its journal entry adds: `authors` when the version is
+    merged from two."""
     from catalyst import gates
     from catalyst.edit import recompute_derived
 
@@ -350,8 +405,9 @@ def apply(dep: Deployment, corpus: Corpus, art: Artifact, signer: dict, edited: 
     content = offered if edited is None else edited
     current = _hash(dep, target)
     moved = current != p["base"]
+    was = target.read_text(encoding="utf-8")
     if moved:
-        content = _merged(dep, p, target.read_text(encoding="utf-8"), content)
+        content = _merged(dep, p, was, content)
     from catalyst import joshi
 
     alone = joshi.assent(dep, signer)  # law L4's single-user exception (fw-IDENTITY-000016)
@@ -362,10 +418,14 @@ def apply(dep: Deployment, corpus: Corpus, art: Artifact, signer: dict, edited: 
                 "their own proposal"
             )
         _check_gated_move(dep, corpus, p, content, merged=content != offered)
-    rel = journal.WC + p["path"]
-    before = gates.authors(dep, rel, current) if moved else []
+    before = gates.authors(dep, journal.WC + p["path"], current) if moved else []
+    old, target = target, _renamed(p["entity"], target, was, content)
     target.write_text(content, encoding="utf-8")
+    if target != old:
+        old.unlink()
     recompute_derived(dep, p["entity"], target)
+    written = [*dict.fromkeys((target, old)), *_cite_back(dep, p["entity"], was, content)]
+    rel = journal.WC + target.relative_to(dep.root).as_posix()
     extra: dict = {"proposal": art.id}
     if alone and gates._same(signer, p["author"]):
         extra[joshi.ASSENT] = True
@@ -374,15 +434,50 @@ def apply(dep: Deployment, corpus: Corpus, art: Artifact, signer: dict, edited: 
         extra["proposed_by"] = writer  # the version's author, for the gates: not the acceptor
     if moved and _hash(dep, target) not in (current, p["proposed"]):
         extra["authors"] = {rel: list(dict.fromkeys(n for n in (writer, *before) if n))}  # none of them approves it
-    return target, extra
+    return target, written, extra
+
+
+def _renamed(entity: str, target: Path, was: str, content: str) -> Path:
+    """The entity's file once `content` lands: where the change renames it, as `rename` would, the file its new
+    `Filename` names; else the one it has. Refused when that file exists."""
+    name = _field_of(content, "Filename")
+    ours = re.fullmatch(rf"{re.escape('-'.join(entity.split('-')[:2]))}-[a-z0-9-]+\.md", name)
+    if not ours or name in (target.name, _field_of(was, "Filename")):
+        return target
+    path = target.parent / name
+    if path.exists():
+        raise ProposalError(f"{path} already exists: revise the proposal's title")
+    return path
+
+
+def _cite_back(dep: Deployment, entity: str, was: str, content: str) -> list[Path]:
+    """Add the entity to what its references now cite, and drop it from what they no longer do; the files changed."""
+    from catalyst.corpus import load_corpus, ref_values
+    from catalyst.edit import REF_KINDS, _add_backrefs, _drop_backrefs
+
+    found = load_corpus(dep).artifacts.get(entity)
+    out: list[Path] = []
+    for fd in dep.etds[found[0].prefix].fields if found else ():
+        if fd.kind not in REF_KINDS or not fd.backref:
+            continue
+        old, new = (ref_values(_field_of(text, fd.name)) for text in (was, content))
+        corpus = load_corpus(dep)
+        out += _add_backrefs(dep, corpus, fd, entity, [i for i in new if i not in old and i in corpus.artifacts])
+        out += _drop_backrefs(dep, load_corpus(dep), fd, entity, [i for i in old if i not in new])
+    return out
 
 
 def _status_of(content: str) -> str:
+    return _field_of(content, "Status")
+
+
+def _field_of(content: str, name: str) -> str:
+    """The value of the field `name` in an entity's text, without the backticks around it; "" without the field."""
     from catalyst.corpus import FIELD_ROW_RE, norm_field
 
     for line in content.splitlines():
         m = FIELD_ROW_RE.match(line)
-        if m and norm_field(m.group(1)) == norm_field("Status"):
+        if m and norm_field(m.group(1)) == norm_field(name):
             cells = [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
             return (cells[1] if len(cells) > 1 else "").strip("`")
     return ""

@@ -12,13 +12,16 @@ A module declares the lines of its own types with its own roles, in `module.yaml
 
 A criterion replaces a line, or adds one, in `IAM/merge.json`, where any installed role may be named. The kernel holds
 the rest: rules and domains, `IAM/`, an entity's `Status` (its workflow's), and every part no line covers (an admin
-decides, everyone else proposes). Phase 1: the table is declared, checked and shown; it settles no merge.
+decides, everyone else proposes).
+
+The table decides nothing until an admin turns it on (`merge on`, REQ-000149). What they agreed to is kept line by line
+in `IAM/merge.json` `in_force`: a line that differs from it, by a module's new version or by hand, waits for a new yes.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -35,12 +38,13 @@ OPEN = (RULE, DOMAIN)  # of these, what a criterion may change: who decides `IAM
 ONE, LIST, WORKFLOW = "one", "list", "workflow"
 HOWS = (ONE, LIST)
 KEYS = {"decides", "writes", "how"}
+AGREED = "in_force"  # in `IAM/merge.json`: the lines an admin agreed to; absent while the table is off
 KINDS = {"fields": parts.FIELD, "sections": parts.SECTION}
 EDITS = {"*", "/create"}  # the actions that let a role run `catalyst edit` (rr-META-011)
 
 
 class MergeTableError(Exception):
-    """`IAM/merge.json` cannot be read."""
+    """`IAM/merge.json` cannot be read, or the table cannot be turned on or off."""
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,10 @@ class Line:
     writes: tuple[str, ...]
     how: str
     source: str
+
+    def terms(self) -> tuple:
+        """What an admin agrees to: everything but where the line is from. The order of the roles says nothing."""
+        return self.type, parts.key(self.part), frozenset(self.decides), frozenset(self.writes), self.how
 
 
 def _kernel() -> list[Line]:
@@ -149,20 +157,37 @@ def module_problems(manifest: Any) -> list[str]:
     return out
 
 
-def _raw(dep: Deployment) -> list:
-    """The rules of `IAM/merge.json`; none without the file."""
+def _data(dep: Deployment) -> dict:
+    """`IAM/merge.json`, its fields checked; no rule and nothing agreed to without the file."""
     path, name = dep.root / MERGE, MERGE.as_posix()
     if not path.is_file():
-        return []
+        return {"format": 1, "rules": []}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise MergeTableError(f"{name}: not JSON ({exc})") from None
     if not isinstance(data, dict) or data.get("format") != 1 or not isinstance(data.get("rules"), list):
         raise MergeTableError(f'{name}: {{"format": 1, "rules": [...]}} is expected')
-    if extra := set(data) - {"$schema", "format", "rules"}:
+    if extra := set(data) - {"$schema", "format", "rules", AGREED}:
         raise MergeTableError(f"{name}: no field {', '.join(sorted(extra))}")
-    return data["rules"]
+    if AGREED in data and (not isinstance(data[AGREED], list) or None in map(_agreed_line, data[AGREED])):
+        raise MergeTableError(f"{name}: `{AGREED}` is written by `catalyst merge on`, not by hand")
+    return data
+
+
+def _raw(dep: Deployment) -> list:
+    """The rules of `IAM/merge.json`; none without the file."""
+    return _data(dep)["rules"]
+
+
+def _agreed_line(value: Any) -> Line | None:
+    """A line of `in_force`, or None when it is not one `turn_on` wrote."""
+    if not isinstance(value, dict) or set(value) != {"type", "part", *KEYS}:
+        return None
+    decides, writes = _names(value["decides"]), _names(value["writes"])
+    if decides is None or writes is None or not all(isinstance(value[k], str) for k in ("type", "part", "how")):
+        return None
+    return Line(value["type"], value["part"], tuple(decides), tuple(writes), value["how"], MERGE.as_posix())
 
 
 def known_roles(dep: Deployment) -> dict[str, dict]:
@@ -214,7 +239,8 @@ def problems(dep: Deployment) -> list[str]:
 
 
 def warnings(dep: Deployment) -> list[str]:
-    """Lines that would never apply: a section the type's template does not have (a criterion may own its template)."""
+    """Lines that would never apply: a section the type's template does not have (a criterion may own its template);
+    and, where the table is on, a line no admin has agreed to as it is now."""
     from catalyst.edit import EditError, latest_template
 
     out = []
@@ -228,6 +254,8 @@ def warnings(dep: Deployment) -> list[str]:
             continue
         if line.part not in {p.name for p in parts.entity(text)}:
             out.append(f"{line.source}: {line.type} {line.part}: the type's template has no such section")
+    out += [f"{x.source}: {x.type} {x.part}: waits for an admin's yes (`catalyst merge on`)" for x in waiting(dep)]
+    out += [f"{x.type} {x.part}: agreed to, and no line covers it now (`catalyst merge on`)" for x in gone(dep)]
     return out
 
 
@@ -280,6 +308,92 @@ def table(dep: Deployment) -> list[Line]:
     return out + [found[(line.type, REST)] for line in kernel]
 
 
+def decidable(line: Line) -> bool:
+    """Whether the line gives a role a right of its own: not `IAM/` (always an admin's), not a type's workflow, not
+    the rest no one declared a line for, which keeps the rules it had."""
+    return line.type != ACCESS and line.how != WORKFLOW and (line.part != REST or line.decides != ADMINS)
+
+
+def agreed(dep: Deployment) -> list[Line] | None:
+    """The lines an admin agreed to, as they were then; None while the table is off, or cannot be read."""
+    try:
+        data = _data(dep)
+    except MergeTableError:
+        return None
+    return [line for v in data[AGREED] if (line := _agreed_line(v))] if AGREED in data else None
+
+
+def in_force(dep: Deployment) -> list[Line]:
+    """The lines that decide: those an admin agreed to, and that still say the same. None while the table is off."""
+    terms = {line.terms() for line in agreed(dep) or ()}
+    return [line for line in table(dep) if decidable(line) and line.terms() in terms] if terms else []
+
+
+def waiting(dep: Deployment) -> list[Line]:
+    """Where the table is on, its lines no admin has agreed to: new, or changed since."""
+    known = agreed(dep)
+    if known is None:
+        return []
+    terms = {line.terms() for line in known}
+    return [line for line in table(dep) if decidable(line) and line.terms() not in terms]
+
+
+def gone(dep: Deployment) -> list[Line]:
+    """Where the table is on, the lines an admin agreed to for a part that no line covers now."""
+    now = {(line.type, parts.key(line.part)) for line in table(dep) if decidable(line)}
+    return [line for line in agreed(dep) or () if (line.type, parts.key(line.part)) not in now]
+
+
+def _switch(dep: Deployment, signer: dict, lines: list[Line] | None, intent: list[str] | None) -> Path:
+    """Write what the admin agreed to (None: off) and journal it as theirs."""
+    from catalyst import journal, permissions
+
+    verb = "off" if lines is None else "on"
+    if not permissions.is_admin(signer):
+        who = signer.get("name") or signer.get("git_username") or "the signer"
+        raise MergeTableError(f"{who} may not turn the merge table {verb}: an admin does")
+    data, path = _data(dep), dep.root / MERGE
+    existed = path.is_file()
+    data.pop(AGREED, None)
+    if lines is not None:
+        data[AGREED] = [
+            {"type": x.type, "part": x.part, "decides": list(x.decides), "writes": list(x.writes), "how": x.how}
+            for x in lines
+        ]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    actor = str(signer.get("git_username") or signer.get("name"))
+    said = f"{actor} agreed to {len(lines)} line(s) of the merge table" if lines is not None else "no role decides"
+    journal.append(
+        dep,
+        journal.AppendRequest(
+            command=f"catalyst merge {verb}",
+            action="update" if existed else "create",
+            artifact="merge table",
+            targets=[],
+            intent=[f"The merge table is {verb}: {said}", *(intent or [])],
+            files=[str(path)],
+            actor=actor,
+            tier="chore",
+        ),
+    )
+    return path
+
+
+def turn_on(dep: Deployment, signer: dict, intent: list[str] | None = None) -> list[Line]:
+    """An admin agrees to the table as it is now: its lines decide from here on. Returns them."""
+    if found := problems(dep):
+        raise MergeTableError("the merge table has errors: " + "; ".join(found))
+    lines = [line for line in table(dep) if decidable(line)]
+    _switch(dep, signer, lines, intent)
+    return lines
+
+
+def turn_off(dep: Deployment, signer: dict, intent: list[str] | None = None) -> None:
+    """An admin turns the table off: its lines stay declared and decide nothing."""
+    _switch(dep, signer, None, intent)
+
+
 def line_for(lines: list[Line], prefix: str, part: str) -> Line:
     """The line of `lines` that covers `part` of an entity of type `prefix` (or of a rule, a domain, `IAM`)."""
     own = [line for line in lines if line.type == prefix]
@@ -287,9 +401,43 @@ def line_for(lines: list[Line], prefix: str, part: str) -> Line:
     return next((line for line in own if parts.key(line.part) == parts.key(part)), rest)
 
 
+@dataclass(frozen=True)
+class Ruling:
+    """What the lines in force say of someone's change to one entity, part by part. Each part it touches is in one of
+    the four."""
+
+    decided: dict[str, tuple[str, ...]]  # they decide it: the roles they do it with
+    written: dict[str, tuple[str, ...]]  # they may write it: the roles that decide it
+    barred: dict[str, tuple[str, ...]]  # it is others': the roles that decide it
+    free: tuple[str, ...]  # no line in force covers it: the rules it had before the table
+
+    def covered(self) -> dict[str, tuple[str, ...]]:
+        """The parts a line in force covers, each with the roles that decide it."""
+        return {**self.decided, **self.written, **self.barred}
+
+    def roles(self) -> list[str]:
+        """The roles they decide with."""
+        return sorted({r for roles in self.decided.values() for r in roles})
+
+
+def rule_on(lines: list[Line], held: Collection[str], prefix: str, touched: list[str]) -> Ruling:
+    """What `lines` (those in force) say when someone who holds the roles `held` changes the parts `touched` of an
+    entity of type `prefix`."""
+    decided, written, barred, free = {}, {}, {}, []
+    for part in touched:
+        line = line_for(lines, prefix, part)
+        if line not in lines:
+            free.append(part)
+        elif mine := tuple(r for r in line.decides if r in held):
+            decided[part] = mine
+        else:
+            (written if set(line.writes) & set(held) else barred)[part] = line.decides
+    return Ruling(decided, written, barred, tuple(free))
+
+
 def cannot_edit(dep: Deployment, lines: list[Line]) -> list[str]:
-    """The roles `lines` name that let nobody run `catalyst edit` by themselves: a line grants no command, so a
-    person with one of them needs another role that does."""
+    """The roles `lines` name that let nobody run `catalyst edit` by themselves: they change only the parts a
+    line in force gives them (REQ-000149)."""
     known = known_roles(dep)
     named = dict.fromkeys(r for line in lines for r in (*line.decides, *line.writes))
     return [r for r in named if r in known and not EDITS & set(known[r].get("actions") or [])]
@@ -308,8 +456,18 @@ def show(dep: Deployment, prefix: str | None = None) -> dict:
         lines = [line for line in lines if line.type not in undeclared]
     else:
         undeclared = []
+    on = {line.terms() for line in in_force(dep)}
     return {
-        "lines": [{**asdict(line), "decides": list(line.decides), "writes": list(line.writes)} for line in lines],
+        "on": agreed(dep) is not None,
+        "lines": [
+            {
+                **asdict(line),
+                "decides": list(line.decides),
+                "writes": list(line.writes),
+                "in_force": decidable(line) and line.terms() in on,
+            }
+            for line in lines
+        ],
         "undeclared": undeclared,
         "cannot_edit": cannot_edit(dep, lines),
         "problems": problems(dep),

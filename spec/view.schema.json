@@ -178,6 +178,11 @@
           ],
           "additionalProperties": false,
           "properties": {
+            "decided_by": {
+              "type": "object",
+              "additionalProperties": { "type": "array", "items": { "type": "string" } },
+              "description": "The ids of the roles that decide each part it changes, where the merge table in force covers it (REQ-000149)."
+            },
             "entity": {
               "type": "string"
             },

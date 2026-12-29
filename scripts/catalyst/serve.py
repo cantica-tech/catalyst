@@ -71,8 +71,14 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from catalyst import merge_record, shared_merge
+from catalyst import by_hand, merge_record, shared_merge
+
+if TYPE_CHECKING:
+    from catalyst.corpus import Corpus
+    from catalyst.deployment import Deployment
+    from catalyst.merge_table import Ruling
 
 API = "/v1"
 WC = ".criterion/"
@@ -86,6 +92,8 @@ MAX_BODY = 512 * 1024 * 1024
 ID_FIELD = re.compile(r"^\| \*\*ID\*\* \| `([^`]+)` \|", re.M)
 STATUS_FIELD = re.compile(r"^\| \*\*Status\*\* \| ([^|]+?) \|", re.M)
 TRIGGER_FIELD = re.compile(r"^\| \*\*Trigger\*\* \| ([^|]+?) \|", re.M)
+RECON_INDEX = "reconciliations/reconciliations.md"
+RECON_CASE = re.compile(r"reconciliations/RECON-[^/]+\.md$")
 SIGNER_FIELD = re.compile(r"^\| \*\*Signed-off-by\*\* \| ([^|]+?) \|", re.M)
 
 SCHEMA = """
@@ -230,6 +238,50 @@ def entry_shas(entry: dict) -> list[tuple[str, str]]:
                 if f.get(key):
                     out.append((str(f["path"])[len(WC) :], str(f[key])))
     return out
+
+
+def _or_none(content: Callable[[str | None], bytes | None], sha: str) -> bytes | None:
+    """A blob the server or the push holds, else None."""
+    try:
+        return content(sha)
+    except ServeError:
+        return None
+
+
+@dataclass
+class _Table:
+    """The merge table in force, for the signer of a push who is no admin."""
+
+    dep: Deployment
+    corpus: Corpus
+    held: set[str]
+    fetch: Callable[[str], bytes | None]
+
+    def by_right(self, entry: dict) -> bool:
+        """Whether their roles give them the change `entry` records, so that it needs no command's grant."""
+        if not entry.get("decided_as"):
+            return False
+        case = self.corpus.artifacts.get(str(entry.get("artifact")))
+        if case and case[0].prefix == "RECON":
+            said = self.case(case[0].file.read_bytes())
+            return said is not None and bool(said.decided) and not (said.written or said.barred or said.free)
+        return by_hand.by_right(self.dep, self.held, entry, self.fetch)
+
+    def case(self, text: bytes | None) -> Ruling | None:
+        """What the table says of the proposal a case holds; None for another case, or one it cannot read."""
+        from catalyst import proposals
+
+        case = by_hand.text_of(text or b"")
+        value = lambda name: proposals._field_of(case, name)  # noqa: E731
+        if value("Trigger") != proposals.TRIGGER:
+            return None
+        base, offered = (proposals._blob_in(value(n)) for n in ("Baseline", "Proposed"))
+        texts = [self.fetch(sha) if sha else None for sha in (base, offered)]
+        if texts[0] is None or texts[1] is None:
+            return None
+        found = self.corpus.artifacts.get(value("Entity"))
+        was, now = (by_hand.text_of(t or b"") for t in texts)
+        return proposals.rule_on_texts(self.dep, self.held, found[0].prefix if found else None, was, [now])
 
 
 # --- the server -------------------------------------------------------------
@@ -1006,8 +1058,11 @@ class Server(Reads):
                 journaled.add((path, sha))
                 if cli:
                     content(sha)  # every version a new entry names stays verifiable
+        from catalyst import edit
+
+        table = None if importing else self._check_table(user, rows, entries, content)
         if isinstance(userid, dict) and not importing:  # the provider vouches for this signer's grants now
-            self._check_grants(user, entries)
+            self._check_grants(user, [e for e in entries if table is None or not table.by_right(e)])
             self._check_roles(user, entries)
         for p, before, after in rows:
             if not is_journal(p) and before is not None and (p, after) not in journaled:
@@ -1016,17 +1071,27 @@ class Server(Reads):
         # the reconciliation level is catalyst-users' grant (fw-IDENTITY-000008); a `cst_` token's signer has none
         level = LEVELS.get(str(user.get("reconciliation") or "none"), 0)
         deleted = {p for p, _, after in rows if after is None}
+        cases = {p for p, _, _ in rows if RECON_CASE.match(p)}
         for p, before, after in rows:
             if not p.endswith(".md"):
                 continue
+            if table is not None and cases and p == RECON_INDEX:
+                continue  # regenerated from the cases, each judged on its own
             new = content(after)
             if p.startswith("reconciliations/") and "/templates/" not in p:
-                if level < LEVELS["propose"]:
+                said = table.case(content(before) or new) if table is not None else None
+                by_role = said is not None and bool(said.decided) and not said.free
+                own = said is not None and edit._same_user(user, field_of(SIGNER_FIELD, content(before) or new) or "")
+                if level < LEVELS["propose"] and not own and not by_role:
                     raise ServeError(403, f"{p}: {user.get('name')} has no reconciliation rights")
                 old_status, new_status = field_of(STATUS_FIELD, content(before)), field_of(STATUS_FIELD, new)
                 decided = new_status is not None and (new_status.startswith("Resolved-") or new_status == "Closed")
                 withdrawn = new_status == "Closed" and _own_open_proposal(user, content(before))
-                if decided and new_status != old_status and level < LEVELS["full"] and not withdrawn:
+                if said is not None and decided and new_status != old_status and not withdrawn:
+                    others = {**said.written, **said.barred}
+                    if others:
+                        raise ServeError(403, f"{p}: {user.get('name')} may not decide it: {edit.deciders(others)}")
+                if decided and new_status != old_status and level < LEVELS["full"] and not withdrawn and not by_role:
                     raise ServeError(403, f"{p}: deciding a case needs a `full` reconciliation role")
             art = field_of(ID_FIELD, new)
             if art:
@@ -1064,6 +1129,45 @@ class Server(Reads):
             why = permissions.entry_refusal(dep, user, entry)
             if why:
                 raise ServeError(403, f"{entry.get('artifact') or 'an entry'}: {why}")
+
+    def _check_table(
+        self, user: dict, rows: list[tuple], entries: list[dict], content: Callable[[str | None], bytes | None]
+    ) -> _Table | None:
+        """Refuse a push of what the merge table in force, as this server holds it, gives to others (FR-000640): the
+        client offers to make it a proposal, and a server cannot ask. None where the table is off, or for an admin. A
+        `cst_` token proves no role, so its signer holds none here."""
+        from catalyst import merge_table, permissions, provider
+
+        try:
+            _, dep, corpus = self.loaded()
+        except ServeError:
+            return None  # no criterion here yet
+        if permissions.is_admin(user):
+            return None
+
+        def text(sha: str | None) -> str | None:
+            data = content(sha)
+            return None if data is None else by_hand.text_of(data)
+
+        versions = {p: (text(b), text(a)) for p, b, a in rows if p.endswith(".md") or p == by_hand.TABLE}
+        fetch = lambda sha: _or_none(content, sha)  # noqa: E731
+        try:
+            found = by_hand.look(
+                dep, user, versions, lambda path: versions.get(path, (None, None))[0], (self.criterion, entries, fetch)
+            )
+        except by_hand.RefusedError as exc:
+            raise ServeError(403, str(exc)) from None
+        if waiting := [f for f in found if f.waits_for]:
+            raise ServeError(
+                403,
+                f"others decide {'; '.join(f'{f.entity} ({f.waiting()})' for f in waiting)}: `catalyst share push "
+                "--propose` makes it a proposal for them and publishes the rest",
+            )
+        return (
+            _Table(dep, corpus, provider.held_role_ids(user, self.criterion), fetch)
+            if merge_table.in_force(dep)
+            else None
+        )
 
     def _check_roles(self, user: dict, entries: list[dict]) -> None:
         """Refuse a push holding an entry that records a role its signer does not hold (REQ-000145): `role_ids`, and
@@ -1877,6 +1981,7 @@ class ServeShare:
     dep: object
     driver: str = "serve"
     cases: list[str] = field(default_factory=list)  # the `RECON-` cases its pulls opened for what the person disputes
+    proposed: list[str] = field(default_factory=list)  # the proposals its pushes made of what others decide
 
     @property
     def root(self) -> Path:
@@ -1952,6 +2057,25 @@ class ServeShare:
         seq = self.base()["seq"]
         return f"batch {seq}" if seq else None
 
+    def by_hand(self, signer: dict) -> list[by_hand.Finding]:
+        """What `signer` would publish, by the merge table in force (`by_hand`): from what the server gave last."""
+        from catalyst.store import ShareError
+
+        def looked(path: str) -> bool:
+            return path.endswith(".md") or path == by_hand.TABLE
+
+        rows = [(c["path"], c["before"], c["after"]) for c in self.changes() if looked(c["path"])]
+        before = read_blobs(self.root, sorted({b for _, b, _ in rows if b}))
+        versions = {
+            p: (by_hand.text_of(before[b]) if b in before else None, by_hand.read_text(self.root / p) if a else None)
+            for p, b, a in rows
+            if not b or b in before
+        }
+        try:
+            return by_hand.look(self.dep, signer, versions, lambda path: versions.get(path, (None, None))[0])  # type: ignore[arg-type]
+        except by_hand.RefusedError as exc:
+            raise ShareError(str(exc)) from None
+
     def preview(self, fetch: bool = True) -> ServePreview:
         return ServePreview(self.url, self.changes())
 
@@ -1964,9 +2088,20 @@ class ServeShare:
         _again: int | None = 3,
     ) -> dict:
         """Publish every change as one batch. When files moved on the server, what was published there is pulled,
-        merged with it as `pull` does (`answers` are the person's), and the push tried again, up to `_again` times."""
+        merged with it as `pull` does (`answers` are the person's), and the push tried again, up to `_again` times.
+        First, what others decide of the changes becomes proposals, once `answers` say so (`by_hand`)."""
         from catalyst.store import ShareError, UnansweredError
 
+        try:
+            self.proposed += by_hand.settle(
+                self.dep,  # type: ignore[arg-type]
+                signer,
+                self.by_hand(signer),
+                answers or {},
+                "catalyst share push",
+            )
+        except by_hand.RefusedError as exc:
+            raise ShareError(str(exc)) from None
         changes = self.changes()
         if not changes:
             return {"branch": None, "commits": 0, "pull_request": None, "regenerated": [], "seq": self.base()["seq"]}
@@ -2027,7 +2162,7 @@ class ServeShare:
             base["seq"] = res["seq"]  # nothing of anyone else's in between
         self._save(base)
         done = {"branch": None, "commits": res["files"], "pull_request": None, "regenerated": [], "seq": res["seq"]}
-        return {**done, "cases": self.cases, "together": res.get("together") or []}
+        return {**done, "cases": self.cases, "together": res.get("together") or [], "proposed": self.proposed}
 
     def pull(self, signer: Callable[[], dict] | None = None, answers: Mapping[str, str] | None = None) -> str:
         """Bring what the server holds. An entity or a rule document changed on both sides is merged part by part

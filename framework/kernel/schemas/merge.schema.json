@@ -60,6 +60,47 @@
           }
         }
       }
+    },
+    "in_force": {
+      "type": "array",
+      "description": "The lines an admin agreed to, as they were then: written by `catalyst merge on`, removed by `merge off`, never by hand. Absent: the table is off.",
+      "items": {
+        "type": "object",
+        "required": [
+          "type",
+          "part",
+          "decides",
+          "writes",
+          "how"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "part": {
+            "type": "string"
+          },
+          "decides": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "writes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "how": {
+            "enum": [
+              "one",
+              "list"
+            ]
+          }
+        }
+      }
     }
   }
 }

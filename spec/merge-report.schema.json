@@ -7,6 +7,7 @@
   "additionalProperties": false,
   "required": [
     "since",
+    "on",
     "meetings",
     "files",
     "counts",
@@ -18,6 +19,10 @@
         "string",
         "null"
       ]
+    },
+    "on": {
+      "type": "boolean",
+      "description": "Whether an admin turned the table on (`catalyst merge on`): the roles it names then decide who changes a part, and a merge is still a person's to settle (REQ-000149)."
     },
     "meetings": {
       "type": "array",

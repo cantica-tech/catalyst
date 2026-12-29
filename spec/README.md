@@ -28,6 +28,8 @@ against its schema, with the checker in `tests/schema_check.py`.
 | `landing-show.schema.json` | `catalyst landing show --json` | — |
 | `merge-report.schema.json` | `catalyst merge report --json` | — |
 | `merge-table.schema.json` | `catalyst merge table --json` | — |
+| `merge-switch.schema.json` | `catalyst merge on --json` | — |
+| `merge-switch.schema.json` | `catalyst merge off --json` | — |
 | `try.schema.json` | `catalyst try <verb …> --json` | — (the host runs it, design 27) |
 | `gate.schema.json` | `catalyst gate [<range>] --json` | — (CI runs it as a required check) |
 | `gate-rules.schema.json` | `catalyst gate --rules --json` | — |

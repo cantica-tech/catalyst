@@ -413,6 +413,7 @@ def build(dep: Deployment, since: str | None = None) -> dict:
     counts = Counter(p["result"] for m in meetings for f in m["files"] for p in f["parts"])
     return {
         "since": since,
+        "on": merge_table.agreed(dep) is not None,
         "meetings": meetings,
         "files": sum(len(m["files"]) for m in meetings),
         "counts": {k: counts[k] for k in (LANDS, PROPOSAL, SAME, BOTH, ROLE, TIE, PROPOSALS, WORKFLOW, UNKNOWN)},
@@ -535,5 +536,12 @@ def render(report: dict) -> str:
         out += _listed("No line covers (an admin decides):", rows)
     if report["other_files"]:
         out.append(f"\n{report['other_files']} other file(s) met that the table does not cover (indexes, templates).")
-    out.append("\nThe table settles no merge yet: this is what it would have decided.")
+    out.append(
+        "\nThe table settles no merge: this is what it would have decided. "
+        + (
+            "It is on: who decides a part changes it, and anyone else's change to it waits as a proposal."
+            if report["on"]
+            else "It is off: `catalyst merge on` lets it say who changes a part."
+        )
+    )
     return "\n".join(out) + "\n"

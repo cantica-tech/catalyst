@@ -23,7 +23,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from catalyst import lock, shared_merge
+from catalyst import by_hand, lock, shared_merge
 from catalyst.deployment import Deployment
 
 if TYPE_CHECKING:
@@ -133,6 +133,8 @@ class Share(Protocol):
     def head(self) -> str | None: ...
     def preview(self, fetch: bool = True) -> Preview | ServePreview: ...  # what push would publish
     # who signs what the pull merges, and the person's answers for the parts both sides changed
+    def by_hand(self, signer: dict) -> list[by_hand.Finding]: ...  # what it is, by the merge table in force
+
     def pull(self, signer: Callable[[], dict] | None = None, answers: Mapping[str, str] | None = None) -> str: ...
     def push(
         self, signer: dict, message: str, open_pr: bool = True, answers: Mapping[str, str] | None = None
@@ -157,6 +159,9 @@ class LocalShare:
 
     def head(self) -> str | None:
         return None
+
+    def by_hand(self, signer: dict) -> list[by_hand.Finding]:
+        return []
 
     def preview(self, fetch: bool = True) -> Preview:
         raise ShareError(NOT_SHARED)
@@ -206,6 +211,15 @@ class GitShare:
         )
         return res.stdout.strip() or None
 
+    def by_hand(self, signer: dict) -> list[by_hand.Finding]:
+        """What `signer` would publish, by the merge table in force (`by_hand`)."""
+        from catalyst import criterion as cr
+
+        try:
+            return cr.changes_by_hand(self.dep, signer)
+        except by_hand.RefusedError as exc:
+            raise ShareError(str(exc)) from None
+
     def preview(self, fetch: bool = True) -> Preview:
         from catalyst import criterion as cr
 
@@ -238,6 +252,7 @@ class GitShare:
             "regenerated": res.regenerated,
             "cases": res.cases,
             "together": res.together,
+            "proposed": res.proposed,
         }
 
 

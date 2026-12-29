@@ -2,16 +2,21 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cantica-tech/catalyst/spec/merge-table.schema.json",
   "title": "catalyst merge table",
-  "description": "The merge table in force (ADR-000053, REQ-000145): who decides and who may write each part of an entity, and where each line is from. It settles no merge yet.",
+  "description": "The merge table (ADR-000053, REQ-000145, REQ-000149): who decides and who may write each part of an entity, where each line is from, and whether an admin turned it on.",
   "type": "object",
   "additionalProperties": false,
   "required": [
+    "on",
     "lines",
     "undeclared",
     "cannot_edit",
     "problems"
   ],
   "properties": {
+    "on": {
+      "type": "boolean",
+      "description": "Whether an admin turned the table on (`catalyst merge on`)."
+    },
     "lines": {
       "type": "array",
       "items": {
@@ -23,7 +28,8 @@
           "decides",
           "writes",
           "how",
-          "source"
+          "source",
+          "in_force"
         ],
         "properties": {
           "type": {
@@ -57,6 +63,10 @@
           "source": {
             "type": "string",
             "description": "`kernel`, `module <id>` or `IAM/merge.json`."
+          },
+          "in_force": {
+            "type": "boolean",
+            "description": "Whether the line decides: an admin agreed to it as it is now. Never for `IAM`, a workflow's `Status`, or a rest no line was declared for."
           }
         }
       }

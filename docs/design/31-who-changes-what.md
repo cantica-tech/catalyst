@@ -62,6 +62,15 @@ A person creates an entity of a type when **both** hold:
 - **Linked**: the change becomes a **proposal** (design `26`) that the governing workflow takes through its states;
   it is applied, journaled, only at the workflow's final move. A change of a linked entity never lands directly.
 
+**Amended 2026-12-29** (REQ-000149, ADR-000053 phase 3a, decided by the owner on 2026-12-27): where an admin of the
+criterion turned the **merge table** on (`catalyst merge on`), the roles it names come first, on the parts it covers.
+
+- A role that **decides** a part changes it directly, linked or not, on anyone's entity.
+- A role that **writes** a part proposes a change to it, on anyone's entity.
+- The proposal is decided by whoever decides every part it changes, or by an admin.
+- A part no line covers, and every criterion whose table is off, stays as above.
+- What was changed by hand is checked against the table when it is published.
+
 ### 4.3 Which workflow governs a change
 
 Three levels, the most specific first:

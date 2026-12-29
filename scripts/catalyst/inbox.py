@@ -26,6 +26,8 @@ and the analyses only.
 
 from __future__ import annotations
 
+from typing import Any
+
 from catalyst import analysis, gates, proposals, unrecorded
 from catalyst.corpus import Corpus
 from catalyst.deployment import Deployment
@@ -51,9 +53,13 @@ def _item(kind: str, item_id: str, title: str, evidence: dict, settle: list[str]
     return {"kind": kind, "id": item_id, "title": title, "evidence": evidence, "settle": settle}
 
 
-def inbox(dep: Deployment, corpus: Corpus, grants: list[str] | None = None) -> dict:
+def inbox(
+    dep: Deployment, corpus: Corpus, grants: list[str] | None = None, reader: dict[str, Any] | None = None
+) -> dict:
     """`{items, counts}`: every item waiting, by kind in `KINDS` order. With `grants` (the reader's, when known), the
-    commit-warnings and commit-breaks are listed only for a holder of the rule grant (fw-STRUCTURE-000036)."""
+    commit-warnings and commit-breaks are listed only for a holder of the rule grant (fw-STRUCTURE-000036).
+    With `reader` (their role ids, `held`, and `names`), a proposal says whether it is theirs to decide (`yours`), and
+    those that are come first."""
     from catalyst import signals
     from catalyst.check import unrecorded_changes
 
@@ -82,6 +88,11 @@ def inbox(dep: Deployment, corpus: Corpus, grants: list[str] | None = None) -> d
         if proposals.is_proposal(art):
             p = proposals.info(dep, corpus, art)
             evidence.update({k: p[k] for k in ("path", "base", "proposed", "author")})
+            if decided := proposals.decided_by(dep, corpus, art):
+                evidence["decided_by"] = decided
+                if reader is not None:
+                    said = proposals.ruling(dep, corpus, art, reader["held"])
+                    evidence["yours"] = said.decided == said.covered() and p["author"] not in reader["names"]
             settle = [
                 f"catalyst reconcile {art.id} accept",
                 f"catalyst reconcile {art.id} accept-with-edits --from <file>",
@@ -150,8 +161,14 @@ def inbox(dep: Deployment, corpus: Corpus, grants: list[str] | None = None) -> d
         items.append(
             _item(KINDS[10], behind["branch"], title, behind, ["catalyst share pull", "catalyst open --fetch"])
         )
+    items.sort(key=lambda i: (KINDS.index(i["kind"]), not i["evidence"].get("yours")))
     counts = {kind: sum(1 for i in items if i["kind"] == kind) for kind in KINDS}
     return {"items": items, "counts": counts}
+
+
+def _roles(decided_by: dict[str, list[str]]) -> list[str]:
+    """Every role named, once."""
+    return list(dict.fromkeys(r for roles in decided_by.values() for r in roles))
 
 
 def render(found: dict) -> str:
@@ -182,6 +199,9 @@ def render(found: dict) -> str:
                 ev.get("entity") or ev.get("author") or ev.get("gate") or ev.get("escalate_to") or ev.get("owner") or ""
             )
             lines.append(f"  {i['id']}  {i['title']}" + (f"  ({about})" if about else ""))
+            if ev.get("decided_by"):
+                who = "yours to decide" if ev.get("yours") else "decided by " + ", ".join(_roles(ev["decided_by"]))
+                lines.append(f"      {who}: {', '.join(ev['decided_by'])}")
             lines.append(f"      {'  |  '.join(i['settle'])}")
     total = len(found["items"])
     return "\n".join(lines) + f"\n{total} item{'' if total == 1 else 's'} waiting\n"

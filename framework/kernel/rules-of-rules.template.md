@@ -181,13 +181,16 @@ The agent may propose; only a human decides, with `catalyst reconcile <id>
 accept|accept-with-edits|reject|propose|close`, which enforces the
 signer's reconciliation level, the highest `reconcile:<level>` grant
 catalyst-users gives them: `full` decides, `propose` only proposes, `none`
-neither. Each round is a new row
+neither. Where an admin turned the merge table on (`catalyst merge on`),
+a proposal is decided by whoever decides every part it changes, whatever
+their level, or by an admin; a `full` level alone does not decide such a
+part. Each round is a new row
 in the case's `## Revisions`; applying an accepted version to the entity is
 ordinary, journaled work; a closed case is final (`definitions/
 reconciliation`). A change offered for review before it lands is a case
 too, a proposal (`catalyst propose <ID> --from <file>`): it keeps the
 proposed content beside the case, and `accept` writes it to the entity,
-refused when the entity has changed since and for the proposal's own
+refused when a part it changes has changed since and for the proposal's own
 author, who may withdraw it while it is open (`CLI.md`).
 
 ## 17. `rr-META-017` — retired

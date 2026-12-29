@@ -347,3 +347,13 @@ def test_a_real_conflict_is_reported_then_settled(world, monkeypatch):  # noqa: 
     (met,) = merge_report.build(load(bob))["meetings"]
     (part,) = met["files"][0]["parts"]
     assert met["settled"] and (part["now"], part["differs"]) == ("incoming", True)
+
+
+def test_the_report_says_whether_the_table_decides_who_changes_a_part(project, monkeypatch):
+    """On or off, it settles no merge (REQ-000149)."""
+    off = merge_report.build(load(project))
+    assert off["on"] is False and "settles no merge" in (told := merge_report.render(off)) and "It is off" in told
+    monkeypatch.setattr(merge_report.merge_table, "agreed", lambda dep: [])
+    on = merge_report.build(load(project))
+    assert on["on"] is True and "It is on" in merge_report.render(on)
+    assert schema_check.problems(on, schema_check.load("merge-report")) == []

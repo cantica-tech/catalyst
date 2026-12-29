@@ -6,6 +6,37 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.142.0 — 2026-12-29
+
+- Added: `catalyst merge on` and `merge off`. The merge table decides nothing until an admin of the criterion agrees to
+  it. What they agreed to is kept line by line, so a line that a module's new version changes waits for a new yes, and
+  `check` says so. `merge table` says whether the table is on (`on`, `in_force` with `--json`) (REQ-000149, FR-000637,
+  STEP-000242).
+- Changed: where the merge table is on, `edit`, `link`, `unlink`, `rename` and `restore` ask it. A role that decides a
+  part changes it, and one that writes it proposes, both without the `/create` grant and on that part only. Anyone
+  else's change to it is a proposal on an entity of theirs, and refused on another's. The journal records the role used
+  (`decided_as`). Where the table is off, nothing changes (REQ-000149, FR-000638,
+  STEP-000243).
+- Changed: where the merge table is on, a proposal is decided by whoever decides every part it changes, whatever their
+  reconciliation level, or by an admin; a `full` level alone no longer decides such a part. `inbox`, `view` and
+  `propose` name who decides (`decided_by`), and the inbox lists first what is yours to decide (REQ-000149, FR-000639,
+  STEP-000244).
+- Changed: `catalyst merge report` says whether the table is on (`on` with `--json`). The kernel's documents say who
+  decides a proposal where it is on, and that a proposal is refused only when a part it changes has moved (REQ-000149,
+  STEP-000247).
+- Fixed: two people who each proposed a change to one entity before either's was published got the same file name for
+  their cases, and the second push stopped. A case's file name now ends with its author's `userid`; existing cases keep
+  theirs (BUG-000112).
+- Fixed: `spec/journal-entry.schema.json` describes `proposal` and `proposed_by`, which accepting a proposal records.
+- Added: where the merge table is on, `criterion push` and `share push` look at what was changed by hand. A part others
+  decide is asked about before anything is published (exit `3`); with `--propose` it becomes a proposal for them and the
+  rest is published (`proposed` with `--json`). The preview names what a role of yours decides. A server refuses what a
+  client did not settle, and takes what a role decides without a command's grant or a reconciliation level
+  (REQ-000149, FR-000640, STEP-000245).
+- Fixed: accepting a proposal that changes the `Filename` or a reference left the file under its old name and what it
+  cites without its back-reference. Both now follow, as with `rename`, `link` and `unlink` (REQ-000149, FR-000638,
+  STEP-000243).
+
 ## 0.141.0 — 2026-12-27
 
 - **Breaking:** the flat `catalyst.toml` (`project_name = "…"`, no section) is no longer read (REQ-000147, STEP-000237,

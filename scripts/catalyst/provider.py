@@ -415,6 +415,7 @@ def write_snapshot(doc: dict[str, Any], user: dict[str, Any]) -> Path:
         "name": user.get("name"),
         "groups": list(user.get("groups") or []),
         "roles": list(user.get("roles") or []),
+        "role_ids": list(user.get("provider_roles") or []),
         "grants": list(user.get("grants") or []),
         "reconciliation": user.get("reconciliation") or "none",
         "administers": list(user.get("administers") or []),

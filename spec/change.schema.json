@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cantica-tech/catalyst/spec/change.schema.json",
-  "title": "catalyst new, edit, rename, restore, status set, link",
-  "description": "What a writing verb prints with `--json`: the entity it changed, its file, and every file it touched (back-references and indexes included), each journaled (catalyst >= 0.97.0 describes it). `catalyst edit` of a linked entity by someone other than an admin prints the proposal it opened instead of a file (catalyst >= 0.114.0).",
+  "title": "catalyst new, edit, rename, restore, status set, link, unlink",
+  "description": "What a writing verb prints with `--json`: the entity it changed, its file, and every file it touched (back-references and indexes included), each journaled (catalyst >= 0.97.0 describes it). `catalyst edit` of a linked entity by someone other than an admin prints the proposal it opened instead of a file (catalyst >= 0.114.0); so does a change to a part that the merge table in force gives to others (catalyst >= 0.142.0).",
   "type": "object",
   "required": [
     "id",
@@ -16,7 +16,7 @@
     },
     "file": {
       "type": "string",
-      "description": "Its file (absent when an edit was opened as a proposal)."
+      "description": "Its file (absent when the change was opened as a proposal)."
     },
     "touched": {
       "type": "array",
@@ -27,7 +27,17 @@
     },
     "proposal": {
       "type": "string",
-      "description": "The reconciliation case an edit was opened as, waiting for an admin's decision (`catalyst edit`, design 31)."
+      "description": "The reconciliation case the change was opened as, waiting for its decision: a contributor's edit of a linked entity (`catalyst edit`, design 31), or a change to a part that the merge table in force gives to others (`edit`, `link`, `unlink`, `rename`, `restore`; REQ-000149)."
+    },
+    "decided_as": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "The ids of the signer's roles that decide the parts changed, where the merge table in force let the change be made (REQ-000149)."
+    },
+    "waits_for": {
+      "type": "object",
+      "additionalProperties": { "type": "array", "items": { "type": "string" } },
+      "description": "On a proposal: each part the merge table in force gives to others, with the ids of the roles that decide it (REQ-000149)."
     }
   }
 }

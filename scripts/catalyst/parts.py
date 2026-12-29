@@ -55,6 +55,22 @@ def key(name: str) -> str:
     return name
 
 
+def changed(before: str, after: str) -> list[str]:
+    """The named parts of an entity's file that differ between two versions of it: changed, added or removed; the
+    whole file (`file`) when either cannot be split, or when only the text between two parts differs."""
+    old, new = entity(before), entity(after)
+    if WHOLE in {p.name for p in (*old, *new)}:
+        return [WHOLE] if before != after else []
+
+    def split(found: list[Part]) -> tuple[dict[str, Part], list[str]]:
+        between = [p for p in found if p.name == BEFORE or p.name.startswith(AFTER)]
+        return {key(p.name): p for p in found if p not in between}, [p.text for p in between]
+
+    (was, around), (now, beside) = split(old), split(new)
+    names = [p.name for k, p in {**was, **now}.items() if k not in was or k not in now or was[k].text != now[k].text]
+    return names if around == beside else [*names, WHOLE]
+
+
 def _lines(text: str) -> list[tuple[str, str, bool]]:
     """(the line as it is, the line without its ending, whether it is inside a code fence) for each line. Only a
     line feed ends a line: `str.splitlines` also breaks at characters a table cell may hold."""

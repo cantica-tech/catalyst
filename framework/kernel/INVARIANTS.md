@@ -280,7 +280,9 @@ to the active module keeps a one-line placeholder here
   level (`full|propose|none`: the highest `reconcile:<level>` grant
   catalyst-users gives them), on top of `rr-META-011`'s command grants:
   `propose` may only move a case to `Under Review`, `none` is refused
-  outright, and only `full` can reach a `Resolved-*` status — see
+  outright, and only `full` can reach a `Resolved-*` status, except that
+  where the merge table is on, whoever decides every part a proposal changes
+  decides it — see
   `Rules-of-Rules.md` §16. May optionally name a `Workflow` field (a
   `WORKFLOW-NNNNNN`, INV-24) to guide its resolution — read before
   choosing a verb, when present.
