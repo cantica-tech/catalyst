@@ -52,6 +52,15 @@ def proposed_path(dep: Deployment, case_id: str) -> Path:
     return folder / f"{case_id}{SUFFIX}"
 
 
+def case_file(case_id: str, title: str) -> str:
+    """A case's file name. It ends with its signer's `userid`: the title is catalyst's, and two people who each propose
+    a change to one entity before either's lands take the same number."""
+    from catalyst.edit import slug
+
+    _, number, userid = case_id.split("-", 2)
+    return f"{RECONCILIATION}-{number}-{slug(title)}-{userid.lower()}.md"
+
+
 def _blob_in(value: str | None) -> str | None:
     m = BLOB.search(value or "")
     return m.group(0) if m else None
@@ -216,7 +225,6 @@ def new_case(
 ) -> tuple[str, dict[str, str]]:
     """An open case signed by `signer`: its ID and the files to write (the case, its index), nothing written here."""
     from catalyst import indexes
-    from catalyst.edit import slug
     from catalyst.ids import next_entity_id
 
     etd = dep.etds[RECONCILIATION]
@@ -225,7 +233,7 @@ def new_case(
         raise ProposalError("this deployment has no reconciliations folder")
     cases = corpus.by_prefix.get(RECONCILIATION, [])
     case_id = next_entity_id(dep, corpus, RECONCILIATION, signer)
-    path = folder / f"{RECONCILIATION}-{case_id.split('-')[1]}-{slug(title)}.md"
+    path = folder / case_file(case_id, title)
     fields = {**fields, "Signed-off-by": str(signer.get("name"))}
     text = case_text(dep, case_id, title, path.name, fields, why, row)
     index = folder / f"{folder.name}.md"
@@ -251,7 +259,7 @@ def propose(
     `standing`: the merge table gives the signer the right to propose this
     change, whatever their reconciliation level (REQ-000149)."""
     from catalyst import views
-    from catalyst.edit import Result, _finish, slug
+    from catalyst.edit import Result, _finish
     from catalyst.ids import next_entity_id
 
     found = views.resolve(corpus, item_id)
@@ -280,11 +288,10 @@ def propose(
     etd = dep.etds[RECONCILIATION]
     case_id = next_entity_id(dep, corpus, RECONCILIATION, signer, reserve=True)
     what = title or f"Proposed change to {found}"
-    name = slug(what)
     folder = dep.folder(etd)
     if folder is None:
         raise ProposalError("this deployment has no reconciliations folder")
-    path = folder / f"{RECONCILIATION}-{case_id.split('-')[1]}-{name}.md"
+    path = folder / case_file(case_id, what)
     proposed = proposed_path(dep, case_id)
     proposed.write_text(content, encoding="utf-8")
     blob = _hash(dep, proposed)

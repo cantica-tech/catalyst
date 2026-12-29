@@ -21,6 +21,9 @@ messages.
   reconciliation level, or by an admin; a `full` level alone no longer decides such a part. `inbox`, `view` and
   `propose` name who decides (`decided_by`), and the inbox lists first what is yours to decide (REQ-000149, FR-000639,
   STEP-000244).
+- Fixed: two people who each proposed a change to one entity before either's was published got the same file name for
+  their cases, and the second push stopped. A case's file name now ends with its author's `userid`; existing cases keep
+  theirs (BUG-000112).
 - Fixed: `spec/journal-entry.schema.json` describes `proposal` and `proposed_by`, which accepting a proposal records.
 - Added: where the merge table is on, `criterion push` and `share push` look at what was changed by hand. A part others
   decide is asked about before anything is published (exit `3`); with `--propose` it becomes a proposal for them and the

@@ -298,3 +298,11 @@ def test_the_propose_level_alone_proposes_revises_and_withdraws(project, tmp_pat
     assert _case(project, found["case"]).get("Status") == "Closed"
     commands = [e["command"] for e in journal_entries(project / ".criterion") if e["artifact"] == found["case"]]
     assert commands == ["catalyst propose"] * 3  # none needs `cmd:reconcile` when a server checks them
+
+
+def test_two_peoples_cases_about_one_entity_have_their_own_files():
+    """Each takes the next number, and the title is catalyst's: only the `userid` tells them apart (BUG-000112)."""
+    from catalyst.proposals import case_file
+
+    dana, devi = (case_file(f"RECON-000001-{who}", "Proposed change to REQ-000004") for who in ("Ab3xR9pQ", "Zz12Yy34"))
+    assert dana == "RECON-000001-proposed-change-to-req-ab3xr9pq.md" and dana != devi
