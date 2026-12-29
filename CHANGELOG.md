@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## 0.142.0 — unreleased
+## 0.142.0 — 2026-12-29
 
 - Added: `catalyst merge on` and `merge off`. The merge table decides nothing until an admin of the criterion agrees to
   it. What they agreed to is kept line by line, so a line that a module's new version changes waits for a new yes, and
