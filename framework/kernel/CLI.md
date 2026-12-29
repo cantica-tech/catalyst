@@ -1752,8 +1752,9 @@ turns it on**, for this criterion.
   (`spec/merge-report.schema.json`). For a part that was asked about, it
   says who kept the shared version or which `RECON-` case holds both
   (`asked`). It ends with what a person decided
-  otherwise, what is left to a person, and the parts no line covers. Nothing
-  is stored: correct the table, and the whole report follows.
+  otherwise, what is left to a person, the parts no line covers, and whether
+  the table is on (`on`). It settles no merge, on or off. Nothing is stored:
+  correct the table, and the whole report follows.
 
 Where the table is on, `edit`, `link`, `unlink`, `rename` (the title) and
 `restore` ask it, part by part, about anyone but an admin:

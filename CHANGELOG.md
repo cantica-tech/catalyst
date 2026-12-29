@@ -21,6 +21,9 @@ messages.
   reconciliation level, or by an admin; a `full` level alone no longer decides such a part. `inbox`, `view` and
   `propose` name who decides (`decided_by`), and the inbox lists first what is yours to decide (REQ-000149, FR-000639,
   STEP-000244).
+- Changed: `catalyst merge report` says whether the table is on (`on` with `--json`). The kernel's documents say who
+  decides a proposal where it is on, and that a proposal is refused only when a part it changes has moved (REQ-000149,
+  STEP-000247).
 - Fixed: two people who each proposed a change to one entity before either's was published got the same file name for
   their cases, and the second push stopped. A case's file name now ends with its author's `userid`; existing cases keep
   theirs (BUG-000112).

@@ -35,6 +35,11 @@ checks apply on top:
   highest `reconcile:<level>` grant catalyst-users gives them. It genuinely
   determines whether this write is allowed at all, not just whether it's
   noted.
+- **The merge table** (opt-in, `catalyst merge on` by an admin): on the
+  parts of an entity a line covers, the roles it names decide instead of
+  the command's grant and the reconciliation level. Who decides a part
+  changes it, who writes it proposes, and anyone else's change waits or is
+  refused (`CLI.md`, "The merge table").
 - **Approval gates** (`rr-META-011`, opt-in) — when a deployment declares
   them in `IAM/gates.json`, `catalyst status set` refuses to move an entity
   into a gated state, and `catalyst check` errors on a gated rule's text,

@@ -413,10 +413,12 @@ that writes such a file.
 ### 6.8 The merge table (`merge`)
 
 Which of the module's roles decides each part of its types, and which may
-write it (ADR-000053). When two people change one part at once, the version
-of a role that decides is to stand against one that only writes. The table is
-declared, checked and shown (`catalyst merge table`); it decides nothing in a
-criterion until its admin turns it on (`catalyst merge on`).
+write it (ADR-000053). The table is declared, checked and shown (`catalyst
+merge table`); it decides nothing in a criterion until its admin turns it on
+(`catalyst merge on`). From then on, who decides a part changes it, who
+writes it proposes, and anyone else's change waits for who decides (`CLI.md`,
+"The merge table"). It settles no merge: two people who both decide a part
+and change it at once are asked.
 
 ```yaml
 merge:
@@ -437,8 +439,9 @@ merge:
   removals apply), the default for a field that holds a list.
 - **`*`** covers every part no other line does; without it, an admin decides
   them.
-- **A line grants no command.** A role that decides a part still needs a
-  grant to change it.
+- **A line gives the right to its part, and to nothing else.** Where the
+  table is on, the roles it names need no `/create` grant to change or
+  propose that part. Off, it grants nothing.
 - A manifest with `merge` needs a kernel that knows it: raise
   `kernel_version`.
 
