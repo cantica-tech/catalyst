@@ -1,5 +1,5 @@
 """The merge table (`catalyst.merge_table`, ADR-000053, REQ-000145): declared by a module, changed by a criterion,
-checked and shown; it settles no merge."""
+checked and shown; an admin turns it on (REQ-000149)."""
 
 from __future__ import annotations
 
@@ -12,8 +12,10 @@ import schema_check
 from catalyst import merge_table, module_audit
 from catalyst.__main__ import main
 from catalyst.deployment import load
-from catalyst_fixtures import MODULE_YAML, make_project, write
+from catalyst_fixtures import MODULE_YAML, journal_entries, make_project, write
 from module_loader import load_module
+from test_catalyst_history import lived  # noqa: F401 (the fixture)
+from test_catalyst_landing import landed  # noqa: F401 (the fixture)
 
 ROOT = Path(__file__).resolve().parents[1]
 ROLES = """
@@ -163,7 +165,7 @@ def test_a_section_the_template_lacks_is_a_warning(project):
 def test_the_command_shows_the_table(project, capsys):
     assert main(["merge", "table"]) == 0
     text = capsys.readouterr().out
-    assert "it settles no merge yet" in text
+    assert "The table is off: it decides nothing until an admin turns it on" in text
     whole = next(line for line in text.splitlines() if line.startswith("Decided by an admin whole"))
     assert whole.endswith(", SUB") and "ITEM" not in whole
     assert "Cannot edit with this role alone (no /create): editor\n" in text
@@ -172,6 +174,7 @@ def test_the_command_shows_the_table(project, capsys):
     schema = json.loads((ROOT / "spec" / "merge-table.schema.json").read_text(encoding="utf-8"))
     assert schema_check.problems(found, schema) == []
     assert {line["type"] for line in found["lines"]} == {"ITEM"} and found["cannot_edit"] == ["editor"]
+    assert found["on"] is False and not any(line["in_force"] for line in found["lines"])
     assert main(["merge", "table", "NOPE"]) == 1
     assert "not a declared type" in capsys.readouterr().err
 
@@ -182,7 +185,108 @@ def test_the_schemas_accept_what_is_declared(project):
     schema = json.loads((schemas / "merge.schema.json").read_text(encoding="utf-8"))
     assert schema_check.problems({"format": 1, "rules": [rule]}, schema) == []
     assert schema_check.problems({"format": 1, "rules": [{"type": "ITEM"}]}, schema) != []
+    agreed = {"type": "ITEM", "part": "title", "decides": ["editor"], "writes": [], "how": "one"}
+    assert schema_check.problems({"format": 1, "rules": [], "in_force": [agreed]}, schema) == []
     manifest = json.loads((schemas / "module-manifest.schema.json").read_text(encoding="utf-8"))
     loaded = load_module(module_dir=project / ".criterion" / "modules" / "example-process")
     assert loaded is not None
     assert schema_check.problems(loaded.merge, manifest["properties"]["merge"]) == []
+
+
+# --- turned on by an admin (REQ-000149, FR-000637) ------------------------------
+@pytest.fixture
+def staffed(landed):  # noqa: F811
+    """The table of `project` where people have roles: Dee is an admin, Bob is not."""
+    _module(landed, MERGE)
+    return landed
+
+
+def _on(project) -> set[tuple[str, str]]:
+    return {(line.type, line.part) for line in merge_table.in_force(load(project))}
+
+
+DECLARED = {("ITEM", "title"), ("ITEM", "field:Targets"), ("ITEM", "field:Domain"), ("ITEM", "section:Description")}
+KERNELS = {("rule", "*"), ("domain", "*")}
+
+
+def test_an_admin_turns_the_table_on_and_off(staffed, capsys):
+    merge = staffed / ".criterion" / merge_table.MERGE
+    assert _on(staffed) == set() and merge_table.waiting(load(staffed)) == []
+    before = len(journal_entries(staffed / ".criterion"))
+    assert main(["merge", "on", "--as", "dee"]) == 3  # it shows what would decide, and asks
+    said = capsys.readouterr()
+    assert "section:Description" in said.out and "every other part" not in said.out and "--yes" in said.err
+    assert not merge.exists() and len(journal_entries(staffed / ".criterion")) == before
+    assert main(["merge", "on", "--as", "dee", "--yes", "--intent", "the team agreed"]) == 0
+    assert _on(staffed) == DECLARED | KERNELS  # never `IAM/`, a `Status`, or the rest nobody declared
+    last = journal_entries(staffed / ".criterion")[-1]
+    assert (last["command"], last["action"], last["intent"][1]) == ("catalyst merge on", "create", "the team agreed")
+    assert merge_table.problems(load(staffed)) == [] and merge_table.warnings(load(staffed)) == []
+    capsys.readouterr()
+    assert main(["merge", "on", "--as", "dee"]) == 0 and "on already" in capsys.readouterr().out
+    assert main(["merge", "table", "ITEM", "--json"]) == 0
+    found = json.loads(capsys.readouterr().out)
+    assert found["on"] and {("ITEM", x["part"]) for x in found["lines"] if x["in_force"]} == DECLARED
+    assert main(["merge", "off", "--as", "dee"]) == 3 and _on(staffed)
+    capsys.readouterr()
+    schema = json.loads((ROOT / "spec" / "merge-switch.schema.json").read_text(encoding="utf-8"))
+    for changed in (True, False):
+        assert main(["merge", "off", "--as", "dee", "--yes", "--json"]) == 0
+        done = json.loads(capsys.readouterr().out)
+        assert schema_check.problems(done, schema) == [] and (done["on"], done["changed"]) == (False, changed)
+    assert _on(staffed) == set() and "in_force" not in json.loads(merge.read_text(encoding="utf-8"))
+    assert journal_entries(staffed / ".criterion")[-1]["command"] == "catalyst merge off"
+
+
+@pytest.mark.parametrize("verb", ["on", "off"])
+def test_only_an_admin_turns_it_on_or_off(staffed, capsys, verb):
+    if verb == "off":
+        assert main(["merge", "on", "--as", "dee", "--yes"]) == 0
+    before = _on(staffed)
+    assert main(["merge", verb, "--as", "bob", "--yes"]) == 1
+    assert "an admin does" in capsys.readouterr().err and _on(staffed) == before
+
+
+def test_a_line_changed_since_waits_for_a_new_yes(staffed, capsys):
+    assert main(["merge", "on", "--as", "dee", "--yes"]) == 0
+    changed = MERGE.replace("title: { decides: [editor], writes: [author] }", "title: { decides: [author] }")
+    _module(staffed, changed.replace("      Domain: { decides: [author] }\n", ""))  # a module's new version
+    assert _on(staffed) == (DECLARED | KERNELS) - {("ITEM", "title"), ("ITEM", "field:Domain")}
+    said = merge_table.warnings(load(staffed))
+    assert [w for w in said if "ITEM title: waits for an admin's yes" in w]
+    assert [w for w in said if "ITEM field:Domain: agreed to, and no line covers it now" in w]
+    capsys.readouterr()
+    assert main(["merge", "on", "--as", "dee"]) == 3
+    shown = capsys.readouterr().out
+    assert "title" in shown and "section:Description" not in shown  # only what is new to agree to
+    assert "no longer covered: ITEM field:Domain" in shown
+    assert main(["merge", "on", "--as", "dee", "--yes"]) == 0
+    assert _on(staffed) == (DECLARED | KERNELS) - {("ITEM", "field:Domain")}
+    assert merge_table.warnings(load(staffed)) == []
+
+
+def test_the_order_of_the_roles_changes_nothing(staffed):
+    both = "title: { decides: [editor, author] }"
+    _module(staffed, MERGE.replace("title: { decides: [editor], writes: [author] }", both))
+    assert main(["merge", "on", "--as", "dee", "--yes"]) == 0
+    _module(
+        staffed,
+        MERGE.replace(
+            "title: { decides: [editor], writes: [author] }", both.replace("editor, author", "author, editor")
+        ),
+    )
+    assert ("ITEM", "title") in _on(staffed)
+
+
+def test_a_table_with_errors_is_never_turned_on_but_can_be_turned_off(staffed, capsys):
+    assert main(["merge", "on", "--as", "dee", "--yes"]) == 0
+    _module(staffed, MERGE.replace("decides: [author] }", "decides: [nobody] }"))
+    assert main(["merge", "on", "--as", "dee", "--yes"]) == 1
+    assert "has errors" in capsys.readouterr().err
+    assert main(["merge", "off", "--as", "dee", "--yes"]) == 0 and _on(staffed) == set()
+
+
+def test_what_was_agreed_to_is_not_written_by_hand(project):
+    _rules(project, in_force=[{"type": "ITEM", "part": "title", "decides": "editor"}])
+    assert ["written by `catalyst merge on`" in p for p in merge_table.problems(load(project))] == [True]
+    assert merge_table.in_force(load(project)) == []

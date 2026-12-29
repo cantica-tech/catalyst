@@ -14,10 +14,11 @@ import contextlib
 import datetime
 import re
 import sys
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from catalyst import indexes, journal
+from catalyst import indexes, journal, parts
 from catalyst.corpus import FIELD_ROW_RE, Artifact, Corpus, load_corpus, norm_field, ref_values
 from catalyst.deployment import Deployment
 from catalyst.ids import next_entity_id
@@ -229,6 +230,106 @@ def recompute_derived(dep: Deployment, item_id: str, path: Path) -> None:
             )
 
 
+# --- the merge table ------------------------------------------------------
+@dataclass
+class Edited:
+    """A change's outcome: made (`proposal` None), or opened as a proposal waiting for its decision. `decided_as`:
+    the roles the merge table let it be made with; `waits_for`: the roles that decide each part it waits for."""
+
+    id: str
+    file: Path
+    touched: list[Path] = field(default_factory=list)
+    proposal: str | None = None
+    decided_as: list[str] = field(default_factory=list)
+    waits_for: dict[str, list[str]] = field(default_factory=dict)
+
+
+@dataclass
+class Answer:
+    """Whether a change is made or proposed, and by what right."""
+
+    proposed: bool = False
+    standing: bool = False  # the merge table alone gives the right to propose it
+    decided_as: list[str] = field(default_factory=list)
+    waits_for: dict[str, list[str]] = field(default_factory=dict)
+
+
+FOLLOW_TITLE = {norm_field("Name"), norm_field("Filename")}  # what `rename` writes with the title
+
+
+def touched_parts(dep: Deployment, prefix: str, before: str, after: str) -> list[str]:
+    """The parts a change touches, for the merge table: not the fields catalyst derives, nor what follows a title that
+    changed."""
+    found = parts.changed(before, after)
+    aside = _derived_fields(dep, prefix) | (FOLLOW_TITLE if parts.TITLE in found else set())
+    return [p for p in found if not p.startswith(parts.FIELD) or norm_field(p[len(parts.FIELD) :]) not in aside]
+
+
+def _ask(dep: Deployment, corpus: Corpus, art: Artifact, text: str, signer: dict, verb: str) -> Answer:
+    """Whether `verb` may write `text` over the entity's file: made, a proposal, or refused (EditError).
+
+    The merge table's lines in force come first (REQ-000149): a role that decides a part changes it, one that writes
+    it proposes; both without the command's grant, which the line stands for. Anyone else needs that grant, and may
+    only propose a change to an entity of theirs. A part no line covers keeps its own rules: made for `link`, `unlink`,
+    `rename` and `restore`; for `edit`, made on an unlinked entity of theirs, a proposal on a linked one (design 31).
+    The whole change has one outcome, its strictest part's. An admin's is made."""
+    from catalyst import ids as identifiers, merge_table, permissions, provider
+
+    if permissions.is_admin(signer):
+        return Answer()
+    lines = merge_table.in_force(dep)
+    held = provider.held_role_ids(signer, (dep.pointer or {}).get("project_name")) if lines else set()
+    touched = touched_parts(dep, art.prefix, art.file.read_text(encoding="utf-8"), text)
+    said = merge_table.rule_on(lines, held, art.prefix, touched)
+    others = bool(said.free or said.barred)
+    theirs = is_theirs(dep, art, signer)
+    if not theirs and said.barred:
+        raise EditError(f"{signer.get('name')} may not change {art.id}: {deciders(said.barred)}")
+    if not theirs and said.free and verb == "edit":
+        what = f"{', '.join(map(shown, said.free))} of {art.id}" if said.decided or said.written else art.id
+        raise EditError(
+            f"{signer.get('name')} may not edit {what}: it is neither theirs nor assigned to them (design 31)"
+        )
+    if lines and others and verb != "restore":  # its own grant was checked, whatever it touches
+        identifiers.granted(dep, signer, permissions.verb_command(dep, verb))
+    linked = bool(said.free) and verb == "edit" and is_linked(dep, corpus, art)
+    return Answer(
+        proposed=bool(said.written or said.barred or linked),
+        standing=not others,
+        decided_as=said.roles(),
+        waits_for={shown(p): list(roles) for p, roles in {**said.written, **said.barred}.items()},
+    )
+
+
+def shown(part: str) -> str:
+    """A part as a message names it: `title`, `field Summary`, `the file`."""
+    return "the file" if part == parts.WHOLE else part.replace(":", " ", 1)
+
+
+def deciders(waits_for: Mapping[str, Sequence[str]]) -> str:
+    """Who decides what, as a message says it, a clause for each part."""
+    return "; ".join(f"{shown(part)} is decided by {' or '.join(roles)}" for part, roles in waits_for.items())
+
+
+def _offer(
+    dep: Deployment, corpus: Corpus, art: Artifact, text: str, signer: dict, why: list[str], tier: str | None, a: Answer
+) -> Edited:
+    """The change as a proposal, for who decides it."""
+    from catalyst.proposals import ProposalError, propose
+
+    try:
+        res = propose(dep, corpus, art.id, text, signer, intent=why, tier=tier, standing=a.standing)
+    except ProposalError as exc:
+        because = deciders(a.waits_for) or f"{art.id} is linked"
+        raise EditError(f"{because}, so this change to {art.id} is a proposal, and {exc}") from None
+    return Edited(art.id, art.file, list(res.touched), proposal=res.id, waits_for=a.waits_for)
+
+
+def _by(answer: Answer) -> dict | None:
+    """What a change's journal entry adds: the roles the merge table let it be made with."""
+    return {"decided_as": answer.decided_as} if answer.decided_as else None
+
+
 # --- rename ---------------------------------------------------------------
 def rename(
     dep: Deployment,
@@ -239,10 +340,11 @@ def rename(
     intent: list[str],
     command: str = "catalyst rename",
     tier: str | None = None,
-) -> Result:
+) -> Edited:
     """A new title for an artifact: its heading, `Name`, `Filename` and file
     name follow (L7: the ID never changes). References cite the ID, so none
-    is rewritten; the indexes are regenerated and the move journaled."""
+    is rewritten; the indexes are regenerated and the move journaled. A
+    proposal where the merge table gives the title to others."""
     art = _artifact(corpus, item_id)
     old = art.file
     prefix, number = item_id.split("-")[:2]
@@ -255,6 +357,12 @@ def rename(
     for field_name, value in (("Name", f"`{name}`"), ("Filename", f"`{path.name}`")):
         with contextlib.suppress(EditError):  # a type without the field
             text = set_field(text, field_name, value)
+    answer = _ask(dep, corpus, art, text, signer, "rename")
+    why = intent or [f"Rename {item_id}: {title}"]
+    if answer.proposed:
+        if path != old and f"`{path.name}`" not in text:
+            raise EditError(f"{deciders(answer.waits_for)}, and {item_id} has no `Filename`: ask them to rename it")
+        return _offer(dep, corpus, art, text, signer, why, tier, answer)
     path.write_text(text, encoding="utf-8")
     touched = [path]
     if path != old:
@@ -266,12 +374,13 @@ def rename(
         "update",
         item_id,
         [],
-        intent or [f"Rename {item_id}: {title}"],
+        why,
         touched,
         str(signer.get("git_username") or signer.get("name")),
         tier,
+        _by(answer),
     )
-    return Result(item_id, path, touched)
+    return Edited(item_id, path, touched, decided_as=answer.decided_as)
 
 
 # --- restore --------------------------------------------------------------
@@ -284,7 +393,7 @@ def restore(
     intent: list[str],
     command: str = "catalyst restore",
     tier: str | None = None,
-) -> Result:
+) -> Edited:
     """Write an entity's file back as it stood at `when`: the content after
     the last journal entry at or before that time, or after its Nth change
     (`#N`, from 1, exact when timestamps tie); its derived fields are then
@@ -337,6 +446,12 @@ def restore(
     path = dep.root / h["file"]
     if path.is_file() and path.read_text(encoding="utf-8") == content:
         raise EditError(f"{found} is already as it stood at {when}")
+    why = intent or [f"Restore {found} to its version of {version['timestamp']}"]
+    answer = Answer()
+    if found in corpus.artifacts:
+        answer = _ask(dep, corpus, corpus.artifacts[found][0], content, signer, "restore")
+        if answer.proposed:
+            return _offer(dep, corpus, corpus.artifacts[found][0], content, signer, why, tier, answer)
     path.write_text(content, encoding="utf-8")
     recompute_derived(dep, found, path)  # derived fields come from their sources now, never from the old version
     _finish(
@@ -345,12 +460,13 @@ def restore(
         "update",
         found,
         [],
-        intent or [f"Restore {found} to its version of {version['timestamp']}"],
+        why,
         [path],
         str(signer.get("git_username") or signer.get("name")),
         tier,
+        _by(answer),
     )
-    return Result(found, path, [path])
+    return Edited(found, path, [path], decided_as=answer.decided_as)
 
 
 # --- new ------------------------------------------------------------------
@@ -599,7 +715,9 @@ def link(
     intent: list[str],
     command: str = "catalyst link",
     tier: str | None = None,
-) -> Result:
+) -> Edited:
+    """Cite `ids` in a reference field and the entity in theirs; a proposal where the merge table gives the field to
+    others."""
     art = _artifact(corpus, item_id)
     etd = dep.etds[art.prefix]
     fd = field_def(etd, field_name)
@@ -612,9 +730,12 @@ def link(
         raise EditError(f"{item_id} `{fd.name}` already cites {', '.join(ids)}")
     if fd.kind == "ref" and len(current + added) > 1:
         raise EditError(f"`{fd.name}` takes one ID and already cites {', '.join(current)}")
-    art.file.write_text(
-        set_field(art.file.read_text(encoding="utf-8"), fd.name, _ticked(current + added)), encoding="utf-8"
-    )
+    text = set_field(art.file.read_text(encoding="utf-8"), fd.name, _ticked(current + added))
+    why = intent or [f"{item_id} `{fd.name}` cites {', '.join(added)}"]
+    answer = _ask(dep, corpus, art, text, signer, "link")
+    if answer.proposed:
+        return _offer(dep, corpus, art, text, signer, why, tier, answer)
+    art.file.write_text(text, encoding="utf-8")
     touched = [art.file] + _add_backrefs(dep, load_corpus(dep), fd, item_id, added)
     grounding = ref_values(art.get(etd.grounding_field) or "") if etd.grounding_field else []
     _finish(
@@ -623,12 +744,13 @@ def link(
         "update",
         item_id,
         grounding,
-        intent or [f"{item_id} `{fd.name}` cites {', '.join(added)}"],
+        why,
         touched,
         str(signer.get("git_username") or signer.get("name")),
         tier,
+        _by(answer),
     )
-    return Result(item_id, art.file, touched)
+    return Edited(item_id, art.file, touched, decided_as=answer.decided_as)
 
 
 def unlink(
@@ -641,9 +763,9 @@ def unlink(
     intent: list[str],
     command: str = "catalyst unlink",
     tier: str | None = None,
-) -> Result:
+) -> Edited:
     """Stop citing `ids` in a reference field, and drop the back-references `link` wrote: the way a citation of a
-    retired or wrong ID leaves an entity (REQ-000103)."""
+    retired or wrong ID leaves an entity (REQ-000103). A proposal where the merge table gives the field to others."""
     art = _artifact(corpus, item_id)
     etd = dep.etds[art.prefix]
     fd = field_def(etd, field_name)
@@ -658,7 +780,12 @@ def unlink(
     rest = [i for i in current if i not in ids]
     if not rest and fd.required:
         raise EditError(f"`{fd.name}` is required: `catalyst link` what replaces {', '.join(ids)} first")
-    art.file.write_text(set_field(art.file.read_text(encoding="utf-8"), fd.name, _ticked(rest)), encoding="utf-8")
+    text = set_field(art.file.read_text(encoding="utf-8"), fd.name, _ticked(rest))
+    why = intent or [f"{item_id} `{fd.name}` no longer cites {', '.join(ids)}"]
+    answer = _ask(dep, corpus, art, text, signer, "unlink")
+    if answer.proposed:
+        return _offer(dep, corpus, art, text, signer, why, tier, answer)
+    art.file.write_text(text, encoding="utf-8")
     touched = [art.file] + _drop_backrefs(dep, load_corpus(dep), fd, item_id, ids)
     grounding = ref_values(art.get(etd.grounding_field) or "") if etd.grounding_field else []
     _finish(
@@ -667,28 +794,19 @@ def unlink(
         "update",
         item_id,
         grounding,
-        intent or [f"{item_id} `{fd.name}` no longer cites {', '.join(ids)}"],
+        why,
         touched,
         str(signer.get("git_username") or signer.get("name")),
         tier,
+        _by(answer),
     )
-    return Result(item_id, art.file, touched)
+    return Edited(item_id, art.file, touched, decided_as=answer.decided_as)
 
 
 # --- edit ---------------------------------------------------------------
 NEVER_EDITED = ("ID", "Name", "Filename", "Signed-off-by", "Status")
 """What no one edits (design 31 §2a): the ID (L7), what catalyst derives from the title (`rename`), the verified
 signer, and `Status`, which moves only through `status set` and its workflow."""
-
-
-@dataclass
-class Edited:
-    """An edit's outcome: made (`proposal` None), or opened as a proposal waiting for its decision."""
-
-    id: str
-    file: Path
-    touched: list[Path] = field(default_factory=list)
-    proposal: str | None = None
 
 
 def _set_section(text: str, heading: str, body: str) -> str:
@@ -745,11 +863,10 @@ def edit(
     command: str = "catalyst edit",
     tier: str | None = None,
 ) -> Edited:
-    """Change an entity's plain fields and sections (design 31 §3, §4.2). An admin's edit is made; anyone else's is
-    made only on an unlinked entity of theirs, and on a linked one is opened as a proposal for an admin to decide
-    (decision 31.3). Reference fields are `link`'s, which keeps their back-references."""
-    from catalyst import permissions
-
+    """Change an entity's plain fields and sections (design 31 §3, §4.2). An admin's edit is made, and so is that of
+    someone whose role decides every part it touches; anyone else's is made only on an unlinked entity of theirs, and
+    on a linked one, or on a part a role decides, is opened as a proposal (`_ask`). Reference fields are `link`'s,
+    which keeps their back-references."""
     if not fields and not sections:
         raise EditError("nothing to edit: give --field NAME=VALUE or --section HEADING=TEXT")
     art = _artifact(corpus, item_id)
@@ -772,19 +889,9 @@ def edit(
     if text == art.file.read_text(encoding="utf-8"):
         raise EditError(f"{item_id} already reads so: nothing to edit")
     why = intent or [f"Edit {item_id}: {', '.join([*fields, *(f'## {h}' for h in sections)])}"]
-    if not permissions.is_admin(signer):
-        if not is_theirs(dep, art, signer):
-            raise EditError(
-                f"{signer.get('name')} may not edit {item_id}: it is neither theirs nor assigned to them (design 31)"
-            )
-        if is_linked(dep, corpus, art):
-            from catalyst.proposals import ProposalError, propose
-
-            try:
-                res = propose(dep, corpus, item_id, text, signer, intent=why, tier=tier)
-            except ProposalError as exc:
-                raise EditError(f"{item_id} is linked, so its edit is a proposal, and {exc}") from None
-            return Edited(item_id, art.file, list(res.touched), proposal=res.id)
+    answer = _ask(dep, corpus, art, text, signer, "edit")
+    if answer.proposed:
+        return _offer(dep, corpus, art, text, signer, why, tier, answer)
     art.file.write_text(text, encoding="utf-8")
     grounding = ref_values(art.get(etd.grounding_field) or "") if etd.grounding_field else []
     _finish(
@@ -797,8 +904,9 @@ def edit(
         [art.file],
         str(signer.get("git_username") or signer.get("name")),
         tier,
+        _by(answer),
     )
-    return Edited(item_id, art.file, [art.file])
+    return Edited(item_id, art.file, [art.file], decided_as=answer.decided_as)
 
 
 def _why_not(name: str) -> str:
@@ -879,7 +987,8 @@ def reconcile(
     `accept` writes the proposed content to the entity (`accept-with-edits`
     writes `content`), keeping what others changed in its other parts since;
     `propose` with `content` revises it, and its author may `close` it while
-    it is open (withdrawn)."""
+    it is open (withdrawn). Where the merge table is on, a proposal is decided
+    by who decides every part it changes, or an admin (`_standing`)."""
     from catalyst import proposals
 
     if verb not in RECON_VERBS:
@@ -896,12 +1005,15 @@ def reconcile(
         and proposals.is_open(art)
         and _same_user(signer, (art.get("Signed-off-by") or "").strip())
     )
-    if level == "none" and not withdrawing:
+    by = _standing(dep, corpus, art, verb, signer, content) if proposal and not withdrawing else None
+    if by:
+        role = ", ".join(by)
+    if level == "none" and not withdrawing and by is None:
         raise EditError(
             f"{who} has no reconciliation rights (no role grants `propose` or `full`): ask a `full` or "
             "`propose` user to act"
         )
-    if verb != "propose" and level != "full" and not withdrawing:
+    if verb != "propose" and level != "full" and not withdrawing and by is None:
         raise EditError(f"`{verb}` needs a `full` reconciliation role; {who} ({role}) may only `propose`")
     status = (art.get("Status") or "").strip()
     if status == "Closed":
@@ -939,8 +1051,8 @@ def reconcile(
             if proposal and verb in ("accept", "accept-with-edits"):
                 if verb == "accept-with-edits" and content is None:
                     raise EditError("`accept-with-edits` on a proposal needs the content it accepts (--from)")
-                target, extra = proposals.apply(dep, corpus, art, signer, content)
-                files, targets = [art.file, target], [_clean_ref(art.get("Entity"))]
+                target, written, extra = proposals.apply(dep, corpus, art, signer, content)
+                files, targets = [art.file, *written], [_clean_ref(art.get("Entity"))]
                 if content is not None or "authors" in extra:  # what landed is not the version proposed
                     blob = journal.git(dep.root, "hash-object", "--", target.relative_to(dep.root).as_posix())
                     note = "Accepted with edits" if content is not None else "Accepted"
@@ -951,6 +1063,8 @@ def reconcile(
             body = set_or_add_field(set_or_add_field(body, "Resolved", today), "Resolver", f"{who} ({role})")
     except proposals.ProposalError as exc:
         raise EditError(str(exc)) from None
+    if by and verb != PROPOSE:
+        extra = {**(extra or {}), "decided_as": by}
     body = set_field(body, "Status", new)
     art.file.write_text(body, encoding="utf-8")
     _finish(
@@ -968,6 +1082,36 @@ def reconcile(
         extra,
     )
     return Result(case_id, art.file, files)
+
+
+def _standing(
+    dep: Deployment, corpus: Corpus, art: Artifact, verb: str, signer: dict, content: str | None
+) -> list[str] | None:
+    """The roles that let the signer use `verb` on a proposal by the merge table in force, whatever their level and
+    grants (REQ-000149); None where the level and the grant decide, as without the table.
+
+    Accepting, rejecting and closing need a role that decides every part the proposal changes, and refuse anyone else
+    but an admin, a `full` level included. A part no line covers still needs that level and grant. Revising is open to
+    the proposal's author, and to who may write every part, with no role named."""
+    from catalyst import ids as identifiers, merge_table, permissions, proposals, provider
+
+    if not merge_table.in_force(dep):
+        return None
+    if not permissions.is_admin(signer):
+        held = provider.held_role_ids(signer, (dep.pointer or {}).get("project_name"))
+        said = proposals.ruling(dep, corpus, art, held, content)
+        others = {**said.written, **said.barred}
+        if verb == PROPOSE:
+            if said.covered() and _same_user(signer, _clean_ref(art.get("Signed-off-by"))):
+                return said.roles()
+            if not said.barred and not said.free:
+                return said.roles()
+        elif others:
+            raise EditError(f"{signer.get('name')} may not {verb} {art.id}: {deciders(others)}")
+        elif not said.free:
+            return said.roles()
+    identifiers.granted(dep, signer, reconcile_command(corpus, art.id, verb))
+    return None
 
 
 def _clean_ref(value: str | None) -> str:

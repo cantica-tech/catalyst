@@ -150,6 +150,8 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst landing show` | read-only: the landing policy in force and where it comes from | `--json` |
 | `catalyst merge table <type>` | read-only: which role decides and writes each part, and where each line is from | `--json` |
 | `catalyst merge report` | read-only: what the merge table would have decided for the work that met so far | `--json`, `--since` |
+| `catalyst merge on` | an admin agrees to the merge table as it is now: its roles decide from here on | `--as`, `--intent`, `--json`, `--yes` |
+| `catalyst merge off` | an admin turns the merge table off: no role decides a part by it | `--as`, `--intent`, `--json`, `--yes` |
 | `catalyst restore <id>` | write an entity back as it stood at a time: a new journaled change | `--as`, `--command`, `--forewarned`, `--intent`, `--json`, `--preview`, `--tier`, `--to` |
 | `catalyst status set <id> <status>` | set Status, checked against the type's statuses and transitions | `--as`, `--command`, `--force`, `--forewarned`, `--intent`, `--json`, `--preview`, `--through`, `--tier` |
 | `catalyst link <id> <field> <ids>` | cite IDs in a reference field, keeping the back-reference | `--as`, `--command`, `--forewarned`, `--intent`, `--json`, `--preview`, `--tier` |
@@ -218,7 +220,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst share info` | the driver, where the shared copy is, what it can do | `--json` |
 | `catalyst share status` | this criterion against its shared copy | `--fetch`, `--json` |
 | `catalyst share pull` | bring in what the shared copy has (git: refuses with unpublished work; server: merges by part, and asks about what both changed) | `--dispute`, `--take-shared` |
-| `catalyst share push` | publish this criterion's changes (git: a topic branch and a pull request) | `--as`, `--dispute`, `--json`, `--message`, `--no-pr`, `--take-shared`, `--yes` |
+| `catalyst share push` | publish this criterion's changes (git: a topic branch and a pull request) | `--as`, `--dispute`, `--json`, `--message`, `--no-pr`, `--propose`, `--take-shared`, `--yes` |
 | `catalyst share create <url>` | publish a local-only criterion for the first time (git, or a server) | `--as`, `--branch`, `--driver`, `--protect`, `--yes` |
 | `catalyst share join <url>` | bring a shared criterion to this machine (a project with catalyst.toml) | — |
 | `catalyst share login <url>` | keep this user's token for a catalyst serve server (in catalyst's home) | `--token` |
@@ -230,7 +232,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst criterion status` | the working copy against the shared branch | `--fetch` |
 | `catalyst criterion create <url>` | version the working copy for sharing; with a URL, publish it as the .criterion submodule | `--branch`, `--yes` |
 | `catalyst criterion join` | check out a shared deployment in a clone of the product | `--url` |
-| `catalyst criterion push` | commit, rebase, check, push a topic branch, open a pull request | `--as`, `--dispute`, `--message`, `--no-pr`, `--take-shared`, `--url`, `--yes` |
+| `catalyst criterion push` | commit, rebase, check, push a topic branch, open a pull request | `--as`, `--dispute`, `--message`, `--no-pr`, `--propose`, `--take-shared`, `--url`, `--yes` |
 | `catalyst criterion sync` | fast-forward to the shared branch (refuses with local work) | `--url`, `--yes` |
 | `catalyst criterion combined` | what pull requests merged one after the other made wrong together | `--as`, `--json`, `--open`, `--since` |
 | `catalyst criterion integrity` | fail if a merge lost any ID, index row or journal line | `--head`, `--parent` |
@@ -1704,7 +1706,7 @@ nothing lands through it yet.
   or type, as a `landing:` error, and warns when a criterion shared through a
   server names no `target.credential`.
 
-### The merge table: `merge table`, `merge report`
+### The merge table: `merge table`, `merge on`, `merge off`, `merge report`
 
 Which role decides each part of an entity, and which may write it
 (ADR-000053). A part is the title, a field or a `##` section. A module
@@ -1725,12 +1727,23 @@ adds one, in `IAM/merge.json`
 
 The kernel holds the rest: the Rule Steward decides rules and domains, an
 admin `IAM/` (which no line changes), a type's workflow its `Status`, and an
-admin every part no line covers. **The table is declared, checked and shown;
-it settles no merge yet.**
+admin every part no line covers. **The table decides nothing until an admin
+turns it on**, for this criterion.
 
-- `catalyst merge table [<TYPE>] [--json]`: the table in force, and where
-  each line is from (`spec/merge-table.schema.json`). It names the roles that
-  cannot edit an entity by themselves: a line grants no command.
+- `catalyst merge on [--yes] [--as <admin>] [--intent <why>] [--json]`: an
+  admin agrees to the table as it is now. Without `--yes` it shows the lines
+  that would decide and exits `3`. What was agreed to is kept line by line in
+  `IAM/merge.json` (`in_force`), never written by hand. A line that says
+  something else later, by a module's new version or by hand, decides nothing
+  until `merge on` is run again, which shows only what is new; `check` warns
+  meanwhile. Never covered: `IAM/`, a type's `Status`, and the parts no line
+  was declared for.
+- `catalyst merge off [--yes] …`: an admin turns it off. The lines stay
+  declared.
+- `catalyst merge table [<TYPE>] [--json]`: the table, whether it is on, and
+  where each line is from (`spec/merge-table.schema.json`). It names the roles
+  that hold no `/create`: they change an entity only where a line in force
+  names them.
 - `catalyst check` reports a malformed line, or one naming an unknown type,
   field or role, as a `merge table:` error, and leaves it out of the table;
   it warns of a section the type's template does not have.
@@ -1739,8 +1752,56 @@ it settles no merge yet.**
   (`spec/merge-report.schema.json`). For a part that was asked about, it
   says who kept the shared version or which `RECON-` case holds both
   (`asked`). It ends with what a person decided
-  otherwise, what is left to a person, and the parts no line covers. Nothing
-  is stored: correct the table, and the whole report follows.
+  otherwise, what is left to a person, the parts no line covers, and whether
+  the table is on (`on`). It settles no merge, on or off. Nothing is stored:
+  correct the table, and the whole report follows.
+
+Where the table is on, `edit`, `link`, `unlink`, `rename` (the title) and
+`restore` ask it, part by part, about anyone but an admin:
+
+| Your roles, on the part you change | What happens |
+| --- | --- |
+| One decides it | The change is made. The journal records the role (`decided_as`) |
+| One writes it | The change is a proposal, whatever your reconciliation level |
+| None, and the entity is yours | A proposal, as for any edit of yours |
+| None, and it is not yours | Refused, naming who decides (`propose` still offers it) |
+| No line in force covers the part | As before the table |
+
+The first two need no `/create` grant, for that part and nothing else;
+`restore` still needs its own. A change that touches several parts has one
+outcome, the strictest: make it in two if you decide only one of them.
+With `--json`, `decided_as` gives the roles used, and `waits_for` who decides
+each part a proposal waits for (`spec/change.schema.json`).
+
+A proposal is then decided by who decides every part it changes, or by an
+admin: `reconcile <case> accept`, `accept-with-edits`, `reject` and `close`
+need no other level or grant from them, and a `full` level alone no longer
+decides such a part. A part no line covers still takes that level and
+grant. The case's author may revise it, and nobody accepts their own. A
+proposal for a rule is the Rule Steward's. `inbox`, `view` and `propose`
+name who decides (`decided_by`), and the inbox lists first what is yours to
+decide (`yours`).
+
+A file changed by hand and journaled asked nobody, so publishing looks at it:
+what differs from the shared copy, whatever command its entries name, in an
+entity or a rule document that is there already. The signer of the push
+answers for all of it, whoever made the change; an admin's push is not looked
+at.
+
+- **A part others decide** is asked about: `criterion push` and `share push`
+  print it, publish nothing and exit `3`. So is a `Status` that neither
+  `status set` nor an accepted proposal moved, whoever changed it by hand. With `--propose`, those parts go back to the
+  shared version, each entity's change becomes a proposal for whoever decides
+  them, and the rest is published (`proposed` with `--json`).
+- **A part they decide** is published. The preview names it and the role
+  used, so that no agent uses a role's right unseen.
+- **`IAM/merge.json`** is an admin's: the push is refused.
+- **Through a server** (`catalyst serve`) the server looks again, with the
+  table it holds and the roles the provider vouches for, and refuses what the
+  client did not settle. A `cst_` token proves no role. What a role decides
+  or may propose needs no command's grant and no reconciliation level there.
+- **Through git alone** it is advice: whoever may push to the repository can
+  publish without catalyst.
 
 The report reads what the journal records of a merge (`versions`, `stopped`)
 and of its signers (`role_ids`): merges from before those were recorded are
@@ -1819,7 +1880,8 @@ reconciliation case with `Trigger: proposal`.
   proposal against the entity as it is now (a new base). Its author may
   `close` it while it is open (withdrawn). Both need the level alone, as
   proposing does, and are journaled as `catalyst propose`. `reject` writes
-  nothing.
+  nothing. Where the merge table is on, the roles it names decide ("The
+  merge table", above).
 - `catalyst approve <case> --gate <gate>` approves the proposed version of
   the case's entity; once it lands those approvals count for the entity,
   and the proposal's author, not the acceptor, is the version's author.
@@ -1843,7 +1905,12 @@ An admin's edit is made. Anyone else edits only an entity of theirs (they
 created it, or a person field names them): directly when it is linked to
 nothing; when it cites or is cited by anything, the edit is opened as a
 proposal (`propose`, which needs reconciliation rights) that an admin
-decides, and the entity's file is untouched until then.
+decides, and the entity's file is untouched until then. Where the merge
+table is on, the roles it names come first ("The merge table", above).
+
+Accepting a proposal that changes the title renames the file, and one that
+changes a reference updates what it cites, as `rename`, `link` and `unlink`
+do.
 
 ### Trying a change: `try`
 
@@ -2287,7 +2354,9 @@ remote, or a project file naming its repository, uses `git`, any other
   part both sides changed is asked about, and answered with `--take-shared
   <code>` or `--dispute <code>` (`criterion push`, step 3); `--json` lists
   the cases opened (`cases`), and what is wrong only since this work met
-  the others' (`together`, `criterion push`, step 4). Through a server, a push that finds files
+  the others' (`together`, `criterion push`, step 4). Where the merge table is
+  on, what others decide needs `--propose` ("The merge table"), and `--json`
+  lists the proposals (`proposed`). Through a server, a push that finds files
   moved pulls first, on the same terms; a dispute needs a `propose` or
   `full` reconciliation level, which the server checks.
 - `create <url> [--branch <name>] [--protect] [--yes]`: publish a local-only
@@ -2626,7 +2695,7 @@ the current branch, the count of uncommitted changes and, when the
 remote has the shared branch, how far the working copy is ahead of and
 behind it. `--fetch` fetches first. Always exits `0`.
 
-#### `catalyst criterion push -m <message> [--as <user>] [--no-pr] [--url <url>] [--take-shared <code>]… [--dispute <code>]… [--yes]`
+#### `catalyst criterion push -m <message> [--as <user>] [--no-pr] [--url <url>] [--take-shared <code>]… [--dispute <code>]… [--propose] [--yes]`
 
 Without `--yes`, it prints what it would publish and exits `3` (INV-4; on a
 terminal it asks). `create <url>` and a first `--url` on `sync` publish too,
@@ -2640,7 +2709,9 @@ order:
 
 1. With no remote (a local-only deployment), publishes first to `--url`
    (asked for on a terminal; otherwise it fails naming `--url`), as
-   `create <url>` does. Fetches.
+   `create <url>` does. Fetches. Where the merge table is on, asks about
+   what others decide of the changes, and with `--propose` makes it
+   proposals ("The merge table").
 2. Switches to a topic branch, `<user>/<UTC timestamp>`, unless one is
    already checked out (any branch other than the shared one) whose pull
    request is still open — a topic whose branch was merged or deleted is
@@ -2901,6 +2972,8 @@ What each command prints with `--json`, and the JSON Schema in `spec/` that desc
 | `catalyst landing show` | `spec/landing-show.schema.json` |
 | `catalyst merge table` | `spec/merge-table.schema.json` |
 | `catalyst merge report` | `spec/merge-report.schema.json` |
+| `catalyst merge on` | `spec/merge-switch.schema.json` |
+| `catalyst merge off` | `spec/merge-switch.schema.json` |
 | `catalyst restore` | `spec/change.schema.json` |
 | `catalyst status set` | `spec/change.schema.json` |
 | `catalyst link` | `spec/change.schema.json` |
@@ -3148,6 +3221,14 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 | `catalyst merge table` | `<type>` | an entity type's prefix, or rule, domain or IAM (default: all) |
 |  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst merge report` | `--since` `SINCE` | only merges from this date/time on (ISO 8601) |
+|  | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst merge on` | `--yes` | the admin agreed to what is shown (exit 3 without) |
+|  | `--as` `AS_USER` | you, as logged in (an admin): never another person (fw-IDENTITY-000002) |
+|  | `--intent` `INTENT` | why (repeatable; journaled) |
+|  | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst merge off` | `--yes` | the admin agreed to what is shown (exit 3 without) |
+|  | `--as` `AS_USER` | you, as logged in (an admin): never another person (fw-IDENTITY-000002) |
+|  | `--intent` `INTENT` | why (repeatable; journaled) |
 |  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst restore` | `<id>` | an entity or rule ID |
 |  | `--to` `TO` | a journal timestamp (ISO; the version after the last entry at or before it), or #N (after its Nth change) |
@@ -3409,6 +3490,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--as` `AS_USER` | you, as logged in: names only the verified identity, never another person (fw-IDENTITY-000002) |
 |  | `--no-pr` | git: push the branch without opening a pull request |
 |  | `--yes` | the user agreed to publish what the preview shows (INV-4) |
+|  | `--propose` | the user agreed: what others decide of the changes becomes proposals for them, and the rest is published |
 |  | `--take-shared` `CODE` | the user's answer for a part both sides changed: the shared version stands (repeatable) |
 |  | `--dispute` `CODE` | the user's answer for a part both sides changed: open a case holding both versions (repeatable) |
 |  | `--json` | machine-readable output (JSON on stdout) |
@@ -3457,6 +3539,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--no-pr` | push the branch without opening a pull request |
 |  | `--url` `URL` | the criterion repository, when the deployment is still local only |
 |  | `--yes` | the user agreed to publish what the preview shows (INV-4) |
+|  | `--propose` | the user agreed: what others decide of the changes becomes proposals for them, and the rest is published |
 |  | `--take-shared` `CODE` | the user's answer for a part both sides changed: the shared version stands (repeatable) |
 |  | `--dispute` `CODE` | the user's answer for a part both sides changed: open a case holding both versions (repeatable) |
 | `catalyst criterion sync` | `--url` `URL` | the criterion repository, when the deployment is still local only |

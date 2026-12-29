@@ -878,12 +878,84 @@ def cmd_landing(args) -> int:
     return 0
 
 
+def _print_merge_lines(dep, lines: list[dict]) -> None:
+    """The lines of the merge table as a text table."""
+    from catalyst import merge_table
+
+    rows = [("TYPE", "PART", "DECIDES", "WRITES", "COMBINES AS", "FROM")]
+    for line in lines:
+        part = "every other part" if line["part"] == merge_table.REST else line["part"].removeprefix("field:")
+        if line["type"] not in dep.etds:
+            part = "all of it"
+        decides = ", ".join(line["decides"]) or "its workflow"
+        rows.append((line["type"], part, decides, ", ".join(line["writes"]) or "-", line["how"], line["source"]))
+    widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
+    for row in rows:
+        print("  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip())
+
+
+def _merge_switch(args, dep) -> int:
+    """`catalyst merge on|off`: an admin agrees to the table as it is now, or turns it off. Without `--yes` it shows
+    what would decide and changes nothing (exit 3)."""
+    import contextlib
+    import io
+    from dataclasses import asdict
+
+    from catalyst import merge_table, permissions
+    from catalyst.corpus import load_corpus
+    from catalyst.ids import resolve_signer
+
+    on = args.merge_command == "on"
+    try:
+        signer = resolve_signer(dep, load_corpus(dep), args.as_user, None)
+        if not permissions.is_admin(signer):
+            raise merge_table.MergeTableError(
+                f"{signer.get('name')} may not turn the merge table {args.merge_command}: an admin does"
+            )
+        if on and (found := merge_table.problems(dep)):
+            raise merge_table.MergeTableError("the merge table has errors: " + "; ".join(found))
+        known = merge_table.agreed(dep)
+        late, left = merge_table.waiting(dep), merge_table.gone(dep)
+        if (known is None) if not on else (known is not None and not late and not left):
+            said = f"the merge table is {args.merge_command} already: nothing to change"
+            print(json.dumps({"on": on, "changed": False}) if args.json else said)
+            return 0
+        lines = [x for x in merge_table.table(dep) if merge_table.decidable(x)] if known is None else late
+        shown = io.StringIO()
+        with contextlib.redirect_stdout(shown):
+            if on:
+                _print_merge_lines(dep, [asdict(x) for x in lines])
+                for x in left:
+                    print(f"no longer covered: {x.type} {x.part}")
+                print("\nEach role named under DECIDES decides that part, in this criterion, from now on.")
+            else:
+                print("No role decides a part by the merge table any more; its lines stay declared.")
+        ask = f"Turn the merge table {args.merge_command}?"
+        if not _assented(args, shown.getvalue().rstrip(), ask, f"turning the merge table {args.merge_command}"):
+            return 3
+        if on:
+            merge_table.turn_on(dep, signer, args.intent)
+        else:
+            merge_table.turn_off(dep, signer, args.intent)
+    except merge_table.MergeTableError as exc:
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return 1
+    count = len(merge_table.in_force(dep))
+    done = {"on": on, "changed": True, "lines": count}
+    said = f"the merge table is {args.merge_command}: {count} line(s) decide, journaled"
+    print(json.dumps(done) if args.json else said)
+    return 0
+
+
 def cmd_merge(args) -> int:
     """`catalyst merge table [<TYPE>]` and `merge report` (ADR-000053, REQ-000145): who decides each part of an
-    entity, and what that would have decided so far. Read-only."""
+    entity, and what that would have decided so far. Read-only. `merge on` and `merge off` (REQ-000149): an admin
+    turns the table on or off."""
     from catalyst import merge_table
 
     dep = open_deployment(args)
+    if args.merge_command in ("on", "off"):
+        return _merge_switch(args, dep)
     if args.merge_command == "report":
         from catalyst import journal, merge_report
 
@@ -902,21 +974,23 @@ def cmd_merge(args) -> int:
     if args.json:
         print(json.dumps(found, indent=2, ensure_ascii=False))
         return 0
-    rows = [("TYPE", "PART", "DECIDES", "WRITES", "COMBINES AS", "FROM")]
-    for line in found["lines"]:
-        part = "every other part" if line["part"] == merge_table.REST else line["part"].removeprefix("field:")
-        if line["type"] not in dep.etds:
-            part = "all of it"
-        decides = ", ".join(line["decides"]) or "its workflow"
-        rows.append((line["type"], part, decides, ", ".join(line["writes"]) or "-", line["how"], line["source"]))
-    widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
-    for row in rows:
-        print("  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip())
-    print("\nThe table is declared and checked only: it settles no merge yet.")
+    _print_merge_lines(dep, found["lines"])
+    late = merge_table.waiting(dep)
+    if not found["on"]:
+        print("\nThe table is off: it decides nothing until an admin turns it on (`catalyst merge on`).")
+    else:
+        print(f"\nThe table is on: {len(merge_table.in_force(dep))} line(s) an admin agreed to.")
+    if late:
+        print(f"Waiting for an admin's yes (`catalyst merge on`): {', '.join(f'{x.type} {x.part}' for x in late)}")
     if found["undeclared"]:
         print(f"Decided by an admin whole, no line declared: {', '.join(found['undeclared'])}")
     if found["cannot_edit"]:
-        print(f"Cannot edit with this role alone (no /create): {', '.join(found['cannot_edit'])}")
+        alone = (
+            "These roles change only the parts above that name them"
+            if found["on"]
+            else "Cannot edit with this role alone"
+        )
+        print(f"{alone} (no /create): {', '.join(found['cannot_edit'])}")
     for p in found["problems"]:
         print(f"problem: {p}")
     return 0
@@ -1008,9 +1082,9 @@ def _pairs(specs: list[str] | None, option: str) -> dict[str, str]:
 
 def cmd_edit(args) -> int:
     """Writing verbs (R2 W2): new, edit, rename, restore, status set, link, unlink."""
-    from catalyst import edit
+    from catalyst import edit, merge_table
     from catalyst.corpus import load_corpus
-    from catalyst.ids import resolve_signer
+    from catalyst.ids import resolve_signer, writable
 
     dep = open_deployment(args)
     _warn_thin(getattr(args, "intent", None) or [])
@@ -1018,7 +1092,11 @@ def cmd_edit(args) -> int:
     try:
         if getattr(args, "tier", None) is not None:
             journal_check_tier(dep, args.tier)  # before anything is written (rr-META-006)
-        signer = resolve_signer(dep, corpus, args.as_user, *_edit_command(dep, args))
+        if args.edit in ("edit", "link", "unlink", "rename") and merge_table.in_force(dep):
+            writable(dep)
+            signer = resolve_signer(dep, corpus, args.as_user)  # `edit` asks the table first, then for the grant
+        else:
+            signer = resolve_signer(dep, corpus, args.as_user, *_edit_command(dep, args))
         if args.edit == "new":
             values = {}
             for spec in args.field or []:
@@ -1087,14 +1165,6 @@ def cmd_edit(args) -> int:
                 command=args.cmd or "catalyst edit",
                 tier=args.tier,
             )
-            if getattr(res, "proposal", None):
-                if args.json:
-                    print(
-                        json.dumps({"id": res.id, "proposal": res.proposal, "touched": [str(p) for p in res.touched]})
-                    )
-                else:
-                    print(f"{res.id} is linked: the edit is a proposal, {res.proposal}, waiting for its decision")
-                return 0
         else:
             verb = edit.unlink if args.edit == "unlink" else edit.link
             res = verb(
@@ -1111,10 +1181,20 @@ def cmd_edit(args) -> int:
     except (edit.EditError, IdError, JournalError) as exc:
         print(f"catalyst: {exc}", file=sys.stderr)
         return 1
+    proposal = getattr(res, "proposal", None)
+    by, waits = getattr(res, "decided_as", None) or [], getattr(res, "waits_for", None) or {}
     if args.json:
-        print(json.dumps({"id": res.id, "file": str(res.file), "touched": [str(p) for p in res.touched]}))
+        done = {"id": res.id, **({"proposal": proposal} if proposal else {"file": str(res.file)})}
+        done |= {"touched": [str(p) for p in res.touched]}
+        print(json.dumps(done | ({"decided_as": by} if by else {}) | ({"waits_for": waits} if waits else {})))
+    elif proposal and waits:
+        print(f"{res.id}: the change is a proposal, {proposal}, waiting for its decision")
+        for part, roles in waits.items():
+            print(f"  {part}: decided by {' or '.join(roles)}")
+    elif proposal:
+        print(f"{res.id} is linked: the edit is a proposal, {proposal}, waiting for its decision")
     else:
-        print(f"{res.id}  {res.file}")
+        print(f"{res.id}  {res.file}" + (f"  (decided as {', '.join(by)})" if by else ""))
         for p in res.touched[1:]:
             print(f"  also updated {p}")
     return 0
@@ -1528,7 +1608,12 @@ def cmd_inbox(args) -> int:
 
     doc = provider.pointer(dep)
     snapshot = provider.read_snapshot(doc) if doc else None  # the reader's grants, read with no network
-    found = inbox.inbox(dep, load_corpus(dep), snapshot.get("grants") if snapshot else None)
+    reader = None
+    if snapshot and "role_ids" in snapshot:
+        user = {"provider_roles": snapshot["role_ids"], "administers": snapshot.get("administers")}
+        held = provider.held_role_ids(user, (dep.pointer or {}).get("project_name"))
+        reader = {"held": held, "names": [n for n in (snapshot.get("username"), snapshot.get("name")) if n]}
+    found = inbox.inbox(dep, load_corpus(dep), snapshot.get("grants") if snapshot else None, reader)
     print(json.dumps(found, indent=2) if args.json else inbox.render(found), end="\n" if args.json else "")
     return 0
 
@@ -1642,20 +1727,25 @@ def cmd_where(args) -> int:
 def cmd_reconcile(args) -> int:
     """`reconcile <RECON-id> <verb>` (rr-META-016, INV-21): the role-gated
     decision on a reconciliation case."""
-    from catalyst import edit
+    from catalyst import edit, merge_table, proposals
     from catalyst.corpus import load_corpus
-    from catalyst.ids import resolve_signer
+    from catalyst.ids import resolve_signer, writable
 
     dep = open_deployment(args)
     corpus = load_corpus(dep)
     try:
         content = _read_from(args.from_file) if args.from_file else None
+        needed: str | None = edit.reconcile_command(corpus, args.case, args.verb)
+        case = corpus.artifacts.get(args.case)
+        if case and proposals.is_proposal(case[0]) and merge_table.in_force(dep):
+            writable(dep)
+            needed = None  # `reconcile` asks the table first, then for the grant
         res = edit.reconcile(
             dep,
             corpus,
             args.case,
             args.verb,
-            resolve_signer(dep, corpus, args.as_user, edit.reconcile_command(corpus, args.case, args.verb)),
+            resolve_signer(dep, corpus, args.as_user, needed),
             args.text or "",
             args.intent or [],
             content,
@@ -1689,7 +1779,11 @@ def cmd_propose(args) -> int:
         res = proposals.propose(
             dep, corpus, args.id, _read_from(args.from_file), signer, args.title, args.intent or [], args.tier
         )
-        found = proposals.info(dep, load_corpus(dep), load_corpus(dep).artifacts[res.id][0])
+        corpus = load_corpus(dep)
+        case = corpus.artifacts[res.id][0]
+        found = proposals.info(dep, corpus, case)
+        if decided := proposals.decided_by(dep, corpus, case):
+            found["decided_by"] = decided
     except (proposals.ProposalError, EditError, IdError, JournalError, OSError) as exc:
         print(f"catalyst: {exc}", file=sys.stderr)
         return 1
@@ -1700,6 +1794,8 @@ def cmd_propose(args) -> int:
             f"{res.id}: proposes a change to {found['entity']} ({found['path']}), journaled; decided with "
             f"`catalyst reconcile {res.id} accept|accept-with-edits|reject|propose|close`"
         )
+        for part, roles in (found.get("decided_by") or {}).items():
+            print(f"  {part}: decided by {' or '.join(roles)}")
     return 0
 
 
@@ -2678,15 +2774,53 @@ def _look_after_sync(dep, old: str) -> None:
         print(f"catalyst: the merges brought in were not looked at ({exc})")
 
 
+def _by_hand(args, share, signer: dict) -> str:
+    """For a push's preview: what of it the signer decides by a role, and what others decide (FR-000640). Empty where
+    the merge table is off, and with `--yes`, which shows no preview."""
+    from catalyst.edit import shown
+
+    found = [] if args.yes else share.by_hand(signer)
+    lines = []
+    for one in found:
+        if one.decided:
+            by = ", ".join(sorted({r for roles in one.decided.values() for r in roles}))
+            lines.append(f"  {one.entity}: {', '.join(map(shown, one.decided))}, decided as {by}")
+    waiting = [f"  {one.entity}: {one.waiting()}: becomes a proposal with --propose" for one in found if one.waits_for]
+    if waiting and share.driver == "git":
+        waiting.append(
+            "  (without a server this is advice: who may push to the repository can publish without catalyst)"
+        )
+    return "".join(f"\n{line}" for line in [*lines, *waiting])
+
+
 def _asking(args, act, undone: str = "nothing was published"):
     """`act` (a push or a pull), given the answers, asking about each part both sides changed (law L4: the person's to say): on a
     terminal one by one; anywhere else they are printed for the user, nothing is done, and this returns None."""
+    from catalyst.by_hand import PROPOSE, NotDecidedError
     from catalyst.shared_merge import DISPUTED, SHARED, UnansweredError
 
     answers = _answers(args)
+    if getattr(args, "propose", False):
+        answers[PROPOSE] = "yes"
     while True:
         try:
             return act(answers)
+        except NotDecidedError as exc:
+            print("changed here, and decided by others:")
+            for f in exc.findings:
+                print(f"  {f.entity}: {f.waiting()}")
+            if sys.stdin.isatty():
+                if input("make these a proposal for them, and publish the rest? [y/N] ").strip().lower() == "y":
+                    answers[PROPOSE] = "yes"
+                    continue
+                print(f"catalyst: {undone}", file=sys.stderr)
+                return None
+            print(
+                f"catalyst: {undone}. Show the user the above, then re-run with `--propose` once they agree: each "
+                "becomes a proposal for who decides it, and the rest is published",
+                file=sys.stderr,
+            )
+            return None
         except UnansweredError as exc:
             for q in exc.questions:
                 print(f"{q.title}: changed on both sides  [{q.code}]\n{q.show()}")
@@ -3010,13 +3144,17 @@ def cmd_criterion(args) -> int:
         if pv.empty:
             print(pv.describe())
             return 0
-        if not _assented(args, pv.describe()):
+        from catalyst.store import GitShare
+
+        if not _assented(args, pv.describe() + _by_hand(args, GitShare(dep), signer)):
             return NEEDS_ASSENT
         res = _asking(args, lambda answers: cr.push(dep, signer, args.message, open_pr=not args.no_pr, answers=answers))
         if res is None:
             return NEEDS_ASSENT
         for case in res.cases:
             print(f"{case} holds the versions you dispute: the shared one stands until it is decided")
+        for case in res.proposed:
+            print(f"{case} proposes what others decide of your changes")
         _wrong_together(res.together)
         if res.commits == 0:
             print("nothing to push: the working copy matches the shared branch")
@@ -3161,7 +3299,7 @@ def cmd_share(args) -> int:
         else:
             print(pv.describe())
         return 0
-    if not _assented(args, pv.describe()):
+    if not _assented(args, pv.describe() + _by_hand(args, share, signer)):
         return NEEDS_ASSENT
     res = _asking(args, lambda answers: share.push(signer, args.message, open_pr=not args.no_pr, answers=answers))
     if res is None:
@@ -3169,6 +3307,8 @@ def cmd_share(args) -> int:
     if not args.json:
         for case in res.get("cases") or ():
             print(f"{case} holds the versions you dispute: the shared one stands until it is decided")
+        for case in res.get("proposed") or ():
+            print(f"{case} proposes what others decide of your changes")
         _wrong_together(res.get("together") or [])
     if args.json:
         print(json.dumps(res, indent=2))
@@ -4387,6 +4527,19 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=cmd_merge)
 
+    for verb, text in (
+        ("on", "an admin agrees to the merge table as it is now: its roles decide from here on"),
+        ("off", "an admin turns the merge table off: no role decides a part by it"),
+    ):
+        q = ms.add_parser(verb, help=text)
+        q.add_argument("--yes", action="store_true", help="the admin agreed to what is shown (exit 3 without)")
+        q.add_argument(
+            "--as", dest="as_user", help="you, as logged in (an admin): never another person (fw-IDENTITY-000002)"
+        )
+        q.add_argument("--intent", action="append", help="why (repeatable; journaled)")
+        q.add_argument("--json", action="store_true")
+        q.set_defaults(func=cmd_merge)
+
     p = sub.add_parser("restore", help="write an entity back as it stood at a time: a new journaled change")
     p.add_argument("id")
     p.add_argument(
@@ -5031,6 +5184,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     q.add_argument("--no-pr", action="store_true", help="git: push the branch without opening a pull request")
     q.add_argument("--yes", action="store_true", help="the user agreed to publish what the preview shows (INV-4)")
+    q.add_argument(
+        "--propose",
+        action="store_true",
+        help="the user agreed: what others decide of the changes becomes proposals for them, and the rest is published",
+    )
     _add_answers(q)
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=cmd_share)
@@ -5170,6 +5328,11 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--no-pr", action="store_true", help="push the branch without opening a pull request")
     q.add_argument("--url", help="the criterion repository, when the deployment is still local only")
     q.add_argument("--yes", action="store_true", help="the user agreed to publish what the preview shows (INV-4)")
+    q.add_argument(
+        "--propose",
+        action="store_true",
+        help="the user agreed: what others decide of the changes becomes proposals for them, and the rest is published",
+    )
     _add_answers(q)
     q.set_defaults(func=cmd_criterion)
     q = cs.add_parser("sync", help="fast-forward to the shared branch (refuses with local work)")

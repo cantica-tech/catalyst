@@ -105,6 +105,7 @@ def test_the_server_refuses_a_role_the_signer_does_not_hold(seeded, monkeypatch,
     monkeypatch.setattr(app, "loaded", lambda: (1, None, None))
     monkeypatch.setattr(corpus, "roles", lambda dep: roles)
     monkeypatch.setattr(app, "_check_grants", lambda user, entries: None)
+    monkeypatch.setattr(app, "_check_table", lambda *a: None)  # there is no criterion here to read a table from
     _claiming(monkeypatch, **fields)
     ledger = _line("sub-carol", "Ca12Rl34", "carol")
     if refused is None:

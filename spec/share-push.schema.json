@@ -52,6 +52,13 @@
       },
       "description": "git: the RECON- cases that hold what this push disputes (REQ-000146)."
     },
+    "proposed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The proposals made of what others decide of the changes, by the merge table in force (REQ-000149)."
+    },
     "together": {
       "type": "array",
       "description": "What is wrong only since this work met what others published: neither had it alone (REQ-000146).",
