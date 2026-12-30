@@ -44,6 +44,7 @@ then changes a setting, not the module's code.
 | Code | Opengrep | LGPL-2.1 | The engine is sound; the choice of rules matters most (§8) |
 | Secrets | detect-secrets or Gitleaks through ASH; Betterleaks beside it | Apache-2.0, MIT, MIT | Must read the whole git history |
 | Dependencies | Grype through ASH, or OSV-Scanner beside it | Apache-2.0 | Both can use a downloaded vulnerability list |
+| Container images | Trivy, or Grype with Syft | Apache-2.0 | See §5; not part of the trial |
 | Build workflows | zizmor through ASH | MIT | |
 | Infrastructure files | Checkov through ASH | Apache-2.0 | Only where a project has such files |
 | Publications | Ferret Scan | Apache-2.0 | Personal data, secrets, confidentiality markings, document and image metadata; offline, hides the values it finds |
@@ -66,7 +67,7 @@ and a short YAML file, the **tool definition**, says how a given tool fulfils it
 
 | The interface asks | The definition answers |
 | --- | --- |
-| What can you check? | `checks`: `code`, `secrets`, `dependencies`, `workflows`, `infrastructure`, `publication`, `metadata`, `models` |
+| What can you check? | `checks`: `code`, `secrets`, `dependencies`, `workflows`, `infrastructure`, `images`, `publication`, `metadata`, `models` |
 | Are you installed, and are you the right one? | `version`, and one `sha256` per system |
 | Scan this | `run`: the command, with `{target}` and `{report}` filled in |
 | Did you finish? | `exit`: what each exit code means; an unlisted code means "did not finish" |
@@ -222,6 +223,28 @@ No tool recognizes a trade secret nobody has listed. A clean result means "none
 of the known terms or patterns", and the command says so. For the public, a
 person still approves the first publication of each kind.
 
+### Container images
+
+An image is a publication too, and one that goes stale: a flaw found next month
+is in the image released today.
+
+1. **Build** every architecture that ships, without pushing.
+2. **Check** each one: system and language packages, secrets, and how the image is
+   built.
+3. **Decide**, and stop here when something blocks.
+4. **Push the bytes that were checked**, named by digest. Building again could give
+   a different image. Images attached to a release as files count as well.
+5. **Record** the report and the list of what the image contains (SBOM).
+6. **Check released images again** every day, against the fresh vulnerability list.
+
+- **It works without a pipeline.** `publish-check` takes an image as its path, so a
+  project that releases from a person's machine has the same check.
+- **How an image is built is its own check.** A base image named by tag only, a
+  download without a checksum, a process running as root and build tools left in
+  the image match no vulnerability list.
+- **Tools:** Trivy covers all of it in one; Grype with Syft covers the packages and
+  the SBOM. Neither has been tried on an image yet.
+
 ## 6. Authorized models
 
 The module does not decide which models are allowed: it reads what the environment
@@ -328,6 +351,8 @@ Lessons, each reflected above:
 | How long before an older finding is due? | Critical 7 days, high 30, medium 90, low none |
 | What blocks when no model list exists? | Nothing; the report says "not known" and `setup` asks for a list |
 | May an accepted risk be renewed? | Yes, by a person, for at most 90 days each time |
+| Which released images are checked again? | The latest, and every version still supported |
+| Does a flaw with no fix available block an image? | No: it is listed, with a due date |
 
 ## 11. Steps
 
@@ -337,7 +362,7 @@ Lessons, each reflected above:
    `triage`.
 3. **Pull requests and the daily scan:** `gate` and `watch`, first on catalyst's
    own repositories, reporting without blocking until the noise is acceptable.
-4. **Publications:** audiences, the list of terms, `publish-check`.
+4. **Publications:** container images, audiences, the list of terms, `publish-check`.
 5. **Models:** the lists read from the environment, `models`.
 6. **Later:** scanning while an agent writes.
 
