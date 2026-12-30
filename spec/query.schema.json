@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cantica-tech/catalyst/spec/query.schema.json",
+  "title": "catalyst query",
+  "description": "What `catalyst query <source> --json` prints: the items of one source that meet every condition, or how many have each value of a field (REQ-000151). `items` is given without `--count-by`; `count_by` and `counts` with it.",
+  "type": "object",
+  "required": ["source", "where", "found"],
+  "additionalProperties": false,
+  "properties": {
+    "source": { "type": "string", "description": "A type's prefix, `rule` or `gates`." },
+    "where": { "type": "array", "items": { "type": "string" }, "description": "The conditions, as given." },
+    "found": { "type": "integer", "minimum": 0, "description": "How many items meet them, whatever `--limit` gives." },
+    "items": {
+      "type": "array",
+      "description": "Each item's chosen fields by name, by ID order: at most `--limit` of them.",
+      "items": {
+        "type": "object",
+        "additionalProperties": {
+          "type": ["string", "boolean", "array", "null"],
+          "items": { "type": "string" },
+          "description": "Null: unset. An array for a field that may hold several values, or one read through a link."
+        }
+      }
+    },
+    "count_by": { "type": "string", "description": "The field counted." },
+    "counts": {
+      "type": "array",
+      "description": "In the field's own order when its values are listed, else by value; unset last. An item with several values counts under each.",
+      "items": {
+        "type": "object",
+        "required": ["value", "count"],
+        "additionalProperties": false,
+        "properties": {
+          "value": { "type": ["string", "null"], "description": "Null: unset." },
+          "count": { "type": "integer", "minimum": 1 }
+        }
+      }
+    }
+  }
+}

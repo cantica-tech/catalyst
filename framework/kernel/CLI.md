@@ -138,6 +138,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst journal redact <blob>` | redact journaled content: a tombstone entry, the blobs out of the pins | `--as`, `--intent`, `--json`, `--tier` |
 | `catalyst journal pin` | pin every referenced blob so git gc keeps it | `--share` |
 | `catalyst list <type>` | read-only: artifacts of a type, rules, users, roles or templates | `--filter`, `--json`, `--type` |
+| `catalyst query <source>` | read-only: the artifacts, rules or gates that meet conditions, listed or counted | `--count-by`, `--json`, `--limit`, `--select`, `--where` |
 | `catalyst view <id>` | read-only: artifacts or rules, their links both ways and their history | `--json` |
 | `catalyst backlog` | read-only: open work by type and status, missing links, idle rules | `--json` |
 | `catalyst repair derived` | every derived field (another type's back-reference) from its sources, journaled | `--as`, `--json`, `--tier` |
@@ -1982,7 +1983,7 @@ finding(s) added: …`, computed by catalyst, and they are said on stderr. A
 UI runs an admin's write with `--preview`, then with `--forewarned` once
 they confirm.
 
-### Read-only views: `list`, `view`, `backlog`, `journal show`, `graph`, `impact`, `brief`, `inbox`
+### Read-only views: `list`, `query`, `view`, `backlog`, `journal show`, `graph`, `impact`, `brief`, `inbox`
 
 Computed from the working copy and the entity type definitions; none of them
 writes. `view`, `impact` and `journal show --artifact <id> --content` take an
@@ -2000,6 +2001,28 @@ generate its types from.
   to one family), or `all`.
   A filter keeps items whose field matches, with `*`/`?` wildcards. An
   unknown type exits `1` and names the known ones.
+- `catalyst query <source> [--where <condition>]… [--select <fields>]
+  [--count-by <field>] [--limit <n>]`: the items of one source that meet
+  every condition. The source is an entity type (its prefix, name or folder),
+  `rule` (`id`, `title`, `domain`, `strength`, `retired`, `file`) or `gates`
+  (`id`, `kind`, `source`: what `gate --list` lists).
+  - A condition is written as a gate's `when`: `Status not in Fixed, Closed`,
+    `Opened at least 2026-12-01`, `Assignee is empty`. In a field that holds
+    several values, `is`, `in`, `at least` and `at most` hold when one of them
+    does, `is not` and `not in` when none is the value refused. An ID may be
+    short.
+  - `<Reference field>.<field>` reads a field of what the reference cites, one
+    link away: `Targets.domain is STRUCTURE`. `impact` follows links further.
+  - `--select id,title,Status` chooses the fields (a link's too); without it, an
+    item's ID, status and title, or a gate's kind and source. `--limit` gives the
+    first ones by ID and still says how many there are. `--count-by Status`
+    counts the items under each value instead, an item with several under each.
+  - What cannot be answered is refused, never answered with nothing: an unknown
+    source, field, value or ID, an order asked of a field that has none, and
+    `gates` while a declaration is malformed exit `1`, naming what is allowed. A
+    question nothing meets prints `(none)` and exits `0`. `--count-by` with
+    `--select` or `--limit` exits `2`. The payload is described by
+    `spec/query.schema.json`.
 - `catalyst view <ID>`: one artifact or rule, its fields, the IDs it links
   to, the artifacts linking to it and its journal entries; a rule also
   gives its `title`, `status`, `domain` and `text` (its own section, read
@@ -2998,6 +3021,7 @@ What each command prints with `--json`, and the JSON Schema in `spec/` that desc
 | `catalyst journal show` | `spec/history.schema.json`, `spec/journal.schema.json` |
 | `catalyst journal redact` | `spec/journal-entry.schema.json` |
 | `catalyst list` | `spec/list.schema.json` |
+| `catalyst query` | `spec/query.schema.json` |
 | `catalyst view` | `spec/view.schema.json` |
 | `catalyst backlog` | `spec/backlog.schema.json` |
 | `catalyst repair derived` | `spec/repair-derived.schema.json` |
@@ -3204,6 +3228,12 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 | `catalyst list` | `<type>` | an entity type (prefix, name or folder), rule, user, role, template, or all |
 |  | `--filter` `KEY=VALUE` | keep items whose KEY matches VALUE (* and ? wildcards; repeatable) |
 |  | `--type` `TEMPLATE_TYPE` | with `template`: one template family |
+|  | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst query` | `<source>` | an entity type (prefix, name or folder), rule or gates |
+|  | `--where` `CONDITION` | `<Field> is\|is not\|in\|not in\|at least\|at most <value>`, `<Field> is set\|is empty`; `<Reference field>.<field>` reads what it cites (repeatable: all must hold) |
+|  | `--select` `FIELDS` | the fields to give, comma-separated (default: ID, status, title) |
+|  | `--count-by` `FIELD` | how many have each value of this field, instead of the items |
+|  | `--limit` `N` | give only the first N (how many there are is still said) |
 |  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst view` | `<id>` … | an artifact or rule ID; several print each view in turn (with --json, one JSON array) |
 |  | `--json` | machine-readable output (JSON on stdout) |

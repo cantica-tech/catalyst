@@ -2584,6 +2584,29 @@ def _gate_proposals(args, dep, corpus) -> int:
     return 0
 
 
+def cmd_query(args) -> int:
+    """`catalyst query` (REQ-000151): exit 1, saying why, for a question that cannot be answered; 0 for one that
+    nothing meets."""
+    from catalyst import query
+    from catalyst.corpus import load_corpus
+
+    if args.count_by and (args.select or args.limit is not None):
+        print("catalyst: query --count-by counts items; it does not take --select or --limit", file=sys.stderr)
+        return EXIT_USAGE
+    if args.limit is not None and args.limit < 1:
+        print("catalyst: query --limit must be at least 1", file=sys.stderr)
+        return EXIT_USAGE
+    dep = open_deployment(args)
+    select = args.select.split(",") if args.select else None
+    try:
+        answer = query.query(dep, load_corpus(dep), args.source, args.where, select, args.count_by, args.limit)
+    except query.QueryError as exc:
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(answer, ensure_ascii=False) if args.json else query.render(answer))
+    return 0
+
+
 def cmd_unrecorded(args) -> int:
     from catalyst import unrecorded
 
@@ -4514,6 +4537,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--type", dest="template_type", help="with `template`: one template family")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_view, view="list")
+
+    p = sub.add_parser("query", help="read-only: the artifacts, rules or gates that meet conditions, listed or counted")
+    p.add_argument("source", help="an entity type (prefix, name or folder), rule or gates")
+    p.add_argument(
+        "--where",
+        action="append",
+        metavar="CONDITION",
+        help="`<Field> is|is not|in|not in|at least|at most <value>`, `<Field> is set|is empty`; "
+        "`<Reference field>.<field>` reads what it cites (repeatable: all must hold)",
+    )
+    p.add_argument(
+        "--select", metavar="FIELDS", help="the fields to give, comma-separated (default: ID, status, title)"
+    )
+    p.add_argument("--count-by", metavar="FIELD", help="how many have each value of this field, instead of the items")
+    p.add_argument("--limit", type=int, metavar="N", help="give only the first N (how many there are is still said)")
+    p.add_argument("--json", action="store_true", help="machine-readable output (JSON on stdout)")
+    p.set_defaults(func=cmd_query)
 
     p = sub.add_parser("view", help="read-only: artifacts or rules, their links both ways and their history")
     p.add_argument(

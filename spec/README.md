@@ -31,6 +31,7 @@ against its schema, with the checker in `tests/schema_check.py`.
 | `merge-switch.schema.json` | `catalyst merge on --json` | — |
 | `merge-switch.schema.json` | `catalyst merge off --json` | — |
 | `try.schema.json` | `catalyst try <verb …> --json` | — (the host runs it, design 27) |
+| `query.schema.json` | `catalyst query <source> --json` | — |
 | `gate.schema.json` | `catalyst gate [<range>] --json` | — (CI runs it as a required check) |
 | `gate-list.schema.json` | `catalyst gate --list --json` | — |
 | `gate-rules.schema.json` | `catalyst gate --rules --json` | — |

@@ -17,6 +17,11 @@ messages.
   `IAM/gates.json`, which no command listed, the pull-request rules and the landing policy. A malformed declaration is
   reported beside the kinds that can be read. `--json` is described by `spec/gate-list.schema.json` (REQ-000150,
   FR-000641, FR-000642, STEP-000248).
+- Added: `catalyst query <source>` answers a question about a deployment: which artifacts of a type, rules or gates meet
+  every `--where`, written as a gate's `when`, with a field of what an item cites one link away
+  (`Targets.domain is STRUCTURE`). `--select`, `--count-by` and `--limit` choose what is printed. A misspelt field or
+  value is refused, naming what is allowed. `--json` is described by `spec/query.schema.json` (REQ-000151, FR-000643 to
+  FR-000645, STEP-000249).
 
 ## 0.142.0 — 2026-12-29
 
