@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## 0.143.0 — unreleased
+## 0.143.0 — 2026-12-31
 
 - Added: a module can add a command group to `catalyst`. `module.yaml`'s `command_group` names it and the program behind
   it, one `.py` or `.pyz` file the module ships, and `catalyst <group> …` runs that program from the project's root and
