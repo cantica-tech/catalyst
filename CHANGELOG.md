@@ -22,6 +22,9 @@ messages.
   (`Targets.domain is STRUCTURE`). `--select`, `--count-by` and `--limit` choose what is printed. A misspelt field or
   value is refused, naming what is allowed. `--json` is described by `spec/query.schema.json` (REQ-000151, FR-000643 to
   FR-000645, STEP-000249).
+- Fixed: `catalyst list --filter` answered `(none)` for a field that does not exist, and never matched an item kept as a
+  table row, such as a roadmap item. A field that nothing listed has is now refused, naming those there are, and a table
+  row is matched on its cells. What `list` prints for an item is unchanged (BUG-000113).
 
 ## 0.142.0 — 2026-12-29
 

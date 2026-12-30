@@ -39,6 +39,35 @@ def test_list_refuses_an_unknown_type_and_a_bad_filter(tmp_path):
         views.parse_filters(["status"])
 
 
+def test_list_refuses_a_filter_on_a_field_nothing_has(tmp_path, capsys):
+    """BUG-000113: a misspelt field answered `(none)`, as if nothing matched."""
+    dep, corpus = _dep(tmp_path)
+    for kind in ("ITEM", "rule", "user", "all"):
+        with pytest.raises(views.ViewError, match=f"no field `Statuss` to filter `{kind}` on: one of "):
+            views.list_items(dep, corpus, kind, views.parse_filters(["Statuss=Open"]))
+    argv = ["--project", str(dep.project_root), "list", "ITEM"]
+    capsys.readouterr()
+    assert main([*argv, "--filter", "Statuss=Open"]) == 1
+    said = capsys.readouterr()
+    assert said.out == "" and "Status" in said.err
+    assert main([*argv, "--filter", "Status=Done"]) == 0  # a field it has: nothing matching is an answer
+    assert "(none)" in capsys.readouterr().out
+
+
+def test_a_filter_on_a_field_no_item_has_set_finds_nothing(tmp_path):
+    """A type's declared field is known though no item carries it, and `all` takes a field any kind has."""
+    project = make_project(tmp_path)
+    path = project / ".criterion" / "items" / "ITEM-000001-first-item.md"
+    write(path, "\n".join(r for r in path.read_text(encoding="utf-8").splitlines() if "**Subs**" not in r) + "\n")
+    dep = load(project)
+    corpus = load_corpus(dep)
+    assert views.list_items(dep, corpus, "ITEM", views.parse_filters(["subs=*"])) == []
+    assert [r["id"] for r in views.list_items(dep, corpus, "all", views.parse_filters(["Item=*"]))] == [SUB]
+    path.unlink()
+    dep = load(project)
+    assert views.list_items(dep, load_corpus(dep), "ITEM", views.parse_filters(["title=x"])) == []  # no item at all
+
+
 def test_view_shows_links_both_ways(tmp_path):
     dep, corpus = _dep(tmp_path)
     item = views.view(dep, corpus, ITEM)
@@ -287,6 +316,11 @@ def test_a_table_row_is_listed_with_its_place_and_viewed_from_it(tmp_path):
     corpus = load_corpus(dep)
     listed = [r for r in views.list_items(dep, corpus, "all", []) if r["type"] == "ROW"]
     assert listed == [{"id": row, "type": "ROW", "file": "rows/rows.md", "line": 5}]
+    for kind in ("ROW", "all"):  # a row is found by its cells, and printed as before (BUG-000113)
+        assert views.list_items(dep, corpus, kind, views.parse_filters(["Title=First row"])) == listed
+    assert views.list_items(dep, corpus, "ROW", views.parse_filters(["Status=Done"])) == []
+    with pytest.raises(views.ViewError, match="no field `Nope`"):
+        views.list_items(dep, corpus, "ROW", views.parse_filters(["Nope=x"]))
     for asked in (row, "ROW-000001"):
         shown = views.view(dep, corpus, asked)
         assert shown["id"] == row and shown["row"] is True and shown["title"] == "First row"

@@ -1999,8 +1999,10 @@ generate its types from.
   `user` (the signers ledger, with the people of a retired registry),
   `role` (the roles template, for display), `template` (`--type` narrows
   to one family), or `all`.
-  A filter keeps items whose field matches, with `*`/`?` wildcards. An
-  unknown type exits `1` and names the known ones.
+  A filter keeps items whose field matches, with `*`/`?` wildcards; for an
+  item kept as a table row, its cells are its fields. An unknown type, or a
+  filter on a field the type does not have, exits `1` and names the known
+  ones.
 - `catalyst query <source> [--where <condition>]… [--select <fields>]
   [--count-by <field>] [--limit <n>]`: the items of one source that meet
   every condition. The source is an entity type (its prefix, name or folder),
