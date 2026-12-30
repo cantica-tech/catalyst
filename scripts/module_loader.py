@@ -206,6 +206,9 @@ class ModuleManifest:
     # ADR-000053: which of its roles decides and writes each part of its types, as declared; `catalyst.merge_table`
     # reads and checks it, and a criterion's `IAM/merge.json` overlays it
     merge: Any = None
+    # REQ-000152: the command group it adds to `catalyst` and the program behind it, as declared;
+    # `catalyst.command_groups` checks and runs it
+    command_group: Any = None
     # module v3 M4: the module's own meta-rule and invariant namespace
     # (`rr-<NS>-NNN`, `INV-<NS>-n`) and old IDs that now name new ones
     namespace: str | None = None
@@ -773,6 +776,7 @@ def load_module(
         tiers=tiers,
         pull_requests=data["pull_requests"] if isinstance(data.get("pull_requests"), dict) else {},
         merge=data.get("merge"),
+        command_group=data.get("command_group"),
         namespace=str(data["namespace"]).upper() if data.get("namespace") else None,
         aliases={str(k): str(v) for k, v in (data.get("aliases") or {}).items()},
         guides=guides,

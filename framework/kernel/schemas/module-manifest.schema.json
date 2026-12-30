@@ -262,6 +262,31 @@
         }
       }
     },
+    "command_group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "program"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,30}$",
+          "description": "The word after `catalyst`: never a kernel command's or another installed module's group."
+        },
+        "program": {
+          "type": "string",
+          "pattern": "\\.pyz?$",
+          "description": "The program's path in the module, with `/`: one self-contained Python file."
+        },
+        "summary": {
+          "type": "string",
+          "description": "What the group is for, in `catalyst --help`."
+        }
+      },
+      "description": "The command group the module adds to `catalyst` (REQ-000152): `name`, the `program` behind it (a self-contained `.py` or `.pyz` the module ships) and optionally a `summary`. `catalyst <name> …` runs the program from the project's root and passes on its exit code, once this machine trusts that exact file (`catalyst module trust`). Without it: no command."
+    },
     "guides": {
       "type": "object",
       "description": "The module's guides (fw-STRUCTURE-000039), by name: how to write one kind of file. Each has a `version` (its template `guides/<name>/TEMPLATE-GUIDE-<NAME>-v<version>.md`, placeholders `{{agent}}`, `{{project}}`, `{{guide}}`, `{{version}}`), the `applies_to` globs of the files it governs, and optionally the module's `command` that writes one. Rendered once into the criterion's `guides/<name>.md`; `catalyst guide for <path>` serves it (kernel >= 0.128.0).",

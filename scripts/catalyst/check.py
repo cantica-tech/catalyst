@@ -148,6 +148,9 @@ def run(dep: Deployment) -> Report:
 
     report.errors += [f"landing: {p}" for p in landing.problems(dep, corpus)]
     report.warnings += [f"landing: {w}" for w in landing.warnings(dep)]
+    from catalyst import command_groups
+
+    report.errors += [f"command groups: {p}" for p in command_groups.problems(dep)]
     from catalyst import merge_table
 
     report.errors += [f"merge table: {p}" for p in merge_table.problems(dep)]

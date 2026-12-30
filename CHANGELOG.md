@@ -6,6 +6,26 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.143.0 — 2026-12-31
+
+- Added: a module can add a command group to `catalyst`. `module.yaml`'s `command_group` names it and the program behind
+  it, one `.py` or `.pyz` file the module ships, and `catalyst <group> …` runs that program from the project's root and
+  passes on its exit code. A machine runs it only once somebody there has trusted that exact file, with the new
+  `catalyst module trust <id>`; a changed program is asked about again. A malformed or clashing group is refused at
+  install and reported by `check` and `module audit` (REQ-000152, FR-000646, FR-000647, FR-000648, STEP-000250).
+- Added: `catalyst gate --list` lists every gate of a deployment, each with where it comes from: the approval gates of
+  `IAM/gates.json`, which no command listed, the pull-request rules and the landing policy. A malformed declaration is
+  reported beside the kinds that can be read. `--json` is described by `spec/gate-list.schema.json` (REQ-000150,
+  FR-000641, FR-000642, STEP-000248).
+- Added: `catalyst query <source>` answers a question about a deployment: which artifacts of a type, rules or gates meet
+  every `--where`, written as a gate's `when`, with a field of what an item cites one link away
+  (`Targets.domain is STRUCTURE`). `--select`, `--count-by` and `--limit` choose what is printed. A misspelt field or
+  value is refused, naming what is allowed. `--json` is described by `spec/query.schema.json` (REQ-000151, FR-000643 to
+  FR-000645, STEP-000249).
+- Fixed: `catalyst list --filter` answered `(none)` for a field that does not exist, and never matched an item kept as a
+  table row, such as a roadmap item. A field that nothing listed has is now refused, naming those there are, and a table
+  row is matched on its cells. What `list` prints for an item is unchanged (BUG-000113).
+
 ## 0.142.0 — 2026-12-29
 
 - Added: `catalyst merge on` and `merge off`. The merge table decides nothing until an admin of the criterion agrees to

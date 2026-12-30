@@ -18,6 +18,7 @@ import fnmatch
 import re
 from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 
 from catalyst import journal
 from catalyst.corpus import DOMAIN_ROW_RE, H1_RE, TABLE_ID_RE, Artifact, Corpus, Rule, norm_field, ref_values
@@ -31,20 +32,28 @@ class ViewError(Exception):
 
 
 # --- filters --------------------------------------------------------------
-def parse_filters(specs: list[str] | None) -> list[tuple[str, str]]:
+class Filter(NamedTuple):
+    """One `--filter`: the field's name as given, normalized (`key`), and the pattern its value matches."""
+
+    name: str
+    key: str
+    pattern: str
+
+
+def parse_filters(specs: list[str] | None) -> list[Filter]:
     """`key=value` pairs; the value may use `*` and `?` wildcards."""
     out = []
     for spec in specs or []:
         key, sep, value = spec.partition("=")
         if not sep or not key.strip():
             raise ViewError(f"--filter '{spec}' is not key=value")
-        out.append((norm_field(key), value.strip().strip('"').lower()))
+        out.append(Filter(key.strip(), norm_field(key), value.strip().strip('"').lower()))
     return out
 
 
-def _matches(row: dict, filters: list[tuple[str, str]]) -> bool:
+def _matches(row: dict, filters: list[Filter]) -> bool:
     fields = {norm_field(k): v for k, v in row.items()}
-    for key, pattern in filters:
+    for _, key, pattern in filters:
         value = fields.get(key)
         values = value if isinstance(value, list) else [value]
         if not any(fnmatch.fnmatchcase(str(v).lower(), pattern) for v in values if v is not None):
@@ -99,10 +108,28 @@ def kinds(dep: Deployment) -> dict[str, str]:
 
 
 def list_items(
-    dep: Deployment, corpus: Corpus, kind: str, filters: list[tuple[str, str]], template_family: str | None = None
+    dep: Deployment, corpus: Corpus, kind: str, filters: list[Filter], template_family: str | None = None
 ) -> list[dict]:
-    if kind.lower() == "all":
-        return [row for k in ["rule", *sorted(dep.etds)] for row in list_items(dep, corpus, k, filters)]
+    """The items of a kind (`kinds`, or `all`) that match every filter. A filter on a field that no kind listed has is
+    a ViewError naming those there are, never an empty answer (BUG-000113)."""
+    listed = ["rule", *sorted(dep.etds)] if kind.lower() == "all" else [kind]
+    found = [_listed(dep, corpus, k, template_family) for k in listed]
+    # nothing listed and no type to say what it would have: no field can be called wrong
+    if known := {norm_field(n): n for _, names in found for n in sorted(names)}:
+        for f in filters:
+            if f.key not in known:
+                names = ", ".join(sorted(known.values(), key=str.lower))
+                raise ViewError(f"no field `{f.name}` to filter `{kind}` on: one of {names}")
+    return [row for rows, _ in found for row, cells in rows if _matches({**cells, **row}, filters)]
+
+
+def _listed(
+    dep: Deployment, corpus: Corpus, kind: str, template_family: str | None
+) -> tuple[list[tuple[dict, dict[str, str]]], set[str]]:
+    """Every item of one kind, each with its table row's cells ({} for an item with a file of its own), which a
+    filter reads and the list does not print; and the names of the fields the kind has."""
+    cells: dict[str, dict[str, str]] = {}
+    names: set[str] = set()
     canon = kinds(dep).get(kind.lower())
     if canon is None:
         known = sorted({*dep.etds, "rule", "user", "role", "template"})
@@ -127,13 +154,17 @@ def list_items(
         rows = [r for r in _templates(dep) if template_family is None or r["family"].lower() == template_family.lower()]
     else:
         rows = [_artifact_row(dep, a) for a in corpus.by_prefix.get(canon, [])]
-        where = {i: (f, n) for i, prefix, f, n, _, _ in _rows(dep, corpus) if prefix == canon}
+        names = {"id", "type", "title", "file", *(f.name for f in dep.etds[canon].fields if f.name.lower() != "id")}
+        kept = [(i, f, n, c) for i, prefix, f, n, _, c in _rows(dep, corpus) if prefix == canon]
+        where = {i: (f, n) for i, f, n, _ in kept}
+        cells = {i: c for i, _, _, c in kept}
         for i in sorted(corpus.row_items.get(canon, ())):
             row: dict[str, object] = {"id": i, "type": canon}
             if i in where:  # the table it is a row of: `view` shows it from there
                 row.update({"file": _rel(dep, where[i][0]), "line": where[i][1]})
             rows.append(row)
-    return [r for r in rows if _matches(r, filters)]
+    items = [(r, cells.get(str(r.get("id")), {})) for r in rows]
+    return items, names.union(*(r.keys() | c.keys() for r, c in items))
 
 
 # --- journal show ---------------------------------------------------------
