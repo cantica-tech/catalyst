@@ -1348,11 +1348,49 @@ def _sync_run(args, dep, src, plan_only: bool) -> int:
         sys.stdout.write(sync.render(p, applied=True))
         if runtime:
             print(f"    update  runtime    .criterion/.venv  (catalyst {runtime})")
+        _group_notes(dep)
         print(
             "Next: the migrations' judgment steps above, a DEPLOYMENT.md history line (journaled), then `catalyst check`."
         )
     if runtime_note:
         print(f"catalyst: {runtime_note}", file=sys.stderr)
+    return 0
+
+
+def _group_notes(dep) -> None:
+    """Say which installed modules' programs this machine does not trust yet (REQ-000152)."""
+    from catalyst import command_groups
+    from catalyst.deployment import load, load_working_copy
+
+    # the modules as they are now: `dep` was read before the change
+    now = load_working_copy(dep.root) if dep.standalone else load(dep.project_root)
+    for line in command_groups.notes(now):
+        print(line)
+
+
+def _module_trust(args, dep) -> int:
+    """`catalyst module trust <id>` (REQ-000152): show the program a module's command group runs, and with `--yes`
+    let this machine run that exact file."""
+    from catalyst import command_groups
+
+    group = next((g for g in command_groups.groups(dep).values() if g.module == args.id), None)
+    if group is None:
+        print(f"catalyst: no installed module '{args.id}' with a command group that can run", file=sys.stderr)
+        return 1
+    try:
+        digest = group.sha256()
+        if command_groups.is_trusted(group, digest):
+            print(f"already trusted on this machine: the program of `catalyst {group.name}` ({digest})")
+            return 0
+        sys.stdout.write(command_groups.describe(group, digest))
+        if not args.yes:
+            print(f"Not trusted yet: once the user agrees, `catalyst module trust {args.id} --yes`.")
+            return command_groups.EXIT_ASK
+        command_groups.trust(group, digest)
+    except command_groups.GroupError as exc:
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return 1
+    print(f"trusted on this machine: `catalyst {group.name}` runs it. A changed program is asked about again.")
     return 0
 
 
@@ -1419,8 +1457,11 @@ def _module_command(args, dep) -> int:
         else:
             where = f" from {done['source']}" if done["source"] else ""
             print(f"installed module {done['id']} {done['version']}{where} ({done['files']} file(s), journaled)")
+            _group_notes(dep)
             print("Next: a DEPLOYMENT.md history line (journaled), then `catalyst check`.")
         return 0
+    if args.module_command == "trust":
+        return _module_trust(args, dep)
     if args.module_command == "available":
         try:
             found = modules.available(dep.root, args.id)
@@ -4030,6 +4071,60 @@ def _offer_preview(parser: argparse.ArgumentParser) -> None:
             )
 
 
+def top_commands(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
+    """The kernel's own top-level commands and their parsers."""
+    return next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction)).choices
+
+
+def _split_command(argv: list[str]) -> tuple[Path | None, bool, str | None, list[str]]:
+    """The global options before the command (`--project`'s directory, whether `--working-copy` is given), the
+    command word and what follows it; no command word when another option comes first."""
+    project, bare, i = None, False, 0
+    while i < len(argv) and argv[i].startswith("-"):
+        name, eq, value = argv[i].partition("=")
+        if name not in ("--project", "--working-copy"):
+            return project, bare, None, []
+        if not eq:
+            i += 1
+            value = argv[i] if i < len(argv) else ""
+        bare = bare or name == "--working-copy"
+        project = Path(value) if name == "--project" else project
+        i += 1
+    return project, bare, argv[i] if i < len(argv) else None, argv[i + 1 :]
+
+
+def _run_group(argv: list[str], parser: argparse.ArgumentParser) -> int | None:
+    """Run the command group `argv` names (REQ-000152); None when it names none: a kernel command, an option, or a
+    word no installed module declares, which argparse then answers."""
+    from catalyst import command_groups
+
+    project, bare, word, rest = _split_command(argv)
+    if word is None or word in top_commands(parser):
+        return None
+    if bare:
+        return None
+    try:
+        dep = load(project)
+    except (DeploymentNotFound, project_file.OldLayoutError):
+        return None
+    group = command_groups.groups(dep).get(word)
+    return None if group is None else command_groups.run(dep, group, rest)
+
+
+def _groups_help(argv: list[str]) -> str | None:
+    """The installed modules' command groups, for the end of `catalyst --help`; None without one."""
+    from catalyst import command_groups
+
+    if not {"-h", "--help"} & set(argv) or _split_command([a for a in argv if a not in ("-h", "--help")])[2]:
+        return None
+    try:
+        found = command_groups.groups(load(_split_command(argv)[0]))
+    except Exception:  # --help answers wherever it is asked
+        return None
+    lines = [f"  catalyst {g.name} …  {g.summary or 'a command group'} (module {g.module})" for g in found.values()]
+    return "\n".join(["command groups of the installed modules:", *lines]) if lines else None
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="catalyst", description=" ".join((__doc__ or "").split()))
     parser.add_argument("--version", action="version", version=f"catalyst {version_string()}")
@@ -4821,6 +4916,10 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--intent", action="append", help="why (repeatable; journaled)")
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=cmd_module)
+    q = mods.add_parser("trust", help="let this machine run the program behind a module's command group")
+    q.add_argument("id", help="the installed module")
+    q.add_argument("--yes", action="store_true", help="the user agreed to run it here (exit 3 without)")
+    q.set_defaults(func=cmd_module)
     q = mods.add_parser("available", help="the releases at the module's recorded repository (the network)")
     q.add_argument("id", help="the installed module")
     q.add_argument("--json", action="store_true")
@@ -5600,11 +5699,24 @@ def main(argv: list[str] | None = None) -> int:
 def _run(argv: list[str], failure: list[str]) -> int:
     """`main`'s work: parse `argv`, run its subcommand, report catalyst's own errors; each reported error is
     appended to `failure` for the command log."""
+    from catalyst import command_groups
+
     for stream in (sys.stdout, sys.stderr):  # UTF-8 out, whatever the code page (cp1252), so
         if hasattr(stream, "reconfigure"):  # git and hooks read it back; degrade, never crash
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+    parser = build_parser()
+    try:
+        code = _run_group(argv, parser)
+    except (command_groups.GroupError, OSError) as exc:
+        failure.append(str(exc))
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return 1
+    if code is not None:
+        return code
+    if groups_help := _groups_help(argv):
+        parser.epilog, parser.formatter_class = groups_help, argparse.RawDescriptionHelpFormatter
     argv, forewarn = _preview_and_forewarned(argv)
-    args = build_parser().parse_args(argv)
+    args = parser.parse_args(argv)
     if _working_copy_refused(args):
         failure.append("a project-only command was given --working-copy")
         return EXIT_USAGE

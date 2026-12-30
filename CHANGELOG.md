@@ -6,6 +6,14 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.143.0 — unreleased
+
+- Added: a module can add a command group to `catalyst`. `module.yaml`'s `command_group` names it and the program behind
+  it, one `.py` or `.pyz` file the module ships, and `catalyst <group> …` runs that program from the project's root and
+  passes on its exit code. A machine runs it only once somebody there has trusted that exact file, with the new
+  `catalyst module trust <id>`; a changed program is asked about again. A malformed or clashing group is refused at
+  install and reported by `check` and `module audit` (REQ-000152, FR-000646, FR-000647, FR-000648, STEP-000250).
+
 ## 0.142.0 — 2026-12-29
 
 - Added: `catalyst merge on` and `merge off`. The merge table decides nothing until an admin of the criterion agrees to

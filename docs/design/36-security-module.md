@@ -186,14 +186,15 @@ configuration error, which the module reports as `1`.
 the kernel, and a module has no field for one. The kernel may not name a module,
 so the feature is general:
 
-- A module's manifest declares a **command group** and the program behind it,
-  with its version and checksum.
+- A module's manifest declares a **command group** and the program behind it: one
+  file the module ships.
 - `catalyst <group> …` starts that program from the project's root and passes on
   its exit code. A group may not reuse the name of a kernel command or of another
   module's group.
-- This lets a module run code on the user's machine, which none does today.
-  Installing or upgrading such a module therefore names the program and asks
-  first.
+- This lets a module run code on the user's machine, which none does today, and a
+  colleague receives that code through a shared criterion without installing
+  anything. So each machine is asked once before the program first runs, and again
+  whenever its checksum changes (`catalyst module trust`).
 
 The program behind `catalyst security` is thin: it starts the tools, reads their
 reports, and records findings through the catalyst CLI. It detects nothing.
