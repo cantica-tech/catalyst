@@ -13,6 +13,10 @@ messages.
   passes on its exit code. A machine runs it only once somebody there has trusted that exact file, with the new
   `catalyst module trust <id>`; a changed program is asked about again. A malformed or clashing group is refused at
   install and reported by `check` and `module audit` (REQ-000152, FR-000646, FR-000647, FR-000648, STEP-000250).
+- Added: `catalyst gate --list` lists every gate of a deployment, each with where it comes from: the approval gates of
+  `IAM/gates.json`, which no command listed, the pull-request rules and the landing policy. A malformed declaration is
+  reported beside the kinds that can be read. `--json` is described by `spec/gate-list.schema.json` (REQ-000150,
+  FR-000641, FR-000642, STEP-000248).
 
 ## 0.142.0 — 2026-12-29
 

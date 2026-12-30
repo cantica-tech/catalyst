@@ -120,6 +120,26 @@ def effective(dep: Deployment) -> tuple[dict, str]:
     return data, LANDING.as_posix()
 
 
+def describe(data: dict) -> list[str]:
+    """One line per rule of the policy `data`, in order, then its default: what it matches and how that lands.
+    A rule that is not an object is left out (`problems` reports it)."""
+    out = []
+    for rule in [*(data.get("rules") or []), {"id": "default", **(data.get("default") or {})}]:
+        if not isinstance(rule, dict):
+            continue
+        match = ", ".join(f"{k}={v}" for k, v in (rule.get("match") or {}).items()) or "anything"
+        review = rule.get("review")
+        said = (
+            f"{review.get('approvals')} approval(s) from {review.get('role')} in {review.get('where', 'catalyst')}"
+            if isinstance(review, dict)
+            else "no review"
+        )
+        group = rule.get("group")
+        group = group.get("by") if isinstance(group, dict) else group
+        out.append(f"{rule.get('id')}: {match} -> one pull request per {group}, {said}, merge {rule.get('merge')}")
+    return out
+
+
 def pull_requests(dep: Deployment) -> bool:
     """Gate (i) of design 35 §4 (fw-STRUCTURE-000031): whether the criterion's changes land through pull requests
     (`true`, the default) or straight on the shared branch once `catalyst check` passes (`false`: a solo

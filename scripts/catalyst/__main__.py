@@ -862,19 +862,8 @@ def cmd_landing(args) -> int:
         print(json.dumps({"source": source, "policy": data}, indent=2, ensure_ascii=False))
         return 0
     print(f"{data.get('policy')}: from {source}")
-    for rule in [*(data.get("rules") or []), {"id": "default", **(data.get("default") or {})}]:
-        if not isinstance(rule, dict):
-            continue
-        match = ", ".join(f"{k}={v}" for k, v in (rule.get("match") or {}).items()) or "anything"
-        review = rule.get("review")
-        said = (
-            f"{review.get('approvals')} approval(s) from {review.get('role')} in {review.get('where', 'catalyst')}"
-            if isinstance(review, dict)
-            else "no review"
-        )
-        group = rule.get("group")
-        group = group.get("by") if isinstance(group, dict) else group
-        print(f"  {rule.get('id')}: {match} -> one pull request per {group}, {said}, merge {rule.get('merge')}")
+    for line in landing.describe(data):
+        print(f"  {line}")
     return 0
 
 
@@ -2451,12 +2440,31 @@ def cmd_trace(args) -> int:
 
 def cmd_gate(args) -> int:
     """`catalyst gate`: gate (iii) of design 35 §4. Exit 1 when a commit breaks a block rule, naming each commit and
-    rule (L10), or when the rules themselves are malformed; `--rules` lists them instead."""
+    rule (L10), or when the rules themselves are malformed; `--rules` lists them instead, and `--list` every gate
+    of the deployment (REQ-000150)."""
     from catalyst import pr_gates
     from catalyst.corpus import load_corpus
 
+    if args.list:
+        others = {
+            "a commit range": args.range,
+            "--rules": args.rules,
+            "--proposals": args.proposals,
+            "--decline": args.decline,
+            "--protect": args.protect,
+        }
+        given = [name for name, value in others.items() if value]
+        if given:
+            print(f"catalyst: gate --list lists every gate; it does not take {', '.join(given)}", file=sys.stderr)
+            return EXIT_USAGE
     dep = open_deployment(args)
     corpus = load_corpus(dep)
+    if args.list:
+        from catalyst import gate_list
+
+        everything = gate_list.listing(dep, corpus)
+        print(json.dumps(everything, ensure_ascii=False) if args.json else gate_list.render(everything))
+        return 1 if everything["problems"] else 0
     if args.proposals or args.decline:
         return _gate_proposals(args, dep, corpus)
     if args.protect:
@@ -2492,7 +2500,9 @@ def cmd_gate(args) -> int:
                 print(f"ERROR   {problem}")
         return 1 if found.problems else 0
     try:
-        checked, breaches, found = pr_gates.gate(dep.project_root, args.range, dep, corpus, scoped=not dep.standalone)
+        checked, breaches, found = pr_gates.gate(
+            dep.project_root, args.range or "HEAD~1..HEAD", dep, corpus, scoped=not dep.standalone
+        )
     except ValueError as exc:
         print(f"catalyst: {exc}", file=sys.stderr)
         return 1
@@ -4325,7 +4335,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "gate", help="pull requests as gates: fail a range of commits that break the block rules (fw-STRUCTURE-000031)"
     )
-    p.add_argument("range", nargs="?", default="HEAD~1..HEAD", help="git revision range (default: HEAD~1..HEAD)")
+    # no default here: `--list` refuses a range, so it must know whether one was given
+    p.add_argument("range", nargs="?", help="git revision range (default: HEAD~1..HEAD)")
+    p.add_argument(
+        "--list",
+        action="store_true",
+        help="list every gate in force: approval gates, pull-request gates and the landing policy",
+    )
     p.add_argument("--rules", action="store_true", help="list the rules in force and where each comes from")
     p.add_argument(
         "--proposals", action="store_true", help="list the moves merges on the main branch propose (gate ii)"
