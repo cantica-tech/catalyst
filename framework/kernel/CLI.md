@@ -1617,11 +1617,16 @@ machine: `docker compose up -d`, run without a shell in the checkout
 `compose.yaml` beside `keycloak/realm-catalyst.json` is refused), then
 waits up to `--wait` seconds (default 90; `0` does not wait) for the realm
 to answer: `--issuer`, else the deployment's, else
-`http://localhost:8080/realms/catalyst`. Needs no deployment. Every start
+`http://localhost:8080/realms/catalyst`. When Docker does not answer, it
+first opens Docker Desktop (`docker desktop start`) and waits up to 90
+seconds for it (REQ-000154); it opens nothing when `DOCKER_HOST` or the
+docker context names another Docker. If Docker still does not answer, it
+says so and runs nothing. Needs no deployment. Every start
 is logged in `$CATALYST_HOME/services/catalyst-users/logs/runs.log`, one
 JSON object per line, the last the latest: `at`, `how`, `user`, `cwd`,
-`config`, `command` (the argument list), `exit` (`127`: docker missing),
-`started_at` (Docker's), `ready`, and `error` when it failed. A start made
+`config`, `command` (the argument list), `exit` (`127`: docker missing;
+null: not run, Docker did not answer), `started_at` (Docker's), `ready`,
+`opened_docker` when it opened Docker Desktop, and `error` when it failed. A start made
 outside catalyst is appended by `identity start` and `identity status` as
 `how: observed`, from Docker's record of the container, with `command`
 null: catalyst did not see it, and never guesses it. `--last` prints the

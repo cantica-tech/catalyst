@@ -386,6 +386,10 @@ def _identity_start(args) -> int:
         print(f"catalyst: {exc}", file=sys.stderr)
         return 1
     command = " ".join(entry["command"])
+    if entry["exit"] is None:  # Docker does not answer: the command was not run
+        print(f"catalyst: {entry['error']}", file=sys.stderr)
+        print(f"logged in {services.log_path()}", file=sys.stderr)
+        return 1
     if entry["exit"] != 0:
         print(
             f"catalyst: `{command}` in {entry['cwd']} failed ({entry['exit']}): {entry.get('error', '')}",

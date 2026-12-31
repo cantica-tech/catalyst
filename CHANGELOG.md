@@ -11,6 +11,9 @@ messages.
 - Added: a type's guards gain `children_status: <field> / <status>[, <status>]`: every artifact the field cites has one
   of these statuses, where `children_closed` takes any closed one. `check` reports one that is malformed, or that names
   a field or a status that does not exist.
+- Added: `catalyst identity start` opens Docker Desktop when Docker is not running, waits up to 90 seconds for it, then
+  starts catalyst-users; so does the start button of the VS Code extension's Users panel, which runs it. When Docker
+  cannot be opened or does not answer, it says "Docker isn't running" instead of Docker's own error (REQ-000154).
 - Fixed: an upgrade run by an agent (`catalyst agent run sync-framework`) is judged by what it left, not by whether a
   tool was refused on the way: the version asked for, the sync's journal entry, and the four-eyes verification journaled
   as approved. One that worked was reported as failed over a single refused command; one that skipped the verification,
