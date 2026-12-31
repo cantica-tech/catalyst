@@ -73,10 +73,11 @@ also accepted after `serve`).
 | `0` | Success. Also: `check`, `hook stop` and `hook commit-msg` outside any project (below); `hook stop` when it does not block; `hook start`, `inbox`, `report` and `criterion status` always. |
 | `1` | Failure: a check found errors (or warnings under `--strict`), an argument's value was refused once checked, the signer was refused, a git operation failed, or the environment did not allow it (an `agent run` with no adapter for the agent, or the agent's CLI not on `PATH`). The reason is on stderr. |
 | `2` | A usage error: argparse's (an unknown option, a missing argument, a bad choice) and the arguments the commands refuse themselves — `init` with neither or both of `--module`/`--no-module`, no reachable `--kernel` or no user name; `module install\|upgrade` without a reachable kernel; `workspace init` without a user name; `sync plan\|apply` or `module upgrade` on a workspace criterion; `id next --count 0`, or `--peek` with `--count`; `--working-copy` given to a command that finds the project itself; `agent run` of a command §4 does not have. **Also** `hook stop` when it blocks (Claude Code's protocol: exit `2` with the reason on stderr). |
-| `3` | Not done for lack of the user's assent (INV-4): a command that publishes or writes outside the criterion (`share push`, `share create`, `criterion push`, `criterion create <url>`, a first `--url` on `criterion sync`, `criterion protect`, `hook install`, `serve landing connect`, `serve members open`) printed what it would do; show it to the user and re-run with `--yes` once they agree. On a terminal it asks instead (a "no" also exits `3`). **Also** a `share push`, `share pull` or `criterion push` that met a part both sides changed: the user answers for each with `--take-shared` or `--dispute` (`criterion push`, step 3). |
+| `3` | Not done for lack of the user's assent (INV-4): `module trust` and a module's `catalyst <group>` whose program this machine does not trust; a command that publishes or writes outside the criterion (`share push`, `share create`, `criterion push`, `criterion create <url>`, a first `--url` on `criterion sync`, `criterion protect`, `hook install`, `serve landing connect`, `serve members open`) printed what it would do; show it to the user and re-run with `--yes` once they agree. On a terminal it asks instead (a "no" also exits `3`). **Also** a `share push`, `share pull` or `criterion push` that met a part both sides changed: the user answers for each with `--take-shared` or `--dispute` (`criterion push`, step 3). |
 | `4` | No deployment: no `catalyst.toml` (or legacy pointer) at or above the directory or `--project` (`where`, `open`, `move`, `migrate`, `task`, `share join`, `criterion join` and every command that needs one), a project whose criterion is not reachable (`where` and `open` report that one and exit `1`), or `--working-copy` naming no working copy. Until kernel `0.121.0` this was `2` (migration `0.121.0`). |
 
-Other codes: `catalyst task` returns Task's own exit code once Task runs,
+Other codes: `catalyst <group>`, a module's command group, returns its
+program's own; `catalyst task` returns Task's own exit code once Task runs,
 and `agent run` returns `1` when the agent reports failure or was denied a
 tool. The codes are a rule (`fw-STRUCTURE-000025`): a caller tells the
 outcomes apart by the code, never by parsing stderr.
@@ -124,7 +125,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst badge` | a README badge: an SVG of check's result or of the rules in use | `--metric`, `--out` |
 | `catalyst unrecorded <range>` | commits whose product changes the journal does not record | `--json`, `--strict` |
 | `catalyst trace <range>` | check that every commit in a range cites an artifact or rule ID | `--pattern-only` |
-| `catalyst gate <range>` | pull requests as gates: fail a range of commits that break the block rules (fw-STRUCTURE-000031) | `--as`, `--branch`, `--decline`, `--from-provider`, `--intent`, `--json`, `--proposals`, `--protect`, `--rules`, `--up-to-date`, `--yes` |
+| `catalyst gate <range>` | pull requests as gates: fail a range of commits that break the block rules (fw-STRUCTURE-000031) | `--as`, `--branch`, `--decline`, `--from-provider`, `--intent`, `--json`, `--list`, `--proposals`, `--protect`, `--rules`, `--up-to-date`, `--yes` |
 | `catalyst recompose` | merge kernel/module template changes into the deployed documents, keeping local edits (three-way) | `--base-kernel`, `--base-module`, `--check`, `--force`, `--kernel`, `--module-dir` |
 | `catalyst spec <command> <part>` | print only what one command needs from CODE-OF-CONDUCT §4 | `--budget`, `--general`, `--json` |
 | `catalyst id next <prefix>` | next <PREFIX>-NNNNNN-<userid> for an entity type | `--as`, `--count`, `--json`, `--peek` |
@@ -137,6 +138,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst journal redact <blob>` | redact journaled content: a tombstone entry, the blobs out of the pins | `--as`, `--intent`, `--json`, `--tier` |
 | `catalyst journal pin` | pin every referenced blob so git gc keeps it | `--share` |
 | `catalyst list <type>` | read-only: artifacts of a type, rules, users, roles or templates | `--filter`, `--json`, `--type` |
+| `catalyst query <source>` | read-only: the artifacts, rules or gates that meet conditions, listed or counted | `--count-by`, `--json`, `--limit`, `--select`, `--where` |
 | `catalyst view <id>` | read-only: artifacts or rules, their links both ways and their history | `--json` |
 | `catalyst backlog` | read-only: open work by type and status, missing links, idle rules | `--json` |
 | `catalyst repair derived` | every derived field (another type's back-reference) from its sources, journaled | `--as`, `--json`, `--tier` |
@@ -178,6 +180,7 @@ Every command and its options, from the CLI itself; the sections below describe 
 | `catalyst impact <id>` | what an entity rests on and what rests on it, transitively (read-only) | `--depth`, `--down`, `--json`, `--up` |
 | `catalyst module list` | each installed module: id, version, source, commit, hash (no network) | `--json` |
 | `catalyst module install <source>` | install a module into a deployment that has none (seeded as init does) | `--as`, `--intent`, `--json`, `--kernel` |
+| `catalyst module trust <id>` | let this machine run the program behind a module's command group | `--yes` |
 | `catalyst module available <id>` | the releases at the module's recorded repository (the network) | `--json` |
 | `catalyst module upgrade <id> <source>` | move the installed module to another release, through `sync plan\|apply` | `--as`, `--base-kernel`, `--cli`, `--commands-dir`, `--intent`, `--json`, `--kernel`, `--plan` |
 | `catalyst module verify <id>` | recompute each module's hash and compare it with the record (exit 1 on a difference) | `--json` |
@@ -865,7 +868,7 @@ with `EVENT`, `BASE_SHA`, `HEAD_SHA`, `BEFORE` and `SHA` set from
 (`$CATALYST_HOME/projects/<name>/criterion/bin/catalyst.pyz`) or, without a
 criterion, the zipapp of a catalyst release.
 
-### `catalyst gate [<range>] [--rules] [--json]`
+### `catalyst gate [<range>] [--list] [--rules] [--json]`
 
 Pull requests as gates (design 35 §4, fw-STRUCTURE-000031): fails a range
 of commits (a pull request's, or a push's) that breaks the block rules.
@@ -904,6 +907,17 @@ sync. The kernel names no type or status (L9):
 `catalyst check` reports a malformed rule, a module's or the project's, as
 an error. `--rules` lists the rules in force and where each comes from
 (`module:<id>` or `project`), and exits `1` while any is malformed.
+
+`--list` lists every gate in force, of all three kinds, each with where it
+comes from: the approval gates of `IAM/gates.json`
+([`approve`](#approval-gates-approve-approvals)), the pull-request rules as
+`--rules` prints them, and the landing policy as `landing show` prints it. A
+kind with nothing declared says `none`; a default the project turned off is
+not in force, so it is not listed. A malformed declaration is reported with
+its reason, the other kinds are still listed, and it exits `1`. It writes
+nothing, and refuses a range or another mode of `gate` (exit `2`). `--json`
+prints the same gates (`spec/gate-list.schema.json`): `approval` or `landing`
+is `null`, not empty, when its declaration is malformed.
 
 `--proposals` lists the moves merges propose (gate ii): each merge commit
 on the main branch's first-parent line (`--branch`, else the remote's
@@ -1320,6 +1334,32 @@ as a capitalised word. Its `migrations/` and `CHANGELOG.md` are history and
 not read. The kernel's side is `scripts/check_kernel_purity.py`, which
 reports a module's role named in the kernel. `module install` refuses a
 module whose role id the kernel or an installed module already holds.
+
+### `catalyst module trust <id> [--yes]` and `catalyst <group> …`
+
+A module may add a **command group**: `module.yaml`'s `command_group` names
+it and the program behind it (`MODULE-SPECIFICATION.md` §3.4, fw-STRUCTURE-000043).
+`catalyst <group> …` then runs that program from the project's root. What
+follows the group is the program's own, `--help` included, and its exit code
+is catalyst's. The kernel's commands always win over a group's name.
+`catalyst --help`, in a project, lists the groups of its modules.
+
+The program runs with the person's rights, and reaches everyone who shares
+the criterion. So a machine runs it only once somebody there has trusted
+that exact file:
+
+- `module trust <id>` shows the program's file and SHA-256 and exits `3`;
+  `--yes`, once the user agrees, records it in
+  `$CATALYST_HOME/trusted-programs.json`. Nothing goes into the criterion.
+- Until then `catalyst <group> …` says the same, runs nothing and exits `3`.
+  A changed program is asked about again.
+- `module install`, `module upgrade` and `sync apply` say when a module's
+  program is not trusted yet; they never trust it.
+- A build machine trusts it in its own workflow, with `--yes`.
+
+A malformed group, a missing program, or a name the kernel or another module
+has is refused by `module install`, and reported by `check` and `module
+audit`.
 
 ### `catalyst module available <id> [--json]`
 
@@ -1943,7 +1983,7 @@ finding(s) added: …`, computed by catalyst, and they are said on stderr. A
 UI runs an admin's write with `--preview`, then with `--forewarned` once
 they confirm.
 
-### Read-only views: `list`, `view`, `backlog`, `journal show`, `graph`, `impact`, `brief`, `inbox`
+### Read-only views: `list`, `query`, `view`, `backlog`, `journal show`, `graph`, `impact`, `brief`, `inbox`
 
 Computed from the working copy and the entity type definitions; none of them
 writes. `view`, `impact` and `journal show --artifact <id> --content` take an
@@ -1959,8 +1999,32 @@ generate its types from.
   `user` (the signers ledger, with the people of a retired registry),
   `role` (the roles template, for display), `template` (`--type` narrows
   to one family), or `all`.
-  A filter keeps items whose field matches, with `*`/`?` wildcards. An
-  unknown type exits `1` and names the known ones.
+  A filter keeps items whose field matches, with `*`/`?` wildcards; for an
+  item kept as a table row, its cells are its fields. An unknown type, or a
+  filter on a field the type does not have, exits `1` and names the known
+  ones.
+- `catalyst query <source> [--where <condition>]… [--select <fields>]
+  [--count-by <field>] [--limit <n>]`: the items of one source that meet
+  every condition. The source is an entity type (its prefix, name or folder),
+  `rule` (`id`, `title`, `domain`, `strength`, `retired`, `file`) or `gates`
+  (`id`, `kind`, `source`: what `gate --list` lists).
+  - A condition is written as a gate's `when`: `Status not in Fixed, Closed`,
+    `Opened at least 2026-12-01`, `Assignee is empty`. In a field that holds
+    several values, `is`, `in`, `at least` and `at most` hold when one of them
+    does, `is not` and `not in` when none is the value refused. An ID may be
+    short.
+  - `<Reference field>.<field>` reads a field of what the reference cites, one
+    link away: `Targets.domain is STRUCTURE`. `impact` follows links further.
+  - `--select id,title,Status` chooses the fields (a link's too); without it, an
+    item's ID, status and title, or a gate's kind and source. `--limit` gives the
+    first ones by ID and still says how many there are. `--count-by Status`
+    counts the items under each value instead, an item with several under each.
+  - What cannot be answered is refused, never answered with nothing: an unknown
+    source, field, value or ID, an order asked of a field that has none, and
+    `gates` while a declaration is malformed exit `1`, naming what is allowed. A
+    question nothing meets prints `(none)` and exits `0`. `--count-by` with
+    `--select` or `--limit` exits `2`. The payload is described by
+    `spec/query.schema.json`.
 - `catalyst view <ID>`: one artifact or rule, its fields, the IDs it links
   to, the artifacts linking to it and its journal entries; a rule also
   gives its `title`, `status`, `domain` and `text` (its own section, read
@@ -2035,7 +2099,7 @@ generate its types from.
   on, or a new date, settles it); a move a merge proposes
   (`merge-proposal`: the merge, the artifact's status, the state proposed,
   the rule and the owner; `status set` or `gate --decline` settles it, see
-  [`catalyst gate`](#catalyst-gate-range---rules---json)). It lists and
+  [`catalyst gate`](#catalyst-gate-range---list---rules---json)). It lists and
   settles nothing, and exits `0` whether or not anything waits. A bare
   working copy has no project history: it lists neither the two
   unrecorded kinds nor `merge-proposal`.
@@ -2949,7 +3013,7 @@ What each command prints with `--json`, and the JSON Schema in `spec/` that desc
 | `catalyst report` | `spec/report.schema.json` |
 | `catalyst audit` | `spec/audit.schema.json` |
 | `catalyst unrecorded` | `spec/unrecorded.schema.json` |
-| `catalyst gate` | `spec/gate.schema.json`, `spec/gate-rules.schema.json`, `spec/gate-proposals.schema.json` |
+| `catalyst gate` | `spec/gate.schema.json`, `spec/gate-list.schema.json`, `spec/gate-rules.schema.json`, `spec/gate-proposals.schema.json` |
 | `catalyst spec` | `spec/commands.schema.json`, `spec/command-spec.schema.json` |
 | `catalyst id next` | `spec/id-next.schema.json` |
 | `catalyst id next-rule` | `spec/id-next.schema.json` |
@@ -2959,6 +3023,7 @@ What each command prints with `--json`, and the JSON Schema in `spec/` that desc
 | `catalyst journal show` | `spec/history.schema.json`, `spec/journal.schema.json` |
 | `catalyst journal redact` | `spec/journal-entry.schema.json` |
 | `catalyst list` | `spec/list.schema.json` |
+| `catalyst query` | `spec/query.schema.json` |
 | `catalyst view` | `spec/view.schema.json` |
 | `catalyst backlog` | `spec/backlog.schema.json` |
 | `catalyst repair derived` | `spec/repair-derived.schema.json` |
@@ -3095,6 +3160,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 | `catalyst trace` | `<range>` | git revision range (default: HEAD~1..HEAD) |
 |  | `--pattern-only` | no working copy (e.g. CI of a local-only deployment): accept any well-formed ID |
 | `catalyst gate` | `<range>` | git revision range (default: HEAD~1..HEAD) |
+|  | `--list` | list every gate in force: approval gates, pull-request gates and the landing policy |
 |  | `--rules` | list the rules in force and where each comes from |
 |  | `--proposals` | list the moves merges on the main branch propose (gate ii) |
 |  | `--decline` | the artifact's owner declines the move a merge proposes for it, journaled (L4) |
@@ -3164,6 +3230,12 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 | `catalyst list` | `<type>` | an entity type (prefix, name or folder), rule, user, role, template, or all |
 |  | `--filter` `KEY=VALUE` | keep items whose KEY matches VALUE (* and ? wildcards; repeatable) |
 |  | `--type` `TEMPLATE_TYPE` | with `template`: one template family |
+|  | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst query` | `<source>` | an entity type (prefix, name or folder), rule or gates |
+|  | `--where` `CONDITION` | `<Field> is\|is not\|in\|not in\|at least\|at most <value>`, `<Field> is set\|is empty`; `<Reference field>.<field>` reads what it cites (repeatable: all must hold) |
+|  | `--select` `FIELDS` | the fields to give, comma-separated (default: ID, status, title) |
+|  | `--count-by` `FIELD` | how many have each value of this field, instead of the items |
+|  | `--limit` `N` | give only the first N (how many there are is still said) |
 |  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst view` | `<id>` … | an artifact or rule ID; several print each view in turn (with --json, one JSON array) |
 |  | `--json` | machine-readable output (JSON on stdout) |
@@ -3349,6 +3421,8 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--as` `AS_USER` | you, as logged in: names only the verified identity, never another person (fw-IDENTITY-000002) |
 |  | `--intent` `INTENT` | why (repeatable; journaled) |
 |  | `--json` | machine-readable output (JSON on stdout) |
+| `catalyst module trust` | `<id>` | the installed module |
+|  | `--yes` | the user agreed to run it here (exit 3 without) |
 | `catalyst module available` | `<id>` | the installed module |
 |  | `--json` | machine-readable output (JSON on stdout) |
 | `catalyst module upgrade` | `<id>` | the installed module |

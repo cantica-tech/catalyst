@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cantica-tech/catalyst/spec/gate-list.schema.json",
+  "title": "catalyst gate list",
+  "description": "What `catalyst gate --list --json` prints: every gate in force in the deployment, each with where it comes from (REQ-000150). It exits 1 while `problems` is not empty.",
+  "type": "object",
+  "required": ["approval", "pull_requests", "landing", "problems"],
+  "additionalProperties": false,
+  "properties": {
+    "approval": {
+      "type": ["array", "null"],
+      "description": "The approval gates of `IAM/gates.json`. Empty: none is declared. Null: the declaration is malformed (`problems` says how).",
+      "items": {
+        "type": "object",
+        "required": ["id", "approvals", "role", "domain", "type", "to", "when", "source"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "approvals": { "type": "integer", "description": "How many it asks for." },
+          "role": { "type": "string", "description": "The role that approves." },
+          "domain": { "type": ["string", "null"], "description": "It covers this domain's rules; null for a type's gate." },
+          "type": { "type": ["string", "null"], "description": "It covers this entity type entering `to`; null for a domain's gate." },
+          "to": { "type": ["string", "null"] },
+          "when": { "type": ["string", "null"], "description": "A type's gate applies only while this condition holds." },
+          "source": { "const": "project" }
+        }
+      }
+    },
+    "pull_requests": {
+      "type": "object",
+      "description": "The pull-request rules, as `gate-rules.schema.json` describes them.",
+      "required": ["block", "propose"],
+      "additionalProperties": false,
+      "properties": {
+        "block": {
+          "type": "array",
+          "description": "What fails a pull request.",
+          "items": {
+            "type": "object",
+            "required": ["id", "check", "source", "types", "states"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string" },
+              "check": { "enum": ["cites", "cited-state"] },
+              "source": { "type": "string", "description": "`module:<id>` or `project`." },
+              "types": { "type": "array", "items": { "type": "string" }, "description": "Empty: any type." },
+              "states": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        },
+        "propose": {
+          "type": "array",
+          "description": "What a merge proposes, for each cited artifact's owner to confirm.",
+          "items": {
+            "type": "object",
+            "required": ["id", "type", "to", "source"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string" },
+              "type": { "type": "string" },
+              "to": { "type": "string" },
+              "source": { "type": "string", "description": "`module:<id>` or `project`." }
+            }
+          }
+        }
+      }
+    },
+    "landing": {
+      "type": ["object", "null"],
+      "description": "How a change reaches the criterion's repository. Null: `IAM/landing.json` is malformed (`problems` says how).",
+      "required": ["source", "pull_requests", "policy"],
+      "additionalProperties": false,
+      "properties": {
+        "source": { "type": "string", "description": "`IAM/landing.json`, or the kernel's policy without the file." },
+        "pull_requests": { "type": "boolean", "description": "False: a change lands on the shared branch once `catalyst check` passes." },
+        "policy": { "type": "object", "description": "It holds to framework/kernel/schemas/landing.schema.json." }
+      }
+    },
+    "problems": { "type": "array", "items": { "type": "string" } }
+  }
+}

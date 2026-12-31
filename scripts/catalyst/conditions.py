@@ -79,6 +79,11 @@ def problems(cond: Condition, etd) -> list[str]:
     if fd is None and cond.field != "Status":
         return [f"`{cond}`: {etd.name} has no field `{cond.field}`"]
     allowed = list(etd.workflow.states) if fd is None else list(fd.allowed_values or [])
+    return value_problems(cond, allowed)
+
+
+def value_problems(cond: Condition, allowed: list[str]) -> list[str]:
+    """What is wrong with the values of `cond` for a field that may hold `allowed` (empty: any text), one line each."""
     if allowed:
         unknown = [v for v in cond.values if v not in allowed]
         if unknown:
@@ -118,21 +123,32 @@ def _rank(value: str, order: list[str]):
 
 def holds(cond: Condition, art: Artifact, etd) -> bool:
     """Whether `art` meets `cond`. A value the comparison cannot place fails it."""
-    value = value_of(art, cond.field, etd)
+    order: list[str] = []
+    if etd is not None:
+        fd = _field(etd, cond.field)
+        order = list(etd.workflow.states) if cond.field == "Status" else list((fd.allowed_values if fd else None) or [])
+    return meets(cond, [value_of(art, cond.field, etd)], order)
+
+
+def meets(cond: Condition, values: list[str], order: list[str]) -> bool:
+    """Whether a field holding `values` (none, or an empty one: unset) meets `cond`, `order` being its enum's values.
+
+    With several values, `is`, `in`, `at least` and `at most` hold when one of them does; `is not` and `not in` when
+    none is a value refused. A value the comparison cannot place fails it."""
+    held = [v for v in values if v]
     if cond.test == "is set":
-        return bool(value)
+        return bool(held)
     if cond.test == "is empty":
-        return not value
-    if cond.test == "is":
-        return value == cond.values[0]
-    if cond.test == "is not":
-        return value != cond.values[0]
-    if cond.test == "in":
-        return value in cond.values
-    if cond.test == "not in":
-        return value not in cond.values
-    fd = _field(etd, cond.field)
-    order = list(etd.workflow.states) if cond.field == "Status" else list((fd.allowed_values if fd else None) or [])
+        return not held
+    if cond.test in ("is", "in"):
+        return any(v in cond.values for v in held)
+    if cond.test in ("is not", "not in"):
+        return not any(v in cond.values for v in held)
+    return any(_compares(cond, v, order) for v in held)
+
+
+def _compares(cond: Condition, value: str, order: list[str]) -> bool:
+    """Whether one value is `at least` or `at most` the condition's."""
     mine, theirs = _rank(value, order), _rank(cond.values[0], order)
     if isinstance(mine, str) and isinstance(theirs, str):  # dates
         return mine >= theirs if cond.test == "at least" else mine <= theirs

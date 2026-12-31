@@ -525,7 +525,8 @@ def collision(manifest, tree: Path, kernel: Path, kernel_types: dict, installed:
     """What the module at `tree` shares with the kernel or an installed
     module and must not (None: nothing): its id, an entity type, a folder,
     a definition, a namespace, a command, a tier, a guide, or its grounding
-    type; or guides it declares wrongly (fw-STRUCTURE-000039)."""
+    type; or guides or a command group it declares wrongly (fw-STRUCTURE-000039,
+    REQ-000152)."""
     if any(m.id == manifest.id for m in installed):
         return f"it is already installed (`catalyst module upgrade {manifest.id}` moves it to another release)"
     owners = [("the kernel", kernel_types)] + [(f"the module {m.id}", m.entity_types) for m in installed]
@@ -560,6 +561,12 @@ def collision(manifest, tree: Path, kernel: Path, kernel_types: dict, installed:
         shared = sorted(set(manifest.guides) & set(m.guides))
         if shared:
             return f"its guide `{shared[0]}` is also a guide of the module {m.id}"
+    from catalyst import command_groups
+
+    if wrong := command_groups.module_problems(manifest, tree):
+        return "; ".join(wrong)
+    if taken := command_groups.clash(manifest, installed):
+        return taken
     rules = meta_rules(tree)
     for owner, theirs in [("the kernel", meta_rules(kernel, "rules-of-rules.template.md"))] + [
         (f"the module {m.id}", meta_rules(root / "modules" / m.id)) for m in installed

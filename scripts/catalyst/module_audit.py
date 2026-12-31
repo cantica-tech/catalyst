@@ -59,7 +59,7 @@ def _files(module_dir: Path) -> list[Path]:
 
 def audit(module_dir: Path, kernel: Path | None = None, others: list[Path] | None = None) -> Audit:
     """Audit the module checked out at `module_dir` (see the module docstring)."""
-    from catalyst import merge_table, roles
+    from catalyst import command_groups, merge_table, roles
     from module_loader import load_module
 
     manifest = load_module(module_dir=module_dir)
@@ -79,6 +79,8 @@ def audit(module_dir: Path, kernel: Path | None = None, others: list[Path] | Non
             if action.startswith("/") and action[1:].split()[0] not in own:
                 result.errors.append(f"{where} grants {action}, which is not one of this module's commands")
     result.errors += [f"module.yaml: {p}" for p in merge_table.module_problems(manifest)]
+    found_wrong = [*command_groups.module_problems(manifest, module_dir), command_groups.clash(manifest, [])]
+    result.errors += [f"module.yaml: {p}" for p in found_wrong if p]
     patterns = [roles.name_patterns(kernel_roles, "the kernel")]
     others = catalogued_modules(kernel, module_dir) if others is None else others
     for other in others:

@@ -64,6 +64,8 @@ catalyst-<module-id>/
 ├── INVARIANTS.module.md        # Module invariants (§6.4)
 ├── Taskfile.module.yml         # Not read since kernel 0.70.0 (§6.5)
 ├── migrations/                 # Module migrations + migrations.md index (§6.6)
+├── program/                    # Optional program behind a command group (§3.4)
+│   └── <name>.pyz
 ├── guides/                     # Optional writing guides, versioned templates (§6.7)
 │   └── <name>/TEMPLATE-GUIDE-<NAME>-v1.md
 └── skills/                     # Optional agent skills
@@ -92,6 +94,7 @@ catalyst-<module-id>/
 | `tiers` | `list[object]` | No | The module's ceremony tiers (`rr-META-006`), each `id`, `artifact` (the entity type the tier opens, or `none` when it needs no artifact, only its journal entry) and, for a tier with no artifact, `commit` (the commit-subject prefix that marks it, e.g. `chore:`). Every `--tier` and journal entry is checked against them, and `catalyst trace` accepts as ID-less only commits with a no-artifact tier's prefix. Without it: `chore` (no artifact, `chore:`), `fix` and `feature`. |
 | `pull_requests` | `object` | No | The module's default pull-request gate rules (design 35 §4, fw-STRUCTURE-000031), as `IAM/gates.json`'s `pull_requests` section declares rules (`framework/kernel/schemas/gates.schema.json`). Read from the installed module at each use; a project overlays them in its `IAM/gates.json` (a rule with one of these ids replaces it, `off` turns it off). `catalyst check` reports a malformed one. Without it: no default rules. |
 | `merge` | `map` | No | The merge table of the module's own types, by its own roles (ADR-000053), by entity type: `title`, `fields` (by name), `sections` (by heading) or `*` (every other part), each a line with `decides`, `writes` and `how`. A criterion replaces a line in its `IAM/merge.json`. `catalyst check` and `catalyst module audit` report a malformed line, or one naming a type, field or role that is not the module's. It decides nothing until an admin of the criterion turns it on (`catalyst merge on`). Without it: an admin decides every part. |
+| `command_group` | `object` | No | The command group the module adds to `catalyst` (REQ-000152): `name`, the `program` behind it (a self-contained `.py` or `.pyz` the module ships) and optionally a `summary`. `catalyst <name> …` runs the program from the project's root and passes on its exit code, once this machine trusts that exact file (`catalyst module trust`). Without it: no command. |
 | `guides` | `map` | No | The module's guides (fw-STRUCTURE-000039), by name: how to write one kind of file. Each has a `version` (its template `guides/<name>/TEMPLATE-GUIDE-<NAME>-v<version>.md`, placeholders `{{agent}}`, `{{project}}`, `{{guide}}`, `{{version}}`), the `applies_to` globs of the files it governs, and optionally the module's `command` that writes one. Rendered once into the criterion's `guides/<name>.md`; `catalyst guide for <path>` serves it (kernel >= 0.128.0). |
 | `entities` | `map` | Conditional | Format 3: the module's types, by ID prefix, each declared in this file (§3.3): its name, folder, fields, states, guards, `due`, `created_by` (and `created_by_exclusive`), sections and definition. Required unless the module lists `entity_types`. |
 | `entity_types` | `list[object]` | Conditional | The module's ETD files (`id`, `schema`). Format 2; required unless the module declares `entities` (format 3). |
@@ -196,6 +199,41 @@ item template. The YAML takes flow lists and maps
 (`definition: >`).
 
 ---
+
+### 3.4 A command group and its program
+
+A module's commands (§6.2) are procedures an agent follows. A module that also
+needs a program adds a **command group** (REQ-000152):
+
+```yaml
+command_group:
+  name: example              # catalyst example …
+  program: program/example.pyz
+  summary: what it is for    # in `catalyst --help`
+```
+
+- **The program is one self-contained file**, `.py` or `.pyz`, that the module
+  ships. catalyst runs it with its own Python, so it may use the standard
+  library and what its archive holds, never a file lying beside it.
+- **It runs only where it is trusted.** Each machine is asked once for that exact
+  file (`catalyst module trust <id>`, `CLI.md`); a new version is asked about
+  again. So a program should change only when the module needs it to.
+- **It runs from the project's root**, with these environment variables:
+
+| Variable | Holds |
+|---|---|
+| `CATALYST_PROJECT` | the project's root |
+| `CATALYST_CRITERION` | the criterion's folder |
+| `CATALYST_CLI` | the command that runs this catalyst, as a JSON list |
+| `CATALYST_LOG_PART` | the module, so catalyst's log names it |
+
+- **It changes the criterion only through `CATALYST_CLI`**, so that every change
+  is validated, signed and journaled.
+- **Its exit code is catalyst's.** `0` is success and `3` means it is asking the
+  user (`fw-STRUCTURE-000025`); its other codes are the module's to document.
+- **The name is free**: not a kernel command's, nor another installed module's
+  group. A kernel release that later takes the name wins, and `catalyst check`
+  says so.
 
 ## 4. Entity Type Definition (ETD) schema (`<entity>.yaml`)
 

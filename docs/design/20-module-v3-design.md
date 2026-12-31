@@ -61,7 +61,8 @@ The repository also carries old package zips under `catalyst/` and a `ui/` build
 * **Table-row storage** (`storage: rows`) replaces `naming: free-form` for roadmap items, which the graph already
   serves with their cells (0.54.0).
 * **No `views:` block yet.** The generic backlog covers today's need; a query language waits for a second module that
-  needs one.
+  needs one. *(The query language no longer waits: `catalyst query`, REQ-000151, owner decision of 2026-12-30. There is
+  still no `views:` block.)*
 
 ```yaml
 id: software-engineering

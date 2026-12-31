@@ -33,3 +33,4 @@ and the code disagree, the code, `framework/kernel/` and `CHANGELOG.md` are righ
 | [33](33-landing.md)                      | Landing: a non-admin change reaches the criterion repository through the server, by `IAM/landing.json` (a standard policy by default, chosen at onboarding with the roles) (decided 2026-10-25)                                 |
 | [34](34-one-stop-install.md)            | One-stop install: `catalyst setup` per machine, `init` in one agreed proposal, modules from their git releases, the kernel's roles shared by every module (decided 2026-11-20) |
 | [35](35-providers-gates-parts.md)       | Any repository provider chosen at install; pull requests as gates both ways; criteria by part, split, merged and moved (decided 2026-11-22) |
+| [36](36-security-module.md)             | A security module that runs existing scanners over code, publications and the AI models in use; command groups declared by a module (proposed 2026-12-30) |

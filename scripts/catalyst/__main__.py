@@ -862,19 +862,8 @@ def cmd_landing(args) -> int:
         print(json.dumps({"source": source, "policy": data}, indent=2, ensure_ascii=False))
         return 0
     print(f"{data.get('policy')}: from {source}")
-    for rule in [*(data.get("rules") or []), {"id": "default", **(data.get("default") or {})}]:
-        if not isinstance(rule, dict):
-            continue
-        match = ", ".join(f"{k}={v}" for k, v in (rule.get("match") or {}).items()) or "anything"
-        review = rule.get("review")
-        said = (
-            f"{review.get('approvals')} approval(s) from {review.get('role')} in {review.get('where', 'catalyst')}"
-            if isinstance(review, dict)
-            else "no review"
-        )
-        group = rule.get("group")
-        group = group.get("by") if isinstance(group, dict) else group
-        print(f"  {rule.get('id')}: {match} -> one pull request per {group}, {said}, merge {rule.get('merge')}")
+    for line in landing.describe(data):
+        print(f"  {line}")
     return 0
 
 
@@ -1348,11 +1337,49 @@ def _sync_run(args, dep, src, plan_only: bool) -> int:
         sys.stdout.write(sync.render(p, applied=True))
         if runtime:
             print(f"    update  runtime    .criterion/.venv  (catalyst {runtime})")
+        _group_notes(dep)
         print(
             "Next: the migrations' judgment steps above, a DEPLOYMENT.md history line (journaled), then `catalyst check`."
         )
     if runtime_note:
         print(f"catalyst: {runtime_note}", file=sys.stderr)
+    return 0
+
+
+def _group_notes(dep) -> None:
+    """Say which installed modules' programs this machine does not trust yet (REQ-000152)."""
+    from catalyst import command_groups
+    from catalyst.deployment import load, load_working_copy
+
+    # the modules as they are now: `dep` was read before the change
+    now = load_working_copy(dep.root) if dep.standalone else load(dep.project_root)
+    for line in command_groups.notes(now):
+        print(line)
+
+
+def _module_trust(args, dep) -> int:
+    """`catalyst module trust <id>` (REQ-000152): show the program a module's command group runs, and with `--yes`
+    let this machine run that exact file."""
+    from catalyst import command_groups
+
+    group = next((g for g in command_groups.groups(dep).values() if g.module == args.id), None)
+    if group is None:
+        print(f"catalyst: no installed module '{args.id}' with a command group that can run", file=sys.stderr)
+        return 1
+    try:
+        digest = group.sha256()
+        if command_groups.is_trusted(group, digest):
+            print(f"already trusted on this machine: the program of `catalyst {group.name}` ({digest})")
+            return 0
+        sys.stdout.write(command_groups.describe(group, digest))
+        if not args.yes:
+            print(f"Not trusted yet: once the user agrees, `catalyst module trust {args.id} --yes`.")
+            return command_groups.EXIT_ASK
+        command_groups.trust(group, digest)
+    except command_groups.GroupError as exc:
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return 1
+    print(f"trusted on this machine: `catalyst {group.name}` runs it. A changed program is asked about again.")
     return 0
 
 
@@ -1419,8 +1446,11 @@ def _module_command(args, dep) -> int:
         else:
             where = f" from {done['source']}" if done["source"] else ""
             print(f"installed module {done['id']} {done['version']}{where} ({done['files']} file(s), journaled)")
+            _group_notes(dep)
             print("Next: a DEPLOYMENT.md history line (journaled), then `catalyst check`.")
         return 0
+    if args.module_command == "trust":
+        return _module_trust(args, dep)
     if args.module_command == "available":
         try:
             found = modules.available(dep.root, args.id)
@@ -2410,12 +2440,31 @@ def cmd_trace(args) -> int:
 
 def cmd_gate(args) -> int:
     """`catalyst gate`: gate (iii) of design 35 §4. Exit 1 when a commit breaks a block rule, naming each commit and
-    rule (L10), or when the rules themselves are malformed; `--rules` lists them instead."""
+    rule (L10), or when the rules themselves are malformed; `--rules` lists them instead, and `--list` every gate
+    of the deployment (REQ-000150)."""
     from catalyst import pr_gates
     from catalyst.corpus import load_corpus
 
+    if args.list:
+        others = {
+            "a commit range": args.range,
+            "--rules": args.rules,
+            "--proposals": args.proposals,
+            "--decline": args.decline,
+            "--protect": args.protect,
+        }
+        given = [name for name, value in others.items() if value]
+        if given:
+            print(f"catalyst: gate --list lists every gate; it does not take {', '.join(given)}", file=sys.stderr)
+            return EXIT_USAGE
     dep = open_deployment(args)
     corpus = load_corpus(dep)
+    if args.list:
+        from catalyst import gate_list
+
+        everything = gate_list.listing(dep, corpus)
+        print(json.dumps(everything, ensure_ascii=False) if args.json else gate_list.render(everything))
+        return 1 if everything["problems"] else 0
     if args.proposals or args.decline:
         return _gate_proposals(args, dep, corpus)
     if args.protect:
@@ -2451,7 +2500,9 @@ def cmd_gate(args) -> int:
                 print(f"ERROR   {problem}")
         return 1 if found.problems else 0
     try:
-        checked, breaches, found = pr_gates.gate(dep.project_root, args.range, dep, corpus, scoped=not dep.standalone)
+        checked, breaches, found = pr_gates.gate(
+            dep.project_root, args.range or "HEAD~1..HEAD", dep, corpus, scoped=not dep.standalone
+        )
     except ValueError as exc:
         print(f"catalyst: {exc}", file=sys.stderr)
         return 1
@@ -2530,6 +2581,29 @@ def _gate_proposals(args, dep, corpus) -> int:
             f"{p.artifact}: merge {p.short} ({p.subject[:60]!r}) proposes {p.status or '?'} → {p.to} [{p.rule}]{owner}"
         )
         print(f"    {'  |  '.join(p.settle())}")
+    return 0
+
+
+def cmd_query(args) -> int:
+    """`catalyst query` (REQ-000151): exit 1, saying why, for a question that cannot be answered; 0 for one that
+    nothing meets."""
+    from catalyst import query
+    from catalyst.corpus import load_corpus
+
+    if args.count_by and (args.select or args.limit is not None):
+        print("catalyst: query --count-by counts items; it does not take --select or --limit", file=sys.stderr)
+        return EXIT_USAGE
+    if args.limit is not None and args.limit < 1:
+        print("catalyst: query --limit must be at least 1", file=sys.stderr)
+        return EXIT_USAGE
+    dep = open_deployment(args)
+    select = args.select.split(",") if args.select else None
+    try:
+        answer = query.query(dep, load_corpus(dep), args.source, args.where, select, args.count_by, args.limit)
+    except query.QueryError as exc:
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(answer, ensure_ascii=False) if args.json else query.render(answer))
     return 0
 
 
@@ -4030,6 +4104,60 @@ def _offer_preview(parser: argparse.ArgumentParser) -> None:
             )
 
 
+def top_commands(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
+    """The kernel's own top-level commands and their parsers."""
+    return next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction)).choices
+
+
+def _split_command(argv: list[str]) -> tuple[Path | None, bool, str | None, list[str]]:
+    """The global options before the command (`--project`'s directory, whether `--working-copy` is given), the
+    command word and what follows it; no command word when another option comes first."""
+    project, bare, i = None, False, 0
+    while i < len(argv) and argv[i].startswith("-"):
+        name, eq, value = argv[i].partition("=")
+        if name not in ("--project", "--working-copy"):
+            return project, bare, None, []
+        if not eq:
+            i += 1
+            value = argv[i] if i < len(argv) else ""
+        bare = bare or name == "--working-copy"
+        project = Path(value) if name == "--project" else project
+        i += 1
+    return project, bare, argv[i] if i < len(argv) else None, argv[i + 1 :]
+
+
+def _run_group(argv: list[str], parser: argparse.ArgumentParser) -> int | None:
+    """Run the command group `argv` names (REQ-000152); None when it names none: a kernel command, an option, or a
+    word no installed module declares, which argparse then answers."""
+    from catalyst import command_groups
+
+    project, bare, word, rest = _split_command(argv)
+    if word is None or word in top_commands(parser):
+        return None
+    if bare:
+        return None
+    try:
+        dep = load(project)
+    except (DeploymentNotFound, project_file.OldLayoutError):
+        return None
+    group = command_groups.groups(dep).get(word)
+    return None if group is None else command_groups.run(dep, group, rest)
+
+
+def _groups_help(argv: list[str]) -> str | None:
+    """The installed modules' command groups, for the end of `catalyst --help`; None without one."""
+    from catalyst import command_groups
+
+    if not {"-h", "--help"} & set(argv) or _split_command([a for a in argv if a not in ("-h", "--help")])[2]:
+        return None
+    try:
+        found = command_groups.groups(load(_split_command(argv)[0]))
+    except Exception:  # --help answers wherever it is asked
+        return None
+    lines = [f"  catalyst {g.name} …  {g.summary or 'a command group'} (module {g.module})" for g in found.values()]
+    return "\n".join(["command groups of the installed modules:", *lines]) if lines else None
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="catalyst", description=" ".join((__doc__ or "").split()))
     parser.add_argument("--version", action="version", version=f"catalyst {version_string()}")
@@ -4230,7 +4358,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "gate", help="pull requests as gates: fail a range of commits that break the block rules (fw-STRUCTURE-000031)"
     )
-    p.add_argument("range", nargs="?", default="HEAD~1..HEAD", help="git revision range (default: HEAD~1..HEAD)")
+    # no default here: `--list` refuses a range, so it must know whether one was given
+    p.add_argument("range", nargs="?", help="git revision range (default: HEAD~1..HEAD)")
+    p.add_argument(
+        "--list",
+        action="store_true",
+        help="list every gate in force: approval gates, pull-request gates and the landing policy",
+    )
     p.add_argument("--rules", action="store_true", help="list the rules in force and where each comes from")
     p.add_argument(
         "--proposals", action="store_true", help="list the moves merges on the main branch propose (gate ii)"
@@ -4403,6 +4537,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--type", dest="template_type", help="with `template`: one template family")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_view, view="list")
+
+    p = sub.add_parser("query", help="read-only: the artifacts, rules or gates that meet conditions, listed or counted")
+    p.add_argument("source", help="an entity type (prefix, name or folder), rule or gates")
+    p.add_argument(
+        "--where",
+        action="append",
+        metavar="CONDITION",
+        help="`<Field> is|is not|in|not in|at least|at most <value>`, `<Field> is set|is empty`; "
+        "`<Reference field>.<field>` reads what it cites (repeatable: all must hold)",
+    )
+    p.add_argument(
+        "--select", metavar="FIELDS", help="the fields to give, comma-separated (default: ID, status, title)"
+    )
+    p.add_argument("--count-by", metavar="FIELD", help="how many have each value of this field, instead of the items")
+    p.add_argument("--limit", type=int, metavar="N", help="give only the first N (how many there are is still said)")
+    p.add_argument("--json", action="store_true", help="machine-readable output (JSON on stdout)")
+    p.set_defaults(func=cmd_query)
 
     p = sub.add_parser("view", help="read-only: artifacts or rules, their links both ways and their history")
     p.add_argument(
@@ -4820,6 +4971,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     q.add_argument("--intent", action="append", help="why (repeatable; journaled)")
     q.add_argument("--json", action="store_true")
+    q.set_defaults(func=cmd_module)
+    q = mods.add_parser("trust", help="let this machine run the program behind a module's command group")
+    q.add_argument("id", help="the installed module")
+    q.add_argument("--yes", action="store_true", help="the user agreed to run it here (exit 3 without)")
     q.set_defaults(func=cmd_module)
     q = mods.add_parser("available", help="the releases at the module's recorded repository (the network)")
     q.add_argument("id", help="the installed module")
@@ -5600,11 +5755,24 @@ def main(argv: list[str] | None = None) -> int:
 def _run(argv: list[str], failure: list[str]) -> int:
     """`main`'s work: parse `argv`, run its subcommand, report catalyst's own errors; each reported error is
     appended to `failure` for the command log."""
+    from catalyst import command_groups
+
     for stream in (sys.stdout, sys.stderr):  # UTF-8 out, whatever the code page (cp1252), so
         if hasattr(stream, "reconfigure"):  # git and hooks read it back; degrade, never crash
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+    parser = build_parser()
+    try:
+        code = _run_group(argv, parser)
+    except (command_groups.GroupError, OSError) as exc:
+        failure.append(str(exc))
+        print(f"catalyst: {exc}", file=sys.stderr)
+        return 1
+    if code is not None:
+        return code
+    if groups_help := _groups_help(argv):
+        parser.epilog, parser.formatter_class = groups_help, argparse.RawDescriptionHelpFormatter
     argv, forewarn = _preview_and_forewarned(argv)
-    args = build_parser().parse_args(argv)
+    args = parser.parse_args(argv)
     if _working_copy_refused(args):
         failure.append("a project-only command was given --working-copy")
         return EXIT_USAGE
