@@ -479,6 +479,7 @@ SHELL_SLACK = 60  # seconds: the hook may start late (it runs in the background)
 ACTIVE_SECONDS = 3600  # a session seen this long before another started may still be at work beside it
 MAX_WORDS = 2000  # a longer command (a here-document) is read this far
 COMMAND_WORD = re.compile(r"[\w.~/@+-]+")
+WINDOWS_WORD = re.compile(r"(?:\b[A-Za-z]:)?[\w.~/\\@+-]+")  # with a drive and backslashes: elsewhere `\` ends a name
 COMMAND_CD = re.compile(r"""\bcd\s+["']?([^\s"';&|]+)""")
 
 
@@ -498,6 +499,15 @@ def _tool_call(data: dict) -> tuple[str | None, str | None]:
     return (wrote if isinstance(wrote, str) and wrote else None), (command if isinstance(command, str) else None)
 
 
+def _words(command: str, windows: bool = os.name == "nt") -> list[str]:
+    """What in a command may name a file, each once, in order. On Windows a path is also read whole, with its drive
+    and backslashes (`D:\\project\\app.py`)."""
+    words = COMMAND_WORD.findall(command)[:MAX_WORDS]
+    if windows:
+        words += WINDOWS_WORD.findall(command)[:MAX_WORDS]
+    return list(dict.fromkeys(words))
+
+
 def _shell_writes(dep: Deployment, data: dict, command: str) -> set[str]:
     """The files of the project a command names and that changed as it ran
     (their modification time says so). A file it wrote without naming it (a
@@ -509,7 +519,7 @@ def _shell_writes(dep: Deployment, data: dict, command: str) -> set[str]:
     cwd = Path(data["cwd"]) if isinstance(data.get("cwd"), str) else dep.project_root
     folders = {cwd, dep.project_root, *(cwd / Path(d).expanduser() for d in COMMAND_CD.findall(command))}
     out: set[str] = set()
-    for word in dict.fromkeys(COMMAND_WORD.findall(command)[:MAX_WORDS]):
+    for word in _words(command):
         for folder in folders:
             try:
                 file = folder / Path(word).expanduser()

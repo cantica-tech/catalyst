@@ -161,6 +161,14 @@ def test_a_shell_commands_files_are_found_however_it_names_them(tmp_path, monkey
     assert records == ["src/app.py\n"]  # the path alone: a command may hold a secret
 
 
+def test_a_windows_path_is_read_whole_on_windows_only():
+    mixed = r"sed -i s/1/2/ D:\a\RUNNER~1\project/src/app.py"
+    assert r"D:\a\RUNNER~1\project/src/app.py" in check._words(mixed, windows=True)
+    assert r"src\app.py" in check._words(r"echo 2 > src\app.py", windows=True)
+    assert "src/app.py" in check._words("cat src/app.py:12", windows=True)  # the plain form is still read
+    assert "src/app.py" in check._words(r"printf 'src/app.py\n'", windows=False)
+
+
 def test_a_file_a_command_named_but_did_not_change_is_not_its(tmp_path, monkeypatch, capsys):
     project, source = _journaled_source(tmp_path, monkeypatch, capsys)
     old = time.time() - 200
