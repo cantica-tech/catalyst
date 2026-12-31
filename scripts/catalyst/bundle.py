@@ -14,12 +14,21 @@ import zipfile
 from pathlib import Path
 
 PREFIX = "catalyst_kernel/"
+"""Where `catalyst.pyz` holds the kernel."""
+
+APP = "catalyst-app"
+"""The directory of a runtime's site-packages that holds the code of the `catalyst.pyz` beside it, unpacked
+(`runtime.ensure_runtime`)."""
 
 
 def running_pyz() -> Path | None:
     """The catalyst.pyz this process runs from: `python catalyst.pyz`, or a
-    runtime's `python -m catalyst` (its site-packages' catalyst.pth names it)."""
-    for candidate in (Path(sys.argv[0]), *Path(__file__).resolve().parents):
+    runtime's `python -m catalyst`, whose code was unpacked from the one beside
+    it. A runtime built before 0.144.1 runs from inside the file."""
+    here = Path(__file__).resolve()
+    app = here.parents[1]
+    beside = [app.with_name("catalyst.pyz")] if app.name == APP else []
+    for candidate in (Path(sys.argv[0]), *beside, *here.parents):
         if candidate.suffix == ".pyz" and candidate.is_file():
             return candidate
     return None

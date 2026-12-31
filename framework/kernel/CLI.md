@@ -1098,7 +1098,8 @@ With `--working-copy` there is no product repository: commits are `0`.
   file is found (as `open`), `1` when its criterion is missing.
 - `runtime install` builds this version's runtime once per machine in
   `$CATALYST_HOME/runtimes/<version>/` (uv `--relocatable` when uv is
-  installed, else Python's `venv`; `catalyst.pyz` sits in its site-packages),
+  installed, else Python's `venv`; `catalyst.pyz` sits in its site-packages,
+  its code beside it, unpacked and compiled once),
   installs the launcher `$CATALYST_HOME/bin/catalyst` (and `catalyst.cmd`),
   and copies the runtime into the criterion's `.venv` (git-ignored). The
   launcher runs the `.venv` of the project it is called from — no activation
