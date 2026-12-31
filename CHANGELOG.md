@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## 0.144.0 — 2026-12-31
+## 0.144.0 — 2027-01-01
 
 - Added: a type's guards gain `children_status: <field> / <status>[, <status>]`: every artifact the field cites has one
   of these statuses, where `children_closed` takes any closed one. `check` reports one that is malformed, or that names
