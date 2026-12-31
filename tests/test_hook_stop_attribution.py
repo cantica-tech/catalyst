@@ -234,3 +234,75 @@ def test_hook_edit_records_what_the_agent_wrote_and_never_fails(tmp_path, monkey
     assert check.edits_of(load(project), "s") == {"src/app.py"}
     monkeypatch.setattr("sys.stdin", io.StringIO("not json"))
     assert main(["--project", str(project), "hook", "edit"]) == 0
+
+
+# --- a session in a project it did not start in (BUG-000118) ---------------------
+
+
+@pytest.fixture
+def only_unjournaled(monkeypatch):
+    """The fixture project's own structural errors aside: with no baseline they block whoever stops."""
+    real = check.run
+
+    def run(dep):
+        return check.Report(errors=[e for e in real(dep).errors if "unjournaled" in e])
+
+    monkeypatch.setattr(check, "run", run)
+
+
+def test_with_no_baseline_what_is_not_about_a_file_still_blocks(tmp_path, monkeypatch, capsys):
+    project, source = _journaled_source(tmp_path, monkeypatch, capsys)
+    _two_sessions(project, monkeypatch, capsys)
+    write(source, "x = 2\n")
+    _edit(project, "theirs", source)
+    code, err = _stop(project, monkeypatch, capsys, "visitor")
+    assert code == 2 and "ERROR   structure:" in err and "src/app.py" not in err
+    assert "1 more are about files another session wrote" in err
+
+
+def test_with_no_baseline_another_sessions_files_do_not_block(tmp_path, monkeypatch, capsys, only_unjournaled):
+    project, source = _journaled_source(tmp_path, monkeypatch, capsys)
+    assert _hook(project, monkeypatch, capsys, {"session_id": "theirs"}, "start", "--quiet")[0] == 0
+    write(source, "x = 2\n")
+    _edit(project, "theirs", source)
+    code, err = _stop(project, monkeypatch, capsys, "visitor")
+    assert code == 0 and "about files another session wrote; not blocking" in err
+    _edit(project, "visitor", source)
+    code, err = _stop(project, monkeypatch, capsys, "visitor")
+    assert code == 2 and "it started in another project" in err
+
+
+def test_with_no_baseline_and_no_company_every_failure_blocks(tmp_path, monkeypatch, capsys, only_unjournaled):
+    project, source = _journaled_source(tmp_path, monkeypatch, capsys)
+    write(source, "x = 2\n")
+    assert _stop(project, monkeypatch, capsys, "visitor")[0] == 2
+    _two_sessions(project, monkeypatch, capsys)  # both seen, then long gone
+    long_ago = time.time() - 2 * check.ACTIVE_SECONDS
+    for session in ("mine", "theirs"):
+        os.utime(check._baselines(load(project)) / f"{session}.json", (long_ago, long_ago))
+    assert _stop(project, monkeypatch, capsys, "visitor")[0] == 2
+
+
+def test_a_visiting_session_is_company_to_the_one_that_started_here(tmp_path, monkeypatch, capsys):
+    project, source = _journaled_source(tmp_path, monkeypatch, capsys)
+    assert _hook(project, monkeypatch, capsys, {"session_id": "mine"}, "start", "--quiet")[0] == 0
+    _shell(project, "visitor", "ls")
+    assert check.others_at_work(load(project), "mine") == {"visitor"}
+    write(source, "x = 2\n")
+    assert _stop(project, monkeypatch, capsys)[0] == 0
+
+
+@pytest.mark.parametrize("by_shell", [False, True])
+def test_a_file_of_another_project_is_recorded_in_that_one(tmp_path, monkeypatch, capsys, only_unjournaled, by_shell):
+    """Written from the project the session is in, it still blocks the session once it moves there."""
+    other, source = _journaled_source(tmp_path / "b", monkeypatch, capsys)
+    here = make_project(tmp_path / "a", git=True)
+    assert _hook(other, monkeypatch, capsys, {"session_id": "theirs"}, "start", "--quiet")[0] == 0
+    write(source, "x = 2\n")
+    if by_shell:
+        _shell(here, "s", "echo 2 > ../../b/app/src/app.py")
+    else:
+        assert _edit(here, "s", source) == "src/app.py"
+    read = check.shell_writes_of if by_shell else check.edits_of
+    assert read(load(other), "s") == {"src/app.py"} and read(load(here), "s") == set()
+    assert _stop(other, monkeypatch, capsys, "s")[0] == 2
