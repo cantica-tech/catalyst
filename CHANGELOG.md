@@ -27,6 +27,10 @@ messages.
   raised the version, left them as installed and said nothing. `composition.json` now records the kernel they were last
   composed from, and a sync merges from that one, so the next sync, even to the version already deployed, repairs a
   project left behind. `recompose` needs `--base-module` only when a module is installed (BUG-000117).
+- Fixed: the stop hook no longer tells a session to fix files another one wrote through a shell. For Claude Code and
+  Copilot, the files a session's shell commands name and change are now recorded as its own, and so are those Copilot's
+  edit tools write. A file no session is recorded for blocks only a session that was alone; otherwise it is reported as
+  nobody's. Run `catalyst agent install claude-code` or `copilot` again to get the new hooks (BUG-000116).
 
 ## 0.143.0 — 2026-12-31
 

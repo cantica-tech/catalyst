@@ -43,6 +43,28 @@
             "command": "\"${CATALYST_HOME:-$HOME/.catalyst}/bin/catalyst\" hook edit"
           }
         ]
+      },
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CATALYST_HOME:-$HOME/.catalyst}/bin/catalyst\" hook edit",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CATALYST_HOME:-$HOME/.catalyst}/bin/catalyst\" hook edit",
+            "async": true
+          }
+        ]
       }
     ]
   }

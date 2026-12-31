@@ -2,6 +2,9 @@
 a project (roadmap R3.1c)."""
 
 import json
+import os
+import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -268,6 +271,45 @@ def test_status_says_which_agents_agent_run_can_drive(home, capsys):
 
 
 # --- Copilot's slash command (REQ-000148) ----------------------------------------
+def test_the_after_tool_hooks_see_shell_commands_without_making_them_wait(home):
+    """BUG-000116: Claude Code's run in the background, a failing command is its own event, and the plugin agrees."""
+    agents.run("claude-code", install=True)
+    hooks = _json(home / ".claude" / "settings.json")["hooks"]
+    edit, shell = hooks["PostToolUse"]
+    assert edit["matcher"] == agents.EDIT_TOOLS and "async" not in edit["hooks"][0]
+    assert shell["matcher"] == agents.SHELL_TOOLS and shell["hooks"][0]["async"] is True
+    assert hooks["PostToolUseFailure"] == [shell]
+    plugin = _json(PLUGIN)["hooks"]
+    for event in ("PostToolUse", "PostToolUseFailure"):
+        assert [(e["matcher"], e["hooks"][0].get("async")) for e in plugin[event]] == [
+            (e["matcher"], e["hooks"][0].get("async")) for e in hooks[event]
+        ]
+    agents.run("claude-code", install=False)
+    assert not (home / ".claude" / "settings.json").exists()  # it held nothing else
+
+
+def test_copilot_gets_an_after_tool_hook_for_the_tools_that_write(home):
+    agents.run("copilot", install=True)
+    (entry,) = _json(home / ".copilot" / "hooks" / "catalyst.json")["hooks"]["postToolUse"]
+    assert set(entry["matcher"].split("|")) >= {"edit", "create", "bash", "powershell"}
+    assert entry["bash"] == agents._background(agents._cmd("hook", "edit"))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a POSIX shell line")
+def test_a_background_hook_line_hands_its_input_on_and_returns_at_once(tmp_path):
+    """The command waits for `go`, which is made only after the line returned: it cannot have been waited for."""
+    go, part, got = tmp_path / "go", tmp_path / "part", tmp_path / "got"
+    line = agents._background(f"(until [ -e '{go}' ]; do sleep 0.1; done; cat > '{part}'; mv '{part}' '{got}')")
+    data = '{"a": "it\'s 100%"}'
+    done = subprocess.run(["bash", "-c", line], input=data, text=True, capture_output=True, check=True, timeout=60)
+    assert done.stdout == "" and not got.exists()
+    go.touch()
+    deadline = time.monotonic() + 60
+    while not got.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert got.read_text(encoding="utf-8") == data
+
+
 def test_copilot_gets_one_slash_command_at_user_level(home, tmp_path, monkeypatch):
     project = tmp_path / "project"
     project.mkdir()

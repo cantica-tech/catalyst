@@ -1,13 +1,18 @@
-"""BUG-000098: the Stop hook blocks a session on what it broke, not on what
+"""BUG-000098, BUG-000116: the Stop hook blocks a session on what it broke, not on what
 another session broke while it ran (ADR-002 / ADR-000026). Each session's
 edit hook (`catalyst hook edit`, Claude Code's PostToolUse) records the files
 it writes; at stop, a new unjournaled file another session recorded, and this
-one did not, is reported, not blocked on."""
+one did not, is reported, not blocked on. A shell command's files are recorded
+too; one in no record blocks only a session that was alone."""
 
 from __future__ import annotations
 
 import io
 import json
+import os
+import time
+
+import pytest
 
 from catalyst import check
 from catalyst.__main__ import main
@@ -56,13 +61,132 @@ def test_another_sessions_unjournaled_edit_does_not_block_this_one(tmp_path, mon
     assert code == 2 and "src/app.py changed since its last journal entry" in err  # its own: it blocks
 
 
-def test_an_edit_no_session_recorded_still_blocks(tmp_path, monkeypatch, capsys):
-    """A file written outside an edit tool (a shell command) is attributed to no one: it blocks, as before."""
+def _stop(project, monkeypatch, capsys, session: str = "mine") -> tuple[int, str]:
+    return _hook(project, monkeypatch, capsys, {"session_id": session}, "stop")
+
+
+def _shell(project, session: str, command: str, **extra) -> None:
+    """What Claude Code hands the hook after a Bash call."""
+    data = {"session_id": session, "tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(project)}
+    assert check.record_edit(load(project), {**data, **extra}) is None
+
+
+def test_a_file_no_session_recorded_blocks_a_session_that_was_alone(tmp_path, monkeypatch, capsys):
+    project, source = _journaled_source(tmp_path, monkeypatch, capsys)
+    assert _hook(project, monkeypatch, capsys, {"session_id": "mine"}, "start", "--quiet")[0] == 0
+    write(source, "x = 2\n")
+    code, err = _stop(project, monkeypatch, capsys)
+    assert code == 2 and "src/app.py changed since its last journal entry" in err
+
+
+def test_a_file_no_session_recorded_blocks_no_one_when_two_were_at_work(tmp_path, monkeypatch, capsys):
+    """BUG-000116: nobody can be named for it, so nobody is told to fix it, and it is said."""
     project, source = _journaled_source(tmp_path, monkeypatch, capsys)
     _two_sessions(project, monkeypatch, capsys)
     write(source, "x = 2\n")
-    code, err = _hook(project, monkeypatch, capsys, {"session_id": "mine"}, "stop")
-    assert code == 2 and "src/app.py changed since its last journal entry" in err
+    for session in ("mine", "theirs"):
+        code, err = _stop(project, monkeypatch, capsys, session)
+        assert code == 0 and "no session is recorded as writing" in err and "src/app.py" in err
+
+
+def test_a_session_gone_before_this_one_started_is_no_company(tmp_path, monkeypatch, capsys):
+    project, source = _journaled_source(tmp_path, monkeypatch, capsys)
+    _two_sessions(project, monkeypatch, capsys)
+    _edit(project, "theirs", source)
+    long_ago = time.time() - 2 * check.ACTIVE_SECONDS
+    for record in check._baselines(load(project)).glob("theirs*"):
+        os.utime(record, (long_ago, long_ago))
+    write(source, "x = 2\n")
+    assert _stop(project, monkeypatch, capsys)[0] == 2
+
+
+def test_a_hook_call_marks_its_session_as_at_work(tmp_path, monkeypatch, capsys):
+    project, _ = _journaled_source(tmp_path, monkeypatch, capsys)
+    _two_sessions(project, monkeypatch, capsys)
+    dep, now = load(project), time.time()
+    for call in (lambda: _shell(project, "theirs", "ls"), lambda: _stop(project, monkeypatch, capsys, "theirs")):
+        os.utime(check._baselines(dep) / "theirs.json", (now - 9999, now - 9999))
+        assert check.others_at_work(dep, "mine", now - 60) == set()
+        call()
+        assert check.others_at_work(dep, "mine", now - 60) == {"theirs"}
+
+
+def test_a_shell_write_blocks_the_session_that_ran_it_only(tmp_path, monkeypatch, capsys):
+    project, source = _journaled_source(tmp_path, monkeypatch, capsys)
+    _two_sessions(project, monkeypatch, capsys)
+    write(source, "x = 2\n")
+    _shell(project, "theirs", "sed -i '' s/1/2/ src/app.py")
+    code, err = _stop(project, monkeypatch, capsys)
+    assert code == 0 and "about files another session wrote; not blocking" in err
+    assert _stop(project, monkeypatch, capsys, "theirs")[0] == 2
+
+
+def test_an_edit_tools_record_outweighs_a_shells(tmp_path, monkeypatch, capsys):
+    """Reading a file another session is editing names it too: the one whose edit tool wrote it is charged."""
+    project, source = _journaled_source(tmp_path, monkeypatch, capsys)
+    _two_sessions(project, monkeypatch, capsys)
+    write(source, "x = 2\n")
+    _edit(project, "theirs", source)
+    _shell(project, "mine", "cat src/app.py")
+    assert _stop(project, monkeypatch, capsys)[0] == 0
+    assert _stop(project, monkeypatch, capsys, "theirs")[0] == 2
+
+
+def test_a_mixed_stop_blocks_on_its_own_and_names_the_rest(tmp_path, monkeypatch, capsys):
+    project, source = _journaled_source(tmp_path, monkeypatch, capsys)
+    _two_sessions(project, monkeypatch, capsys)
+    write(source, "x = 2\n")
+    _shell(project, "mine", "echo > src/app.py")
+    who = check.writers(load(project), "mine", {})
+    line = "ERROR   journal unjournaled: j.jsonl:1: {} changed since its last journal entry"
+    assert who.of(line.format("src/app.py")) == "mine" and who.of(line.format("src/b.py")) == "unknown"
+    assert who.of("ERROR   structure: something else") == "mine"  # only an unjournaled file can be another's
+    assert _stop(project, monkeypatch, capsys)[0] == 2
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo 2 > src/app.py",
+        "cd src && echo 2 > app.py",
+        "python3 - <<'E'\nPath('src/app.py').write_text('2')\nE",
+        "sed -i s/1/2/ {root}/src/app.py",
+    ],
+)
+def test_a_shell_commands_files_are_found_however_it_names_them(tmp_path, monkeypatch, capsys, command):
+    project, _ = _journaled_source(tmp_path, monkeypatch, capsys)
+    _shell(project, "s", command.replace("{root}", str(project)))
+    assert check.shell_writes_of(load(project), "s") == {"src/app.py"}
+    records = [f.read_text(encoding="utf-8") for f in check._baselines(load(project)).glob("s.*")]
+    assert records == ["src/app.py\n"]  # the path alone: a command may hold a secret
+
+
+def test_a_file_a_command_named_but_did_not_change_is_not_its(tmp_path, monkeypatch, capsys):
+    project, source = _journaled_source(tmp_path, monkeypatch, capsys)
+    old = time.time() - 200
+    os.utime(source, (old, old))
+    _shell(project, "s", "cat src/app.py missing.py /etc/hosts")
+    assert check.shell_writes_of(load(project), "s") == set()
+    _shell(project, "s", "long.sh src/app.py", duration_ms=300_000)  # it changed while a long command ran
+    assert check.shell_writes_of(load(project), "s") == {"src/app.py"}
+
+
+def test_copilots_tool_input_is_read_and_a_sub_agents_work_is_its_parents(tmp_path, monkeypatch, capsys):
+    """The shapes Copilot CLI 1.0.129 sent on 2026-12-31."""
+    project, source = _journaled_source(tmp_path, monkeypatch, capsys)
+    dep = load(project)
+    base = {"sessionId": "p", "cwd": str(project)}
+    view = {**base, "toolName": "view", "toolArgs": {"path": str(source)}}
+    assert check.record_edit(dep, view) is None and check.edits_of(dep, "p") == set()
+    edit = {**base, "toolName": "edit", "toolArgs": {"path": str(source), "old_str": "1", "new_str": "2"}}
+    assert check.record_edit(dep, edit) == "src/app.py"
+    child = {**base, "sessionId": "c", "agentId": "c", "parentAgentId": "p"}
+    write(project / "b.txt", "b")
+    check.record_edit(dep, {**child, "toolName": "bash", "toolArgs": {"command": "echo b > b.txt"}})
+    assert check.shell_writes_of(dep, "p") == {"b.txt"} and check.shell_writes_of(dep, "c") == set()
+    write(project / "c.txt", "c")
+    check.record_edit(dep, {**base, "toolName": "apply_patch", "toolArgs": "*** Update File: c.txt\n+c"})
+    assert check.shell_writes_of(dep, "p") == {"b.txt", "c.txt"}
 
 
 def test_a_file_both_sessions_wrote_blocks_both(tmp_path, monkeypatch, capsys):
@@ -90,7 +214,9 @@ def test_record_edit_needs_a_session_and_a_file_of_the_project(tmp_path, monkeyp
     _edit(project, "s", source)
     _edit(project, "s", source)  # recorded once
     assert check.edits_of(dep, "s") == {"nb.ipynb", ".criterion/notes.md", "src/app.py"}
-    assert check.others_edits(dep, "t") == check.edits_of(dep, "s") and check.others_edits(dep, "s") == set()
+    assert (
+        check.writers(dep, "t", {}).theirs == check.edits_of(dep, "s") and check.writers(dep, "s", {}).theirs == set()
+    )
 
 
 def test_hook_edit_records_what_the_agent_wrote_and_never_fails(tmp_path, monkeypatch, capsys):

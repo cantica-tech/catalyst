@@ -540,11 +540,15 @@ counts the older ones. Without a session id or a baseline, every failure
 blocks, and the message says why.
 
 A failure that appeared while the session ran is still another session's
-when it is about a file another session's edit hook recorded writing and
-this one's did not (`catalyst hook edit`, below; BUG-000098): it is
-reported, not blocked on. A file written outside an edit tool — by a shell
-command, say — is recorded by no one, so it blocks every session as before;
-so does a file both sessions wrote.
+when it is about an unjournaled file that session is recorded as writing
+(`catalyst hook edit`, below; BUG-000098, BUG-000116): it is reported, not
+blocked on. The first record that names the file decides: this session's
+edit tool, another's edit tool, this session's shell, another's shell. A
+file both edit tools wrote so blocks both sessions. A file in no record
+blocks a session that was alone; when another session was at work here (a
+hook of its ran at most an hour before this one started, or later), it is
+reported as nobody's, to journal only by whoever wrote it. Every other new
+failure blocks.
 
 While `catalyst.toml` says `governance = "suspended"` (an owner's
 decision), it reports that and exits `0` without checking.
@@ -583,12 +587,17 @@ prints nothing, for an agent whose session already carries the laws
 
 ### `catalyst hook edit`
 
-The agent's after-edit hook (Claude Code's `PostToolUse`, for `Edit`,
-`Write`, `MultiEdit` and `NotebookEdit`, which `catalyst agent install
-claude-code` and the Claude Code plugin wire): reads the hook input's
-session id and the file its tool wrote (`tool_input.file_path`, or
-`notebook_path`) and records it, as the journal names it, beside the
-session's baseline, for `catalyst hook stop` (BUG-000098). It prints
+The agent's after-tool hook, wired by `catalyst agent install claude-code`
+(and the Claude Code plugin) and `catalyst agent install copilot`: records
+the files a session writes, as the journal names them, beside the session's
+baseline, for `catalyst hook stop` (BUG-000098). An edit tool names its
+file. Of a shell command it records the files the command names that changed
+as it ran, apart from the others and never the command itself (BUG-000116);
+a file a command writes without naming it, such as a generator's output, is
+not found. A Copilot sub-agent's files are its parent session's. After a
+shell command it runs in the background, so the command does not wait for it
+(Copilot in PowerShell aside). No other agent is wired with it: what its
+sessions write is in no record. It prints
 nothing and always exits `0`: input naming no session or no file of the
 project records nothing, and a failure only leaves that file attributed to
 no one.
