@@ -172,6 +172,10 @@ def definition_problems(dep: Deployment) -> list[str]:
             for cond, arg in guards:
                 wrong = guard_rules.problems(cond, arg)
                 out += [f"{prefix} entering {state}: {p}" for p in wrong]
+                if cond == "children_status" and not wrong:
+                    out += [
+                        f"{prefix} entering {state}: {p}" for p in guard_rules.children_status_problems(dep, etd, arg)
+                    ]
                 if cond != "holds" or wrong:
                     continue
                 try:

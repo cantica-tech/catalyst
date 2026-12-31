@@ -8,6 +8,9 @@ messages.
 
 ## Unreleased
 
+- Added: a type's guards gain `children_status: <field> / <status>[, <status>]`: every artifact the field cites has one
+  of these statuses, where `children_closed` takes any closed one. `check` reports one that is malformed, or that names
+  a field or a status that does not exist.
 - Fixed: an upgrade run by an agent (`catalyst agent run sync-framework`) is judged by what it left, not by whether a
   tool was refused on the way: the version asked for, the sync's journal entry, and the four-eyes verification journaled
   as approved. One that worked was reported as failed over a single refused command; one that skipped the verification,
