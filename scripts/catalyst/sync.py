@@ -105,10 +105,10 @@ class Plan:
     @property
     def verification(self) -> str:
         """Whether this sync needs the four-eyes verification (SYNCHRONIZE.md, item 13): `waived` when it changes only
-        the vendored CLI and the version and no migration applies, so no document is left to judge. Never without a
-        module: a sync then leaves the governing documents alone without comparing them, so nothing says they agree."""
+        the vendored CLI and the version and no migration applies, so no document is left to judge. Documents that
+        could not be compared are a `skip` in the plan, so it is not waived."""
         light = all(a.kind in ("cli", "version") and a.change in ("add", "update") for a in self.actions)
-        return WAIVED if light and self.from_module and not self.migrations else REQUIRED
+        return WAIVED if light and not self.migrations else REQUIRED
 
     def as_dict(self) -> dict:
         return {
@@ -116,6 +116,26 @@ class Plan:
             "actions": [asdict(a) for a in self.actions],
             "verification": self.verification,
         }
+
+
+def composed(dep: Deployment) -> str:
+    """The kernel version the governing documents were last composed from: what `composition.json` records, else the
+    deployed one. Before BUG-000117's fix a sync with no module left them at the version installed and recorded
+    nothing: that version is read from the journal, as `version.txt` stood before the first sync."""
+    deployed = (dep.root / "version.txt").read_text(encoding="utf-8").strip()
+    recorded = compose.deployed_params(dep.root, "").kernel
+    if recorded or dep.installed():
+        return recorded or deployed
+    for _, entry, _ in journal.read(dep):
+        if not entry or entry.get("command") != "/sync-framework":
+            continue
+        for f in entry.get("files") or []:
+            if f.get("path") == ".criterion/version.txt" and f.get("before"):
+                try:
+                    return journal.git(dep.root, "cat-file", "blob", f["before"]).strip() or deployed
+                except journal.JournalError:  # a blob this copy of the criterion lacks
+                    return deployed
+    return deployed
 
 
 # --- sources --------------------------------------------------------------
@@ -139,6 +159,8 @@ class Sources:
         self.deployed = (dep.root / "version.txt").read_text(encoding="utf-8").strip()
         self.version = self._kernel_version(self.kernel, kernel)
         self.base_kernel = self._open(base_kernel, "base-kernel") if base_kernel else self._find_base()
+        self.composed = composed(dep)
+        self.base_documents = self._base_documents(base_kernel)
         self.module_arg = module  # as given: where the module comes from (the record's source)
         self.module = self._open_module(module) if module else None
         installed = dep.installed()
@@ -218,18 +240,34 @@ class Sources:
             return root_version.read_text(encoding="utf-8").strip()
         raise SyncError(f"cannot tell the version of {arg}")
 
-    def _find_base(self) -> Path | None:
+    def _base_documents(self, given: Path | None) -> Path | None:
+        """The kernel the governing documents were composed from: the deployed one's, unless an earlier sync left
+        them behind (BUG-000117). A `--base-kernel` counts when it is that version, or does not say which it is."""
+        if self.composed == self.deployed:
+            return self.base_kernel
+        if given is not None and self.base_kernel is not None:
+            try:
+                version = self._kernel_version(self.base_kernel, given)
+            except SyncError:
+                return self.base_kernel
+            if version == self.composed:
+                return self.base_kernel
+        return self._find_base(self.composed, "base-documents")
+
+    def _find_base(self, version: str = "", name: str = "base-kernel") -> Path | None:
+        """The kernel release `version` (default: the deployed one), beside the new one's zip or at its git tag."""
+        version = version or self.deployed
         arg = self.kernel_arg
         if arg.suffix == ".zip":
-            sibling = arg.parent.parent / f"v{self.deployed}" / f"kernel-v{self.deployed}.zip"
-            return self._open(sibling, "base-kernel") if sibling.is_file() else None
+            sibling = arg.parent.parent / f"v{version}" / f"kernel-v{version}.zip"
+            return self._open(sibling, name) if sibling.is_file() else None
         repo = arg.parent.parent
         archive = subprocess.run(
-            ["git", "-C", str(repo), "archive", "--format=tar", self.deployed, "framework/kernel"], capture_output=True
+            ["git", "-C", str(repo), "archive", "--format=tar", version, "framework/kernel"], capture_output=True
         )
         if archive.returncode != 0:
             return None
-        out = self.tmp / "base-kernel-tree"
+        out = self.tmp / f"{name}-tree"
         with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
             tar.extractall(out)
         return out / "framework" / "kernel"
@@ -455,13 +493,14 @@ def plan(dep: Deployment, src: Sources, commands: Path | None) -> Plan:
                     f"what {named} is and where it came from",
                 )
             )
-    moving = p.from_kernel != p.to_kernel or any(a.kind == "module" for a in p.actions)
-    if mod is not None and moving and src.base_kernel is not None:
-        params = compose.deployed_params(root, dep.module.id if dep.module else mod.id)
+    # with or without a module: the kernel's own part of them changes too (BUG-000117)
+    moving = src.composed != p.to_kernel or any(a.kind == "module" for a in p.actions)
+    if moving and src.base_documents is not None:
+        params = compose.deployed_params(root, dep.module.id if dep.module else "")
         for r in compose.recompose(
             root,
             params,
-            (src.base_kernel, src.base_list(dep)),
+            (src.base_documents, src.base_list(dep)),
             (src.kernel, src.new_list(dep)),
             write=False,
         ):
@@ -474,13 +513,13 @@ def plan(dep: Deployment, src: Sources, commands: Path | None) -> Plan:
                         "frozen" if r.frozen else (f"{r.conflicts} conflict(s)" if r.conflicts else ""),
                     )
                 )
-    elif mod is not None and moving:
+    elif moving:
         p.actions.append(
             Action(
                 "document",
                 "governing documents",
                 "skip",
-                f"no base kernel {src.deployed} found: pass --base-kernel to recompose",
+                f"no base kernel {src.composed} found: pass --base-kernel to recompose",
             )
         )
     if commands is not None and commands.is_dir():
@@ -785,13 +824,20 @@ def apply(
         for other in dep.installed():  # one installed before the record existed: recorded as it is
             if other.id != mod.id and modules.needs_record(root, other.id):
                 touched.append(modules.record(root, other.id, None, None))
-    if mod is not None and src.base_kernel is not None and any(a.kind == "document" for a in p.actions):
-        params = compose.deployed_params(root, dep.module.id if dep.module else mod.id)
+    params = compose.deployed_params(root, dep.module.id if dep.module else "")
+    if src.base_documents is not None and any(a.kind == "document" for a in p.actions):
         for r in compose.recompose(
-            root, params, (src.base_kernel, src.base_list(dep)), (src.kernel, dep.module_dirs())
+            root, params, (src.base_documents, src.base_list(dep)), (src.kernel, dep.module_dirs())
         ):
             if r.changed:
                 touched.append(root / r.path)
+    record = root / compose.PARAMS_FILE
+    params.kernel = src.version if src.base_documents is not None else src.composed
+    if record.is_file():  # an older deployment without one reads its parameters back from its documents
+        fresh = json.dumps(params.as_dict(), indent=2) + "\n"
+        if record.read_text(encoding="utf-8").strip() != fresh.strip():
+            record.write_text(fresh, encoding="utf-8")
+            touched.append(record)
     for a in p.actions:
         if a.kind == "command" and a.change == "remove":
             target = dep.project_root / a.target

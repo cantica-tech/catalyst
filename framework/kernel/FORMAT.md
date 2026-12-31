@@ -216,8 +216,9 @@ not a bare ID (INV-7) — except in folders of `naming: free-form` types.
 
 ### 2.3 `composition.json`
 
-Written by `catalyst init`; read by `catalyst recompose` so a later sync
-composes the documents with the same parameters.
+Written by `catalyst init`, its `kernel` kept current by `catalyst sync`; read
+by both and by `catalyst recompose`, so the documents are composed with the
+same parameters.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -226,6 +227,7 @@ composes the documents with the same parameters.
 | `rule_docs` | list of strings | The rule documents, e.g. `["business-rules.md"]`. |
 | `test_locations` | string | What fills `{{TEST_LOCATIONS}}` in `Rules-of-Rules.md` §2. |
 | `rules_dir` | string | The rules directory, `rules`. |
+| `kernel` | string | The kernel version the documents were last composed from; a sync merges from it. Absent on one written before it was recorded (catalyst 0.143.0 and older). |
 
 Absent (deployments installed before `catalyst init`), `recompose` reads
 the parameters back from `rules/Rules-of-Rules.md`.

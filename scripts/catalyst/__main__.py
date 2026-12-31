@@ -1294,9 +1294,14 @@ def _sync(args, dep, module_spec: str | None, plan_only: bool) -> int:
             if distribution.is_version(str(kernel)) and not kernel.exists():
                 kernel = distribution.kernel_zip(str(kernel))
                 deployed = (dep.root / "version.txt").read_text(encoding="utf-8").strip()
-                if args.base_kernel is None and distribution.is_version(deployed) and deployed != str(args.kernel):
+                # and the one its governing documents were composed from, when an earlier sync left them behind
+                behind = sync.composed(dep)
+                bases = ([deployed] if args.base_kernel is None else []) + ([behind] if behind != deployed else [])
+                for base in bases:
+                    if not distribution.is_version(base) or base == str(args.kernel):
+                        continue
                     try:
-                        distribution.kernel_zip(deployed)
+                        distribution.kernel_zip(base)
                     except distribution.DistributionError as exc:
                         print(f"catalyst: no base for the sync: {exc}", file=sys.stderr)
             release = distribution.module_spec(module_spec) if module_spec else None
@@ -3995,12 +4000,17 @@ def cmd_recompose(args) -> int:
     from catalyst.compose import deployed_params, recompose
 
     dep = open_deployment(args)
-    if dep.module is None:
-        print("catalyst: the deployment has no active module", file=sys.stderr)
-        return 1
-    params = deployed_params(dep.root, dep.module.id)
-    new_module = args.module_dir or dep.module.path or dep.root / "modules" / dep.module.id
-    base_modules, new_modules = args.base_module, new_module
+    params = deployed_params(dep.root, dep.module.id if dep.module else "")
+    if dep.module is None:  # the kernel's documents alone
+        base_modules = new_modules = None
+    elif args.base_module is None:
+        print(
+            "catalyst: the deployment has a module: name the one it was composed from (--base-module)", file=sys.stderr
+        )
+        return EXIT_USAGE
+    else:
+        new_module = args.module_dir or dep.module.path or dep.root / "modules" / dep.module.id
+        base_modules, new_modules = args.base_module, new_module
     if len(dep.installed()) > 1:
         # several modules: the two directories stand for the one module they
         # name (the first when they name none); the others are as deployed
@@ -4424,7 +4434,11 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="framework/kernel the deployment was composed from (the old version)",
     )
-    p.add_argument("--base-module", type=Path, required=True, help="the module directory it was composed from")
+    p.add_argument(
+        "--base-module",
+        type=Path,
+        help="the module directory it was composed from (required when the deployment has a module)",
+    )
     p.add_argument("--kernel", type=Path, required=True, help="the new framework/kernel")
     p.add_argument("--module-dir", type=Path, help="the new module directory (default: the deployed one)")
     p.add_argument("--check", action="store_true", help="change nothing; exit 1 if anything would change")

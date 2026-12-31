@@ -407,14 +407,15 @@ parts of design 34 §3 are still to come (REQ-000123).
 - No provider token is written into the profile; it stays in the provider's
   own CLI or the OS keychain.
 
-### `catalyst recompose --base-kernel <dir> --base-module <dir> --kernel <dir> [--module-dir <dir>] [--check]`
+### `catalyst recompose --base-kernel <dir> [--base-module <dir>] --kernel <dir> [--module-dir <dir>] [--check]`
 
 Brings the deployed `CODE-OF-CONDUCT.md`, `rules/Rules-of-Rules.md`,
 `ACCESS-CONTROL.md` and `Taskfile.common.yml` up to new kernel and module
 templates without losing the deployment's own edits: it composes each
 document from the old templates (`--base-*`, the versions the deployment
 was built from) and from the new ones, and merges the difference into the
-deployed file (`git merge-file`). The composition parameters (meta-rule
+deployed file (`git merge-file`). `--base-module` is required when the
+deployment has a module; without one, the kernel's part alone is merged. The composition parameters (meta-rule
 signer, rule documents) are read back from the deployment. A conflict is
 left marked (`<<<<<<<`) and reported; exit `1` if any remains. `--check`
 changes nothing and exits `1` if a document would change. Used by
@@ -1234,7 +1235,10 @@ it, and reused from there; a file that is not a release zip of the version
 asked for is refused and removed (REQ-000139). The base the deployment was
 composed from is found next to a release zip
 (`…/v<deployed>/kernel-v<deployed>.zip`), or from the checkout's git tag of
-the deployed version; `--base-kernel` names it otherwise.
+the deployed version; `--base-kernel` names it otherwise. The governing
+documents are merged from the kernel they were last composed from
+(`composition.json`), which is an older one when an earlier sync could not
+recompose them; a base that is not found is a `skip` in the plan.
 
 - `plan` lists what would change — CLI, invariants, the kernel documents
   copied as they are (`ANALYSIS-PLAYBOOK.md`, `definitions/README.md`), module
@@ -1247,7 +1251,8 @@ the deployed version; `--base-kernel` names it otherwise.
 - With several modules installed, `--module` moves the one its source
   names and leaves the others as they are; a source naming a module that
   is not installed is refused. Without `--module`, the governing documents
-  are recomposed with every installed module. A command file catalyst wrote
+  are recomposed with every installed module, or from the kernel alone when
+  there is none. A command file catalyst wrote
   but that was edited locally, or a kernel document edited locally, is reported, never removed or overwritten; a recompose conflict stops
   the sync before anything is written; a file no release ships is never
   touched.
@@ -3184,7 +3189,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--as` `AS_USER` | --decline: you, as logged in (fw-IDENTITY-000002) |
 |  | `--json` | machine-readable output |
 | `catalyst recompose` | `--base-kernel` `BASE_KERNEL` | framework/kernel the deployment was composed from (the old version) |
-|  | `--base-module` `BASE_MODULE` | the module directory it was composed from |
+|  | `--base-module` `BASE_MODULE` | the module directory it was composed from (required when the deployment has a module) |
 |  | `--kernel` `KERNEL` | the new framework/kernel |
 |  | `--module-dir` `MODULE_DIR` | the new module directory (default: the deployed one) |
 |  | `--check` | change nothing; exit 1 if anything would change |

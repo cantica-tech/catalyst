@@ -21,9 +21,12 @@ messages.
 - Changed: Copilot has no shell during an upgrade, nor have its sub-agents, even where the person's settings allow one.
   It was told not to use it, and did (BUG-000114).
 - Changed: the four-eyes verification is waived for a sync that changes only the CLI and the version and has no
-  migration, in a deployment with a module. `sync plan` and `sync apply` say whether it is needed (`verification` with
-  `--json`, and in the sync's journal entry), and `sync apply` prints the command that records the approval
-  (BUG-000114).
+  migration. `sync plan` and `sync apply` say whether it is needed (`verification` with `--json`, and in the sync's
+  journal entry), and `sync apply` prints the command that records the approval (BUG-000114).
+- Fixed: a sync of a project with no module brings its governing documents up to the new kernel, as it does with one. It
+  raised the version, left them as installed and said nothing. `composition.json` now records the kernel they were last
+  composed from, and a sync merges from that one, so the next sync, even to the version already deployed, repairs a
+  project left behind. `recompose` needs `--base-module` only when a module is installed (BUG-000117).
 
 ## 0.143.0 — 2026-12-31
 
