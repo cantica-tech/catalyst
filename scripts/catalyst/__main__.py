@@ -4003,6 +4003,7 @@ def cmd_recompose(args) -> int:
     params = deployed_params(dep.root, dep.module.id if dep.module else "")
     if dep.module is None:  # the kernel's documents alone
         base_modules = new_modules = None
+        new_module = args.module_dir  # not read: only a deployment with modules names one
     elif args.base_module is None:
         print(
             "catalyst: the deployment has a module: name the one it was composed from (--base-module)", file=sys.stderr
