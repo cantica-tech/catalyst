@@ -1,6 +1,7 @@
 """`catalyst sync plan|apply` (roadmap R2 W4)."""
 
 import json
+import shlex
 import shutil
 import subprocess
 import sys
@@ -393,3 +394,40 @@ def test_the_cli_is_built_from_a_checkout_when_packaging_is_not_importable(tmp_p
     monkeypatch.setitem(sys.modules, "package_release", None)  # `import package_release` raises ImportError
     built = Sources._find_cli(SimpleNamespace(kernel=KERNEL, tmp=tmp_path))  # type: ignore[arg-type]
     assert built == tmp_path / "catalyst.pyz" and zipfile.is_zipfile(built)
+
+
+def test_the_four_eyes_verification_is_waived_only_for_the_cli_and_the_version(tmp_path, capsys, monkeypatch):
+    """BUG-000114: the plan, the apply and the journal entry say the same."""
+    plan = sync.Plan(
+        "1.0.0", "1.0.1", "2.0.0", None, [sync.Action("cli", "x", "update"), sync.Action("version", "y", "update")]
+    )
+    assert plan.verification == "waived" and "not needed" in sync.render(plan)
+    plan.from_module = None  # the documents were not compared
+    assert plan.verification == "required"
+    plan.from_module = "2.0.0"
+    plan.migrations = [{"owner": "kernel", "file": "m.md", "from": "1.0.0", "to": "1.0.1"}]
+    assert plan.verification == "required"
+    plan.migrations, plan.actions = [], [*plan.actions, sync.Action("document", "z", "skip")]
+    assert plan.verification == "required"
+
+    project, deployed = _deployment(tmp_path)
+    base, light, full = _release(tmp_path, deployed), _release(tmp_path, "9.9.8"), _release(tmp_path, "9.9.9")
+    assert main(["--project", str(project), "sync", "apply", "--kernel", str(light), "--base-kernel", str(base)]) == 0
+    assert "Four-eyes verification: not needed" in capsys.readouterr().out
+    assert journal_entries(project / ".criterion")[-1]["verification"] == "waived"
+
+    invariants = full / "INVARIANTS.md"
+    invariants.write_text(invariants.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    assert main(["--project", str(project), "sync", "apply", "--kernel", str(full), "--base-kernel", str(light)]) == 0
+    out = capsys.readouterr().out
+    assert "Four-eyes verification: needed" in out and f'--artifact "{sync.approval("9.9.9")}"' in out
+    assert journal_entries(project / ".criterion")[-1]["verification"] == "required"
+    dep = load(project)
+    assert "not recorded as approved" in (sync.unfinished(dep, "9.9.9", deployed) or "")
+
+    # the command it prints, run as printed, is what records the approval
+    said = next(line for line in out.splitlines() if "catalyst journal append" in line).split("catalyst ", 1)[1]
+    monkeypatch.chdir(project)  # where the agent runs it
+    (project / ".criterion" / "DEPLOYMENT.md").write_text("# Deployment\n", encoding="utf-8")
+    assert main(shlex.split(said)) == 0, capsys.readouterr().err
+    assert sync.unfinished(dep, "9.9.9", deployed) is None

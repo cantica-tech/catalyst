@@ -60,7 +60,7 @@
       "additionalProperties": false,
       "properties": {
         "event": { "const": "end" },
-        "ok": { "type": "boolean" },
+        "ok": { "type": "boolean", "description": "Whether the run did its work: false when a tool was denied. An upgrade (`sync-framework`) is judged by the deployment instead (catalyst > 0.143.0): true with a denied tool when the version, the sync's journal entry and the four-eyes verification it needs are there, false when one is missing." },
         "turns": { "type": "integer", "minimum": 0 },
         "usage": {
           "type": "object",

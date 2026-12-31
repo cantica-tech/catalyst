@@ -6,6 +6,19 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## Unreleased
+
+- Fixed: an upgrade run by an agent (`catalyst agent run sync-framework`) is judged by what it left, not by whether a
+  tool was refused on the way: the version asked for, the sync's journal entry, and the four-eyes verification journaled
+  as approved. One that worked was reported as failed over a single refused command; one that skipped the verification,
+  or applied nothing, could be reported as done. Every other command still fails on a refused tool (BUG-000114).
+- Changed: Copilot has no shell during an upgrade, nor have its sub-agents, even where the person's settings allow one.
+  It was told not to use it, and did (BUG-000114).
+- Changed: the four-eyes verification is waived for a sync that changes only the CLI and the version and has no
+  migration, in a deployment with a module. `sync plan` and `sync apply` say whether it is needed (`verification` with
+  `--json`, and in the sync's journal entry), and `sync apply` prints the command that records the approval
+  (BUG-000114).
+
 ## 0.143.0 — 2026-12-31
 
 - Added: a module can add a command group to `catalyst`. `module.yaml`'s `command_group` names it and the program behind

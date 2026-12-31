@@ -98,7 +98,12 @@ When the command `/sync-framework [latest|<version>] [--force <scope>]` is enter
    independent sub-agent repeats the verification from a fresh perspective.
    The sync is not complete until both verifiers approve the deployment. If
    their findings conflict or either verifier reports a violation, stop and
-   report the issue rather than treating the sync as complete.
+   report the issue rather than treating the sync as complete. Journal the
+   approval with the command `catalyst sync apply` prints. The verification
+   is waived for a sync that changes only the vendored CLI and the version
+   and has no migration, in a deployment with a module (without one, the
+   governing documents are not compared): `sync plan` and `sync apply` say which it is, and
+   the sync's journal entry records it (`verification`).
 
 ## Synchronization checklist
 

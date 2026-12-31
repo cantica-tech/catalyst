@@ -51,6 +51,40 @@ def vt(version: str) -> tuple[int, ...]:
     return tuple(int(n) for n in re.findall(r"\d+", version)[:3])
 
 
+REQUIRED, WAIVED = "required", "waived"
+"""A sync's four-eyes verification, as its plan says it and its journal entry's `verification` records it."""
+
+
+def approval(kernel: str) -> str:
+    """The `--artifact` of the journal entry that records both verifiers' approval of a sync to `kernel`."""
+    return f"four-eyes verification of kernel {kernel} approved"
+
+
+def unfinished(dep: Deployment, target: str | None, before: str) -> str | None:
+    """What an upgrade from kernel `before` to `target` (None: whichever version it chose) still lacks, read from the deployment and never
+    from what the agent says (BUG-000114): the version, the sync's journal entry, and both verifiers' approval when the
+    sync asked for it. None: nothing. A sync journaled by a catalyst that recorded no `verification` is not asked for
+    one."""
+    deployed = (dep.root / "version.txt").read_text(encoding="utf-8").strip()
+    if target is not None and deployed != target:
+        return f"the project is on kernel {deployed}, not {target}: the upgrade was not applied"
+    synced, waiting = False, False
+    for _, entry, _ in journal.read(dep):
+        if not entry or entry.get("command") != "/sync-framework" or entry.get("action") != "sync":
+            continue
+        artifact = str(entry.get("artifact"))
+        if artifact == approval(deployed):
+            waiting = False
+        elif artifact.split(",", maxsplit=1)[0] == f"kernel {deployed}":
+            synced = True
+            waiting = waiting or entry.get("verification") == REQUIRED
+    if deployed != before and not synced:
+        return f"no journal entry records a sync to kernel {deployed}"
+    if waiting:
+        return f"kernel {deployed} is deployed, but its four-eyes verification is not recorded as approved"
+    return None
+
+
 @dataclass
 class Action:
     kind: str  # cli, invariants, module, document, command, definition, guide, version
@@ -68,10 +102,19 @@ class Plan:
     actions: list[Action] = field(default_factory=list)
     migrations: list[dict] = field(default_factory=list)
 
+    @property
+    def verification(self) -> str:
+        """Whether this sync needs the four-eyes verification (SYNCHRONIZE.md, item 13): `waived` when it changes only
+        the vendored CLI and the version and no migration applies, so no document is left to judge. Never without a
+        module: a sync then leaves the governing documents alone without comparing them, so nothing says they agree."""
+        light = all(a.kind in ("cli", "version") and a.change in ("add", "update") for a in self.actions)
+        return WAIVED if light and self.from_module and not self.migrations else REQUIRED
+
     def as_dict(self) -> dict:
         return {
             **{k: v for k, v in asdict(self).items() if k not in ("actions",)},
             "actions": [asdict(a) for a in self.actions],
+            "verification": self.verification,
         }
 
 
@@ -836,6 +879,7 @@ def apply(
                 actor=actor,
                 tier="chore",
                 allow_unchanged=True,  # it may restore a file as the install journaled it (BUG-000107)
+                extra={"verification": p.verification},
             ),
         )
     return p, touched
@@ -868,4 +912,14 @@ def render(p: Plan, applied: bool = False) -> str:
     if p.migrations:
         lines.append("Migrations — their judgment steps are the agent's, in this order:")
         lines += [f"  {m['owner']} {m['file']} ({m['from']} -> {m['to']})" for m in p.migrations]
+    if p.actions and p.verification == WAIVED:
+        lines.append("Four-eyes verification: not needed, only the CLI and the version change.")
+    elif p.actions:
+        lines.append("Four-eyes verification: needed, by two independent sub-agents.")
+        if applied:
+            lines.append(
+                "  Once both approve, record it: catalyst journal append --command /sync-framework --action sync "
+                f'--tier chore --artifact "{approval(p.to_kernel)}" --file .criterion/DEPLOYMENT.md --allow-unchanged '
+                '--intent "<what each verifier checked>"'
+            )
     return "\n".join(lines) + "\n"

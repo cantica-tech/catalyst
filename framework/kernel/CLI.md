@@ -704,8 +704,9 @@ allow is refused and reported as denied (laws L3, L4). One exception:
 criterion (`--add-dir`, `--allow-tool=write(…)`), for that run only. Copilot
 denies in `-p` mode whatever no rule allows, so an upgrade could neither run
 catalyst nor carry out a migration's judgment steps. The criterion's `.git` and
-`.venv` stay closed to its edits; the shell, and edits in the project, stay the
-user's to allow.
+`.venv` stay closed to its edits; edits in the project stay the user's to
+allow. The shell is hidden from that run and its sub-agents
+(`--excluded-tools`), even where the user allows it.
 
 An upgrade is started by the newest runtime on the machine when the project's
 own catalyst is older: the launcher runs it for `agent run sync-framework` and
@@ -719,7 +720,12 @@ token `usage` (`input`, `output`, `cache_read`, `cache_write`),
 `cost_usd`, `duration_ms`, the `denied` tools and the agent's last word.
 A run whose agent the user's settings denied a tool is not `ok`: it did not
 do its work, whatever the agent says; the tools are named, to be allowed in
-the agent's own settings.
+the agent's own settings. An upgrade (`/sync-framework`), with any agent, is
+judged by the deployment instead: it is `ok` when the agent finished, the
+version asked for is deployed, the sync is journaled and the four-eyes
+verification, unless waived (`SYNCHRONIZE.md`), is journaled as approved. A
+refused tool is then still named but fails nothing; what is missing is the
+first line of `result`.
 `--json` prints them one per line; without it, a person reads them, the
 cost last. Exit `0` when the agent reports success, `1` when it does not
 (or stops without a result, whose reason is the `end` event's) or cannot
@@ -732,8 +738,8 @@ its policy refused (`policy_violation`) as denied, and its token usage
 and duration; it reports no cost, so `cost_usd` is null. GitHub Copilot's
 reads its JSONL of session events (`copilot -p … --output-format json`):
 its replies, tools, a denied permission, turns and duration; its `end` is
-made when it exits (`ok` on `0` with no `session.error` and nothing
-denied), with `measured: false` unless it wrote token usage
+made when it exits (`ok` on `0` with no `session.error` and, but for an
+upgrade, nothing denied), with `measured: false` unless it wrote token usage
 (`assistant.usage`), and `cost_usd` null (Copilot bills premium requests,
 not dollars). A line an adapter cannot read is skipped. An unmeasured run's
 summary says its tokens were not reported, and the run log keeps

@@ -1929,7 +1929,8 @@ def cmd_agent_run(args) -> int:
 
 def _agent_run(args) -> int:
     """The command's procedure sent to the project's agent from the project's
-    root; its events streamed, then what it cost. Exit 0 when the agent says it succeeded, 1 when not or when it
+    root; its events streamed, then what it cost. Exit 0 when the agent says it succeeded (and, for an upgrade,
+    the deployment shows it: `sync.unfinished`), 1 when not or when it
     could not start (no adapter, its CLI not on PATH), 2 for a command §4
     does not have (a usage error)."""
     from catalyst import run as runs
@@ -1964,7 +1965,16 @@ def _agent_run(args) -> int:
         elif (line := runs.render(event)) is not None:
             print(line, flush=True)
 
-    end = runs.run(adapter, agent, args.command, arguments, prompt, dep.project_root, show)
+    unfinished = None
+    if args.command.lstrip("/") == runs.UPGRADE_COMMAND:
+        from catalyst import sync
+
+        before = (dep.root / "version.txt").read_text(encoding="utf-8").strip()
+
+        def unfinished() -> str | None:
+            return sync.unfinished(dep, runs.upgrade_target(arguments), before)
+
+    end = runs.run(adapter, agent, args.command, arguments, prompt, dep.project_root, show, unfinished=unfinished)
     runs.record(dep.project_root, git_actor(dep.project_root), agent, args.command, arguments, end)
     return 0 if end["ok"] else 1
 
