@@ -168,7 +168,8 @@ tools:
 - **`unlisted`** sets what happens to something on no list: `allow` by default,
   `red` for models once `allowed` has an entry (§6).
 - **A refusal is decided on in the list itself**, under `accepted`, with a reason
-  and an end date. It never becomes a finding.
+  and an end date at most a year away; a later one does not count. It may be
+  renewed. It never becomes a finding.
 - **Every change is journaled**, with who and why. Only the Security Officer
   changes the lists; an agent may propose an entry.
 - **Applied today:** `tools`, `models`, `terms` and `destinations`. While
@@ -414,6 +415,7 @@ Lessons:
 | How long before an older finding is due? | Critical 7 days, high 30, medium 90, low none; overdue is reported and blocks nothing |
 | What blocks when no model list exists? | Nothing; every scan says "not known" |
 | May an accepted risk be renewed? | Yes, by a person, any number of times; each time for at most 90 days when critical or high, a year otherwise |
+| How long may a red entry be let through? | At most a year at once, any number of times |
 | Which released images are checked again? | Every version kept, until a person ends its support |
 | Does a flaw with no fix available block an image? | No: it is listed, and is due only once a fix exists |
 
