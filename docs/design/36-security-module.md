@@ -263,7 +263,8 @@ is in the image released today.
 - **Every layer is read.** A file that a later layer deletes still reaches whoever
   pulls the image.
 - **What blocks:** a critical or high flaw that a newer version fixes, and a system
-  that no longer gets fixes. A flaw without a fix is listed.
+  that no longer gets fixes. A flaw without a fix is listed, with no due date: its
+  days start when a fix appears, and `watch` then says `fix available`.
 - **How an image is built is its own check**, listed and not blocking unless the
   project says so: a process running as root, for example. A base image named
   without its digest and a download without a checksum are not reported: the image
@@ -324,9 +325,11 @@ gateway or the agent's managed settings can.
 - **One finding, one record.** A repeated result updates the finding it matches. A
   finding that disappears is closed by a complete scan only.
 - **Only a person accepts a risk**, with a reason and an end date. An agent may
-  propose a fix or call a finding false; it never accepts one.
+  propose a fix or call a finding false; it never accepts one. The end is at most
+  90 days away for a critical or high finding, a year for the others; a later date
+  does not count, however it was written.
 - **Blocking starts with what is new.** New critical and high findings block.
-  Older ones are listed with a due date. A secret nobody has decided on always
+  Older ones are listed with a due date, and block nothing when it passes. A secret nobody has decided on always
   blocks.
 - **Findings stay private.** A public repository's build log shows counts only;
   the details go to the criterion.
@@ -403,16 +406,16 @@ Lessons:
    an agent writes comes later, and needs a second kernel feature.
 4. A trial comes before the record formats.
 
-## 10. Built as proposed, for the owner to confirm
+## 10. Decided by the owner on 2026-12-31
 
-| Question | What was built |
+| Question | Decision |
 | --- | --- |
 | Who is the first Security Officer? | The owner, until someone else is named |
-| How long before an older finding is due? | Critical 7 days, high 30, medium 90, low none |
+| How long before an older finding is due? | Critical 7 days, high 30, medium 90, low none; overdue is reported and blocks nothing |
 | What blocks when no model list exists? | Nothing; every scan says "not known" |
-| May an accepted risk be renewed? | Yes, by a person, with a new end date; no limit is enforced |
+| May an accepted risk be renewed? | Yes, by a person, any number of times; each time for at most 90 days when critical or high, a year otherwise |
 | Which released images are checked again? | Every version kept, until a person ends its support |
-| Does a flaw with no fix available block an image? | No: it is listed |
+| Does a flaw with no fix available block an image? | No: it is listed, and is due only once a fix exists |
 
 ## 11. Steps
 
