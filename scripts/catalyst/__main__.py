@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -1965,14 +1966,16 @@ def _agent_run(args) -> int:
         elif (line := runs.render(event)) is not None:
             print(line, flush=True)
 
-    unfinished = None
+    unfinished: Callable[[], str | None] | None = None
     if args.command.lstrip("/") == runs.UPGRADE_COMMAND:
         from catalyst import sync
 
         before = (dep.root / "version.txt").read_text(encoding="utf-8").strip()
 
-        def unfinished() -> str | None:
+        def left_undone() -> str | None:
             return sync.unfinished(dep, runs.upgrade_target(arguments), before)
+
+        unfinished = left_undone
 
     end = runs.run(adapter, agent, args.command, arguments, prompt, dep.project_root, show, unfinished=unfinished)
     runs.record(dep.project_root, git_actor(dep.project_root), agent, args.command, arguments, end)
