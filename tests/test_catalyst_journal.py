@@ -478,3 +478,46 @@ def test_an_unknown_command_is_warned_about_and_still_journaled(tmp_path, capsys
     args += ["--artifact", "notes", "--intent", "a note", "--file", notes, "--tier", "chore", "--as", "ada"]
     assert main(args) == 0
     assert "'/implement' is not a command of this deployment" in capsys.readouterr().err
+
+
+def test_a_write_starts_a_few_programs_however_long_the_journal(project, monkeypatch):
+    """Each git call costs a write tens of milliseconds, and many writes follow one another (a triage makes two for each
+    finding). It looks up none of the blobs the journal names, and reads the pins once."""
+    dep = load(project)
+    for n in range(3):
+        write(project / "again.txt", f"{n}\n")
+        j.append(dep, req(["again.txt"], action="update" if n else "create"))
+    write(project / "again.txt", "last\n")
+    started = []
+    real = subprocess.Popen
+
+    class Counted(real):
+        def __init__(self, args, *more, **kw):
+            started.append(args)
+            super().__init__(args, *more, **kw)
+
+    monkeypatch.setattr(subprocess, "Popen", Counted)
+    j.append(dep, req(["again.txt"]))
+    said = [" ".join(map(str, a)) for a in started]
+    assert not [s for s in said if "--batch-check" in s], said
+    assert len([s for s in said if "ls-tree" in s]) == 1, said
+    assert len(said) <= 7, said
+
+
+def test_pins_another_writer_adds_meanwhile_are_kept(project, monkeypatch):
+    """The ref moves between reading the pins and writing them: the write is tried again on what is there now."""
+    dep = load(project)
+    write(project / "a.txt", "a\n")
+    first = j.append(dep, req(["a.txt"], action="create"))["files"][0]["after"]
+    other, mine = (j.git(project, "hash-object", "-w", "--stdin", input=text) for text in ("other\n", "mine\n"))
+    real, raced = j.git, []
+
+    def racing(repo, *args, **kw):
+        if args[0] == "mktree" and not raced:
+            raced.append(True)
+            assert j.pin(project, {other}) == 1  # the other writer, whole
+        return real(repo, *args, **kw)
+
+    monkeypatch.setattr(j, "git", racing)
+    assert j.pin(project, {mine}) == 1
+    assert {first, other, mine} <= j.pinned(project)

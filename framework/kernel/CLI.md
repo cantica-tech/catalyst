@@ -536,8 +536,11 @@ the hook input carries the agent's session id (`session_id`, `sessionId`,
 `conversation_id`) and `catalyst hook start` recorded a baseline for that
 session, a failure that was already there when the session started is
 reported but does not block, and only new failures block; the message
-counts the older ones. Without a session id or a baseline, every failure
-blocks, and the message says why.
+counts the older ones. Without a session id every failure blocks. A session
+with no baseline here, because it started in another project or its agent
+has no session-start hook, is blocked on older failures too, but files are
+still told apart as below (BUG-000118); another session then counts as at
+work here when it was seen in the last hour. The message says why.
 
 A failure that appeared while the session ran is still another session's
 when it is about an unjournaled file that session is recorded as writing
@@ -594,7 +597,8 @@ baseline, for `catalyst hook stop` (BUG-000098). An edit tool names its
 file. Of a shell command it records the files the command names that changed
 as it ran, apart from the others and never the command itself (BUG-000116);
 a file a command writes without naming it, such as a generator's output, is
-not found. A Copilot sub-agent's files are its parent session's. After a
+not found. A file of another governed project is recorded in that one
+(BUG-000118). A Copilot sub-agent's files are its parent session's. After a
 shell command it runs in the background, so the command does not wait for it
 (Copilot in PowerShell aside). No other agent is wired with it: what its
 sessions write is in no record. It prints
@@ -1094,7 +1098,8 @@ With `--working-copy` there is no product repository: commits are `0`.
   file is found (as `open`), `1` when its criterion is missing.
 - `runtime install` builds this version's runtime once per machine in
   `$CATALYST_HOME/runtimes/<version>/` (uv `--relocatable` when uv is
-  installed, else Python's `venv`; `catalyst.pyz` sits in its site-packages),
+  installed, else Python's `venv`; `catalyst.pyz` sits in its site-packages,
+  its code beside it, unpacked and compiled once),
   installs the launcher `$CATALYST_HOME/bin/catalyst` (and `catalyst.cmd`),
   and copies the runtime into the criterion's `.venv` (git-ignored). The
   launcher runs the `.venv` of the project it is called from — no activation
