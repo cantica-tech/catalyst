@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## 0.144.1 — unreleased
+## 0.144.1 — 2027-01-01
 
 - Fixed: a session that stops in a project it did not start in is no longer told to fix files another session wrote
   there. The stop hook had no baseline for it in that project, so it charged it with every failure. Failures that are
