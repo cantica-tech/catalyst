@@ -574,6 +574,7 @@ def _install(req: InitRequest, created: list[Path]) -> list[str]:
         userid,
         [d for d, _ in rule_docs],
         req.test_locations or compose.Params.test_locations,
+        kernel=version,
     )
     _write(root / "CODE-OF-CONDUCT.md", compose.code_of_conduct(kernel, module_src, params))
     _write(root / "rules" / "Rules-of-Rules.md", compose.rules_of_rules(kernel, module_src, params))

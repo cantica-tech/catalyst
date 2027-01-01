@@ -35,6 +35,8 @@ class Params:
     rule_docs: list[str] = field(default_factory=list)  # e.g. ["business-rules.md"]
     test_locations: str = "*(to be named: where this project's tests live)*"
     rules_dir: str = "rules"
+    kernel: str = ""
+    """The kernel version the documents were last composed from; empty when nothing recorded it (`sync.composed`)."""
 
     def as_dict(self) -> dict:
         return {
@@ -43,6 +45,7 @@ class Params:
             "rule_docs": self.rule_docs,
             "test_locations": self.test_locations,
             "rules_dir": self.rules_dir,
+            **({"kernel": self.kernel} if self.kernel else {}),
         }
 
 
@@ -314,6 +317,7 @@ def deployed_params(root: Path, module_id: str) -> Params:
             list(d.get("rule_docs", [])),
             d.get("test_locations", Params.test_locations),
             d.get("rules_dir", "rules"),
+            d.get("kernel", ""),
         )
     ror = (
         (root / "rules" / "Rules-of-Rules.md").read_text(encoding="utf-8")

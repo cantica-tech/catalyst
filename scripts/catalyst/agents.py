@@ -84,10 +84,17 @@ class Change:
 
 
 EDIT_TOOLS = "Edit|Write|MultiEdit|NotebookEdit"  # Claude Code's tools that write a file their input names
+SHELL_TOOLS = "Bash|PowerShell"  # Claude Code's shells: the hook looks for the files a command names (BUG-000116)
+COPILOT_WRITES = "edit|create|apply_patch|bash|powershell"  # Copilot's tools that write a file
 
 
 def _hook(command: str, **extra) -> dict:
     return {"hooks": [{"type": "command", "command": command, **extra}]}
+
+
+def _background(command: str) -> str:
+    """A shell line that hands its stdin to `command` and does not wait for it."""
+    return f"input=$(cat); (printf '%s' \"$input\" | {command}) >/dev/null 2>&1 &"
 
 
 def changes(agent: str) -> list[Change]:
@@ -96,13 +103,20 @@ def changes(agent: str) -> list[Change]:
     server = {"command": launcher(), "args": ["mcp"]}
     if agent == "claude-code":  # the MCP server goes through `claude mcp add --scope user`
         settings = home / ".claude" / "settings.json"
+        shell = {"matcher": SHELL_TOOLS, **_hook(_cmd("hook", "edit"), **{"async": True})}
         return [
             Change(settings, ("hooks", "Stop"), [_hook(_cmd("hook", "stop"))]),
             # the session's baseline (ADR-002); the MCP server already carries the laws, so it prints nothing
             Change(settings, ("hooks", "SessionStart"), [_hook(_cmd("hook", "start", "--quiet"))]),
             # the files the session's edit tools write, so its Stop hook knows another session's from its own
-            # (BUG-000098)
-            Change(settings, ("hooks", "PostToolUse"), [{"matcher": EDIT_TOOLS, **_hook(_cmd("hook", "edit"))}]),
+            # (BUG-000098), and those its shell commands do (BUG-000116): in the background, so no command waits for it;
+            # one that exits non-zero is a separate event
+            Change(
+                settings,
+                ("hooks", "PostToolUse"),
+                [{"matcher": EDIT_TOOLS, **_hook(_cmd("hook", "edit"))}, shell],
+            ),
+            Change(settings, ("hooks", "PostToolUseFailure"), [shell]),
         ]
     if agent == "copilot":  # Copilot CLI; its hooks directory is read by VS Code's agent too
         return [
@@ -122,6 +136,16 @@ def changes(agent: str) -> list[Change]:
                                 "type": "command",
                                 "bash": _cmd("hook", "start", "--format", "json"),
                                 "powershell": _cmd("hook", "start", "--format", "json"),
+                                "timeoutSec": 30,
+                            }
+                        ],
+                        # the files its tools write (BUG-000116); in the background, so no tool waits for it
+                        "postToolUse": [
+                            {
+                                "type": "command",
+                                "matcher": COPILOT_WRITES,
+                                "bash": _background(_cmd("hook", "edit")),
+                                "powershell": _cmd("hook", "edit"),
                                 "timeoutSec": 30,
                             }
                         ],

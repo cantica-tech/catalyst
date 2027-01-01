@@ -247,3 +247,26 @@ def test_the_kernels_rule_documents_are_checked_except_their_history(tmp_path: P
         "rules/framework/fw-framework-rules.md:5: names module example-process's role 'Item Keeper'",
     ]
     assert ckp.main(["--rules", str(criterion)], root=root) == 1
+
+
+def _one_word_module(tmp_path: Path, case: str, text: str) -> tuple[list[str], list[str]]:
+    """What a kernel file holding `text` gets beside a module whose id is the ordinary word `safety`."""
+    base = tmp_path / case
+    mod = base / "catalyst-safety"
+    mod.mkdir(parents=True)
+    (mod / "module.yaml").write_text(FORMAT_3.replace("example-process", "safety"), encoding="utf-8")
+    root = _repo(base, text)
+    catalog = root / "framework" / "modules" / "catalog.md"
+    catalog.write_text(catalog.read_text(encoding="utf-8").replace("example-process", "safety"), encoding="utf-8")
+    return _run(root)
+
+
+def test_a_one_word_module_id_is_an_error_only_where_it_means_the_module(tmp_path: Path):
+    """BUG-000115: an id that is an ordinary word is one elsewhere; there it is a warning, as an entity's name is."""
+    for n, ordinary in enumerate(('Run ["safety", "-i"].', "Non-functional: safety.", "A module declares its safety.")):
+        errors, warnings = _one_word_module(tmp_path, f"word{n}", ordinary + "\n")
+        assert errors == [] and any("module id 'safety' as a word" in w for w in warnings), ordinary
+    named = ("See catalyst-safety.", "The `safety` module.", "The safety\nprocess module.", "Install module `safety`.")
+    for n, text in enumerate((*named, "It is in .criterion/modules/safety/.")):
+        errors, _ = _one_word_module(tmp_path, f"named{n}", text + "\n")
+        assert any("module id 'safety'" in e for e in errors), text

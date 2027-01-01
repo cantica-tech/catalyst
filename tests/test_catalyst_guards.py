@@ -98,6 +98,60 @@ def test_view_and_graph_say_what_an_entity_page_shows(guarded):
     assert isinstance(item_type["transitions"], list) and isinstance(item_type["sections"], list)
 
 
+# --- children_status --------------------------------------------------------
+
+
+@pytest.fixture
+def by_status(tmp_path, monkeypatch, capsys):
+    """An ITEM type whose `Done` has the guard `children_status: <arg>`, over a SUB with two closed statuses."""
+
+    def make(arg: str):
+        project = make_project(tmp_path, git=True)
+        schemas = project / ".criterion" / "modules" / "example-process" / "schemas"
+        item, sub = schemas / "item.yaml", schemas / "sub.yaml"
+        write(item, item.read_text(encoding="utf-8") + f'  guards:\n    Done:\n      - children_status: "{arg}"\n')
+        write(
+            sub,
+            sub.read_text(encoding="utf-8")
+            + "\nworkflow:\n  initial: Open\n  closed_states:\n    - Open\n    - Done\n",
+        )
+        monkeypatch.chdir(project)
+        capsys.readouterr()
+        return project
+
+    return make
+
+
+def test_children_status_refuses_a_closed_child_of_another_status(by_status, capsys):
+    project = by_status("Subs / Done")
+    assert _why(project) == [f"{SUB} (in `Subs`) is Open, not Done"]  # Open is closed here, and still refused
+    assert main(["status", "set", ITEM, "Done", "--as", "ada"]) == 1
+    assert "is Open, not Done" in capsys.readouterr().err
+    assert main(["status", "set", SUB, "Done", "--as", "ada"]) == 0
+    assert _why(project) == []
+    assert main(["status", "set", ITEM, "Done", "--as", "ada"]) == 0
+
+
+def test_children_status_takes_any_of_its_statuses_and_a_since(by_status):
+    assert _why(by_status("Subs / Done, Open since 2026-01-01")) == []
+
+
+@pytest.mark.parametrize(
+    ("arg", "said"),
+    [
+        ("Subs", "`children_status: Subs` is not `<field> / <status>[, <status>]`"),
+        ("Subs / Done,", "`children_status: Subs / Done,` is not `<field> / <status>[, <status>]`"),
+        ("Sbus / Done", "`children_status` names `Sbus`, which is not one of its fields"),
+        ("Status / Done", "`children_status` names `Status`, a field of kind `enum`, not a reference"),
+        ("Subs / Done, Dnoe since 2026-01-01", "`children_status`: `Dnoe` is not a status of SUB"),
+    ],
+)
+def test_children_status_that_names_nothing_real_is_reported(by_status, arg, said):
+    from catalyst.workflows import definition_problems
+
+    assert definition_problems(load(by_status(arg))) == [f"ITEM entering Done: {said}"]
+
+
 # --- subsections_have and `since` (REQ-000135) ------------------------------
 
 CHECKS = """

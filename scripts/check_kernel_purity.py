@@ -12,16 +12,18 @@ modules listed in framework/modules/catalog.md, found as sibling checkouts
 $CATALYST_MODULES_DIR/<id>/ (or $CATALYST_MODULES_DIR/catalyst-<id>/).
 
 Two tiers:
-  - errors (exit 1): the module id, entity id prefixes (`PREFIX-...` or the
+  - errors (exit 1): the module id (one that is a single word, only where it
+    means the module: `catalyst-<id>`, `<id> module`, `module <id>`,
+    `modules/<id>`), entity id prefixes (`PREFIX-...` or the
     bare uppercase prefix; a numbered citation, `PREFIX-000125`, is an ID and
     passes), entity folders in a criterion path (`.criterion/folder/`,
     `location/folder/`, `folder/PREFIX-`, `folder.md`),
     module command names, template/definition file names, and the module's
     roles (fw-IDENTITY-000020): a role id quoted, a role name quoted or, with
     several words, anywhere;
-  - warnings (exit 0): entity names and plural names as words, and one-word
-    role names as capitalised words, which also occur as ordinary English and
-    need a human look.
+  - warnings (exit 0): a one-word module id anywhere else, entity names and
+    plural names as words, and one-word role names as capitalised words, which
+    also occur as ordinary English and need a human look.
 
 The kernel's frozen migrations (framework/kernel/migrations/) and CHANGELOG.md
 are history: no module's name is reported there. Entity types come from a
@@ -138,13 +140,30 @@ def folder_pattern(folder: str, prefix: str, location: str = "") -> str:
     return "|".join(forms)
 
 
+def module_id_pattern(module_id: str) -> str:
+    """Where a one-word module id means the module: `catalyst-<id>`, `<id> module`, `module <id>` (quoted or not) and
+    `modules/<id>`. Elsewhere it is an ordinary word (BUG-000115)."""
+    i, quote = re.escape(module_id), "[`'\"]?"
+    forms = (
+        rf"(?<![\w-])catalyst-{i}(?![\w-])",
+        rf"(?<![\w-]){i}{quote}\s+(?:process\s+)?modules?(?![\w-])",
+        rf"(?<![\w-])module\s+{quote}{i}(?![\w-])",
+        rf"(?<![\w-])modules/{i}(?![\w-])",
+    )
+    return "|".join(forms)
+
+
 def build_denylist(module_dir: Path) -> Denylist:
     deny = Denylist()
     manifest = parse_simple_yaml((module_dir / "module.yaml").read_text(encoding="utf-8"))
     if not isinstance(manifest, dict):
         return deny
     module_id = str(manifest.get("id", module_dir.name))
-    deny.errors.append(Pattern(re.compile(_word(module_id)), f"module id '{module_id}'"))
+    if "-" in module_id:  # coined: it means the module wherever it is
+        deny.errors.append(Pattern(re.compile(_word(module_id)), f"module id '{module_id}'"))
+    else:
+        deny.errors.append(Pattern(re.compile(module_id_pattern(module_id)), f"module id '{module_id}'"))
+        deny.warnings.append(Pattern(re.compile(_word(module_id)), f"module id '{module_id}' as a word", FROZEN))
 
     for prefix, etd in entity_types(manifest, module_dir):
         # a numbered citation (`PREFIX-000125`) is an artifact's ID, not the module's vocabulary (BUG-000102);

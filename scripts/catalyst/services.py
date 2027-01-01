@@ -1,10 +1,11 @@
 """catalyst-users started and stopped on this machine, and every run logged (fw-IDENTITY-000018, REQ-000130,
-REQ-000137).
+REQ-000137, REQ-000154).
 
 `catalyst identity start` runs catalyst-users' `docker compose up -d` in its checkout, waits for its realm to answer
 and appends the run to `$CATALYST_HOME/services/catalyst-users/logs/runs.log`: one JSON object per line, the last
 line the latest run. `catalyst identity stop` runs `docker compose stop` there (the containers are kept, so the next
-start resumes them) and appends the stop the same way. A start made outside catalyst (the same command typed by hand) is found from Docker's own
+start resumes them) and appends the stop the same way. When Docker does not answer, a start opens Docker Desktop and
+waits for it first, where Docker Desktop is the Docker this machine uses. A start made outside catalyst (the same command typed by hand) is found from Docker's own
 record of the container (its compose working directory and start time) the next time catalyst looks at the provider,
 and appended as observed: its command is then unknown and written as null, never guessed.
 """
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import getpass
 import json
+import os
 import shutil
 import subprocess
 import time
@@ -28,6 +30,8 @@ DEFAULT_ISSUER = "http://localhost:8080/realms/catalyst"  # what catalyst-users'
 COMMAND = ("docker", "compose", "up", "-d")
 STOP_COMMAND = ("docker", "compose", "stop")  # not `down`: the containers stay, for the next `up -d` to resume
 DEFAULT_WAIT = 90.0
+DOCKER_WAIT = 90.0  # how long a start waits for Docker once it opened Docker Desktop
+DOCKER_DOWN = "Docker isn't running: start Docker Desktop, then try again"
 MISSING = 127  # the shell's "command not found", recorded when docker is not installed
 
 
@@ -190,15 +194,59 @@ def realm_ready(
         sleep(2.0)
 
 
+def docker_answers(run: Callable[..., Any] = subprocess.run) -> bool:
+    """Whether the Docker daemon answers. One that is starting can hold the question: no answer in 5 s is a no.
+    Raises FileNotFoundError when docker is not installed."""
+    try:
+        asked = run(["docker", "version", "--format", "{{.Server.Version}}"], capture_output=True, text=True, timeout=5)
+    except subprocess.TimeoutExpired:
+        return False
+    return asked.returncode == 0
+
+
+def open_docker_desktop(run: Callable[..., Any] = subprocess.run) -> bool:
+    """Ask Docker Desktop to start, without waiting for it: whether it was asked. Not asked when this machine's docker
+    is another one (`DOCKER_HOST`, or a context that is neither Docker Desktop's nor the default): opening Docker
+    Desktop would not make that one answer. False too when Docker Desktop is not installed or refuses."""
+    if os.environ.get("DOCKER_HOST"):
+        return False
+    try:
+        context = run(["docker", "context", "show"], capture_output=True, text=True, timeout=5)
+        name = context.stdout.strip()
+        if context.returncode != 0 or not (name == "default" or name.startswith("desktop-")):
+            return False
+        asked = run(["docker", "desktop", "start", "--detach"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return asked.returncode == 0
+
+
+def wait_for_docker(
+    run: Callable[..., Any] = subprocess.run,
+    wait: float = DOCKER_WAIT,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> bool:
+    """Whether Docker answers within `wait` seconds, asked every two seconds."""
+    deadline = clock() + wait
+    while not docker_answers(run):
+        if clock() >= deadline:
+            return False
+        sleep(2.0)
+    return True
+
+
 def start(
     directory: str | Path | None,
     issuer: str = DEFAULT_ISSUER,
     wait: float = DEFAULT_WAIT,
     run: Callable[..., Any] = subprocess.run,
     ready: Callable[[str, float], bool] = realm_ready,
+    docker_ready: Callable[[Callable[..., Any]], bool] = wait_for_docker,
 ) -> dict[str, Any]:
     """Start catalyst-users from its checkout (`checkout`), wait for its realm unless `wait` is 0, and log the run,
-    whether it succeeded or not. Returns the logged entry; raises ServiceError before running anything when there is
+    whether it succeeded or not. When Docker does not answer, Docker Desktop is opened and waited for first
+    (`opened_docker` in the entry); when it still does not, nothing is run and `exit` stays null. Returns the logged entry; raises ServiceError before running anything when there is
     no checkout."""
     where = checkout(directory)
     record_observed(run)  # a start made by hand since the last look is logged before this one
@@ -214,6 +262,13 @@ def start(
         "ready": None,
     }
     try:
+        if not docker_answers(run):
+            opened = open_docker_desktop(run)
+            if opened:
+                entry["opened_docker"] = True
+            if not opened or not docker_ready(run):
+                entry["error"] = DOCKER_DOWN
+                return record(entry)
         done = run(list(COMMAND), cwd=str(where), capture_output=True, text=True)
         entry["exit"] = done.returncode
         if done.returncode != 0:

@@ -6,6 +6,32 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.144.0 — 2027-01-01
+
+- Added: a type's guards gain `children_status: <field> / <status>[, <status>]`: every artifact the field cites has one
+  of these statuses, where `children_closed` takes any closed one. `check` reports one that is malformed, or that names
+  a field or a status that does not exist.
+- Added: `catalyst identity start` opens Docker Desktop when Docker is not running, waits up to 90 seconds for it, then
+  starts catalyst-users; so does the start button of the VS Code extension's Users panel, which runs it. When Docker
+  cannot be opened or does not answer, it says "Docker isn't running" instead of Docker's own error (REQ-000154).
+- Fixed: an upgrade run by an agent (`catalyst agent run sync-framework`) is judged by what it left, not by whether a
+  tool was refused on the way: the version asked for, the sync's journal entry, and the four-eyes verification journaled
+  as approved. One that worked was reported as failed over a single refused command; one that skipped the verification,
+  or applied nothing, could be reported as done. Every other command still fails on a refused tool (BUG-000114).
+- Changed: Copilot has no shell during an upgrade, nor have its sub-agents, even where the person's settings allow one.
+  It was told not to use it, and did (BUG-000114).
+- Changed: the four-eyes verification is waived for a sync that changes only the CLI and the version and has no
+  migration. `sync plan` and `sync apply` say whether it is needed (`verification` with `--json`, and in the sync's
+  journal entry), and `sync apply` prints the command that records the approval (BUG-000114).
+- Fixed: a sync of a project with no module brings its governing documents up to the new kernel, as it does with one. It
+  raised the version, left them as installed and said nothing. `composition.json` now records the kernel they were last
+  composed from, and a sync merges from that one, so the next sync, even to the version already deployed, repairs a
+  project left behind. `recompose` needs `--base-module` only when a module is installed (BUG-000117).
+- Fixed: the stop hook no longer tells a session to fix files another one wrote through a shell. For Claude Code and
+  Copilot, the files a session's shell commands name and change are now recorded as its own, and so are those Copilot's
+  edit tools write. A file no session is recorded for blocks only a session that was alone; otherwise it is reported as
+  nobody's. Run `catalyst agent install claude-code` or `copilot` again to get the new hooks (BUG-000116).
+
 ## 0.143.0 — 2026-12-31
 
 - Added: a module can add a command group to `catalyst`. `module.yaml`'s `command_group` names it and the program behind
