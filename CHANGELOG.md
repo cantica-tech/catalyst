@@ -6,6 +6,14 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
+## 0.144.2 — unreleased
+
+- Fixed: a Mistral Vibe session is told to fix the unjournaled files it wrote when another session is at work in the
+  project too. Nothing recorded what Vibe wrote, so its files were reported as nobody's and its turn ended. `catalyst
+  agent install vibe` now adds a third hook, `catalyst hook edit` after each tool that writes a file, and a sub-agent's
+  files count as its parent session's. Run it again on a machine already wired, which `catalyst agent status`
+  reports as incomplete until then (BUG-000120).
+
 ## 0.144.1 — 2027-01-01
 
 - Fixed: a session that stops in a project it did not start in is no longer told to fix files another session wrote

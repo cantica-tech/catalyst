@@ -443,6 +443,18 @@ def session_of(data: dict) -> str | None:
     return None
 
 
+def writer_of(data: dict) -> str | None:
+    """The session an after-tool hook's files are recorded for. Mistral Vibe
+    names a sub-agent's parent session beside its own (BUG-000120): its files
+    are the parent's work, as with Copilot. Only in a tool's hook: elsewhere a
+    forked session names the one it came from there."""
+    if data.get("hook_event_name") == "post_tool" and (
+        parent := session_of({"session_id": data.get("parent_session_id")})
+    ):
+        return parent
+    return session_of(data)
+
+
 def _baselines(dep: Deployment) -> Path:
     from catalyst import lock
 
@@ -486,7 +498,7 @@ COMMAND_CD = re.compile(r"""\bcd\s+["']?([^\s"';&|]+)""")
 def _tool_call(data: dict) -> tuple[str | None, str | None]:
     """The file an agent's edit tool wrote and the text of its shell command
     (or patch), from its after-tool hook input; None for what it lacks.
-    Claude Code sends `tool_input`, Copilot `toolName` and `toolArgs`."""
+    Claude Code and Mistral Vibe send `tool_input`, Copilot `toolName` and `toolArgs`."""
     args = data.get("tool_input", data.get("toolArgs"))
     if isinstance(args, str):  # a patch, sent as plain text
         return None, args
@@ -574,7 +586,7 @@ def record_edit(dep: Deployment, data: dict) -> str | None:
     evidence (BUG-000116). A file of another project is noted in that one
     (BUG-000118). Only paths are kept, never the command. Returns the edit
     tool's path; None when no project governs it (the hook never blocks)."""
-    session = session_of(data)
+    session = writer_of(data)
     if session is None:
         return None
     seen(dep, session)

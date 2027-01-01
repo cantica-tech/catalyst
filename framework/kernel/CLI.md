@@ -591,17 +591,18 @@ prints nothing, for an agent whose session already carries the laws
 ### `catalyst hook edit`
 
 The agent's after-tool hook, wired by `catalyst agent install claude-code`
-(and the Claude Code plugin) and `catalyst agent install copilot`: records
+(and the Claude Code plugin), `copilot` and `vibe`: records
 the files a session writes, as the journal names them, beside the session's
 baseline, for `catalyst hook stop` (BUG-000098). An edit tool names its
 file. Of a shell command it records the files the command names that changed
 as it ran, apart from the others and never the command itself (BUG-000116);
 a file a command writes without naming it, such as a generator's output, is
 not found. A file of another governed project is recorded in that one
-(BUG-000118). A Copilot sub-agent's files are its parent session's. After a
-shell command it runs in the background, so the command does not wait for it
-(Copilot in PowerShell aside). No other agent is wired with it: what its
-sessions write is in no record. It prints
+(BUG-000118). A Copilot or Mistral Vibe sub-agent's files are its parent
+session's. After a shell command it runs in the background, so the command
+does not wait for it, but for Copilot in PowerShell and Mistral Vibe, which
+stops what a hook leaves running (BUG-000120). No other agent is wired with
+it: what its sessions write is in no record. It prints
 nothing and always exits `0`: input naming no session or no file of the
 project records nothing, and a failure only leaves that file attributed to
 no one.
@@ -672,7 +673,8 @@ catalyst did not write is left alone), `vscode`
 Stop and SessionStart hooks in `hooks.json`, both in `$CODEX_HOME`, else
 `~/.codex`), `gemini` (`~/.gemini/settings.json`), `vibe` (Mistral Vibe:
 a `[[mcp_servers]]` table in `config.toml`, and `[[hooks]]` tables
-`session_start` — `hook start --format vibe` — and `post_agent` — `hook stop
+`session_start` — `hook start --format vibe` —, `post_tool` — `hook edit`,
+after a tool that writes a file — and `post_agent` — `hook stop
 --format gemini` — in `hooks.toml`, both in `$VIBE_HOME`, else `~/.vibe`),
 `qwen` (`~/.qwen/settings.json`), `junie` (`~/.junie/mcp/mcp.json`,
 `~/.junie/config.json`), `devin` (Devin Desktop and CLI, formerly Windsurf:

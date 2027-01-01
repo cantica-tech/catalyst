@@ -197,6 +197,43 @@ def test_copilots_tool_input_is_read_and_a_sub_agents_work_is_its_parents(tmp_pa
     assert check.shell_writes_of(dep, "p") == {"b.txt", "c.txt"}
 
 
+def _vibe(project, session: str, tool: str, tool_input: dict, parent: str | None = None, **extra) -> dict:
+    """What Mistral Vibe 3.2.10 hands a `post_tool` hook."""
+    data = {"session_id": session, "parent_session_id": parent, "cwd": str(project), "hook_event_name": "post_tool"}
+    call = {"tool_name": f"file_system.{tool}", "tool_call_id": "1", "tool_input": tool_input, "duration_ms": 0}
+    return {**data, **call, "tool_status": "success", **extra}
+
+
+def test_a_vibe_session_is_blocked_on_its_own_file_beside_another(tmp_path, monkeypatch, capsys):
+    """BUG-000120: in no record, its file was nobody's and its turn ended."""
+    project, source = _journaled_source(tmp_path, monkeypatch, capsys)
+    _two_sessions(project, monkeypatch, capsys)
+    write(source, "x = 2\n")
+    _hook(project, monkeypatch, capsys, _vibe(project, "mine", "write_file", {"file_path": str(source)}), "edit")
+    code, err = _stop(project, monkeypatch, capsys)
+    assert code == 2 and "src/app.py changed since its last journal entry" in err
+    assert _stop(project, monkeypatch, capsys, "theirs")[0] == 0
+
+
+def test_a_vibe_sub_agents_work_is_its_parents(tmp_path, monkeypatch, capsys):
+    project, source = _journaled_source(tmp_path, monkeypatch, capsys)
+    dep = load(project)
+    assert check.record_edit(dep, _vibe(project, "c", "edit", {"file_path": str(source)}, "p")) == "src/app.py"
+    write(project / "b.txt", "b")
+    check.record_edit(dep, _vibe(project, "c", "bash", {"command": "echo b > b.txt"}, "p"))
+    assert check.edits_of(dep, "p") == {"src/app.py"} and check.shell_writes_of(dep, "p") == {"b.txt"}
+    assert check.edits_of(dep, "c") == set() == check.shell_writes_of(dep, "c")
+
+
+def test_a_forked_vibe_session_is_not_taken_for_its_parent():
+    """Outside a tool's hook, a fork names the session it came from as its parent."""
+    fork = {"session_id": "fork", "parent_session_id": "first"}
+    assert check.session_of({**fork, "hook_event_name": "post_agent"}) == "fork"
+    assert check.writer_of({**fork, "hook_event_name": "session_start"}) == "fork"
+    assert check.writer_of({**fork, "hook_event_name": "post_tool"}) == "first"  # a sub-agent
+    assert check.writer_of({**fork, "hook_event_name": "post_tool", "parent_session_id": None}) == "fork"
+
+
 def test_a_file_both_sessions_wrote_blocks_both(tmp_path, monkeypatch, capsys):
     project, source = _journaled_source(tmp_path, monkeypatch, capsys)
     _two_sessions(project, monkeypatch, capsys)
