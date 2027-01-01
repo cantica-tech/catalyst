@@ -12,8 +12,9 @@ from pathlib import Path
 import pytest
 
 import schema_check
-from catalyst import run as runs
+from catalyst import run as runs, sync
 from catalyst.__main__ import main
+from catalyst.deployment import load
 from catalyst_fixtures import make_project, write
 
 SECTION4 = """# Rules of Development
@@ -470,15 +471,22 @@ def test_only_a_copilot_upgrade_adds_permissions(tmp_path):
     assert argv("copilot", "sync-framework") == [
         "/bin/copilot",
         "-p",
-        f"p\n\n{runs.UPGRADE_NOTE}",
+        f"p\n\n{runs.UPGRADE_NOTE} The project's criterion, `.criterion/` in what catalyst prints, is the folder "
+        f"{criterion}: `DEPLOYMENT.md` and the framework's documents are there.",
         *plain[3:],
         "--allow-tool=catalyst",
+        "--excluded-tools=bash",
+        "--excluded-tools=powershell",
         f"--add-dir={real}",
         f"--allow-tool=write({folder}/**)",
         f"--deny-tool=write({folder}/.git/**)",
         f"--deny-tool=write({folder}/.venv/**)",
     ]
-    assert runs.upgrade_permissions(None) == ("--allow-tool=catalyst",)
+    assert runs.upgrade_permissions(None) == (
+        "--allow-tool=catalyst",
+        "--excluded-tools=bash",
+        "--excluded-tools=powershell",
+    )
     assert argv("copilot", "/check-rules") == argv("copilot", "") == plain
     for agent in ("claude-code", "gemini"):
         assert argv(agent, "sync-framework") == argv(agent, "check-rules")
@@ -502,3 +510,87 @@ def test_an_unmeasured_run_is_logged_and_shown_as_unmeasured(tmp_path, monkeypat
     items = runs.runs(tmp_path)
     assert items[0]["measured"] is False and "measured" not in items[1]
     assert schema_check.problems(items, schema_check.load("runs")) == []
+
+
+# --- an upgrade is judged by its outcome (BUG-000114) ---------------------------
+UPGRADE_SECTION4 = SECTION4.replace("## 5. Next", "- `/sync-framework [<version>]` — upgrade.\n\n## 5. Next")
+
+
+def _entry(artifact: str, **extra) -> dict:
+    return {"command": "/sync-framework", "action": "sync", "artifact": artifact, "files": [], **extra}
+
+
+@pytest.mark.parametrize(
+    ("left", "entries", "lacks"),
+    [
+        ("9.9.9", [_entry("kernel 9.9.9", verification="waived")], None),
+        ("9.9.9", [_entry("kernel 9.9.9")], None),  # an older catalyst's entry says nothing of it
+        ("1.0.0", [], "is on kernel 1.0.0, not 9.9.9"),
+        ("9.9.9", [], "no journal entry records a sync"),
+        ("9.9.9", [_entry("kernel 9.9.9, module m 2.0.0", verification="required")], "not recorded as approved"),
+        (
+            "9.9.9",
+            [_entry("kernel 9.9.9", verification="required"), _entry(sync.approval("9.9.9"))],
+            None,
+        ),
+        (  # a later sync asks for its own; a waived one after it does not answer for it
+            "9.9.9",
+            [
+                _entry(sync.approval("9.9.9")),
+                _entry("kernel 9.9.9", verification="required"),
+                _entry("kernel 9.9.9", verification="waived"),
+            ],
+            "not recorded as approved",
+        ),
+    ],
+)
+def test_an_upgrade_is_judged_by_what_it_left_not_by_a_refused_tool(
+    project, tmp_path, monkeypatch, capsys, left, entries, lacks
+):
+    root = project / ".criterion"
+    write(root / "CODE-OF-CONDUCT.md", UPGRADE_SECTION4)
+    write(root / "version.txt", "1.0.0\n")
+    monkeypatch.setattr(sync.journal, "read", lambda dep: [("j:1", e, "") for e in entries])
+    adapter = Replay(tmp_path, STREAM)  # its Write was refused
+    adapter.denial_fails = False
+    began = runs.run
+
+    def upgraded(*args, **kwargs):
+        write(root / "version.txt", f"{left}\n")
+        return began(*args, **kwargs)
+
+    monkeypatch.setattr(runs, "run", upgraded)
+    code, out = _run(monkeypatch, capsys, adapter, "sync-framework", "9.9.9", "--confirmed", "--json")
+    end = json.loads(out.splitlines()[-1])
+    assert end["denied"] == ["Write"] and schema_check.problems(end, schema_check.load("run-event")) == []
+    assert (code, end["ok"]) == ((0, True) if lacks is None else (1, False))
+    assert lacks is None or lacks in end["result"].splitlines()[0]
+
+
+def test_an_upgrade_the_project_was_already_at_needs_no_sync_entry(tmp_path, monkeypatch):
+    dep = load(make_project(tmp_path))
+    write(dep.root / "version.txt", "9.9.9\n")
+    monkeypatch.setattr(sync.journal, "read", lambda dep: [])
+    assert sync.unfinished(dep, "9.9.9", "9.9.9") is None
+    assert sync.unfinished(dep, None, "9.9.9") is None
+    assert "no journal entry" in (sync.unfinished(dep, None, "1.0.0") or "")
+
+
+def test_only_an_upgrade_forgives_a_refused_tool_and_an_agents_own_failure_still_fails():
+    def end(agent: str, command: str, stream: list[dict], code: int = 0) -> dict:
+        adapter = runs.adapter_for(agent, which=lambda n: f"/bin/{n}", command=command)
+        return [*runs.stream(adapter, lines(stream)), *adapter.close(code, "")][-1]
+
+    refused = [
+        {"type": "tool.execution_start", "data": {"toolCallId": "b", "toolName": "bash"}},
+        {"type": "tool.execution_complete", "data": {"toolCallId": "b", "success": False, "error": {"code": "denied"}}},
+    ]
+    for agent, stream in (("claude-code", STREAM), ("gemini", GEMINI), ("copilot", refused)):
+        assert end(agent, "/sync-framework", stream)["ok"] is True
+        assert end(agent, "check-rules", stream)["ok"] is False
+    assert end("copilot", "sync-framework", refused, code=1)["ok"] is False
+
+
+def test_what_was_refused_is_still_named_on_an_upgrade_that_worked():
+    end = {**[*runs.Copilot().close(0, "")][-1], "denied": ["bash"]}
+    assert "denied by your agent settings: bash — the run was completed without them" in (runs.render(end) or "")

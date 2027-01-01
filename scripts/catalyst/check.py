@@ -5,8 +5,10 @@ pass shaped for an agent's end-of-turn hook."""
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import json
+import os
 import re
 import sys
 from dataclasses import dataclass, field
@@ -427,7 +429,8 @@ def hook_block(reason: str, fmt: str = "exit2") -> int:
     return 0
 
 
-SESSION_KEYS = ("session_id", "sessionId", "conversation_id", "conversationId")
+# a Copilot sub-agent has a session id of its own and names its parent's: what it writes is its parent's work
+SESSION_KEYS = ("parentAgentId", "session_id", "sessionId", "conversation_id", "conversationId")
 BASELINE_DAYS = 7
 
 
@@ -455,7 +458,7 @@ def record_baseline(dep: Deployment, session: str, report: Report) -> Path:
 
     folder = _baselines(dep)
     folder.mkdir(parents=True, exist_ok=True)
-    for old in [*folder.glob("*.json"), *folder.glob(f"*{EDITS}")]:
+    for old in [*folder.glob("*.json"), *folder.glob(f"*{EDITS}"), *folder.glob(f"*{SHELL}")]:
         if time.time() - old.stat().st_mtime > BASELINE_DAYS * 86400:
             old.unlink(missing_ok=True)
     path = folder / f"{session}.json"
@@ -464,68 +467,185 @@ def record_baseline(dep: Deployment, session: str, report: Report) -> Path:
     return path
 
 
-# --- which files each session wrote (BUG-000098) --------------------------------
+# --- which files each session wrote (BUG-000098, BUG-000116) ---------------------
 
-EDITS = ".edits"  # sessions/<session>.edits: one journal path per line, as the agent's edit hook reported it
+EDITS = ".edits"  # sessions/<session>.edits: one journal path per line, as the agent's edit tool named it
+SHELL = ".shell"  # sessions/<session>.shell: the same for files a shell command named and that changed as it ran
 UNJOURNALED_LINE = re.compile(
     r"journal unjournaled: \S+?:\d+: (?P<path>.+) (?:changed|deleted) since its last journal entry$"
 )
+COPILOT_EDITS = ("edit", "create")  # Copilot's tools whose `path` is a file they wrote (`view` has one too)
+SHELL_SLACK = 60  # seconds: the hook may start late (it runs in the background), and Copilot sends no duration
+ACTIVE_SECONDS = 3600  # a session seen this long before another started may still be at work beside it
+MAX_WORDS = 2000  # a longer command (a here-document) is read this far
+COMMAND_WORD = re.compile(r"[\w.~/@+-]+")
+WINDOWS_WORD = re.compile(r"(?:\b[A-Za-z]:)?[\w.~/\\@+-]+")  # with a drive and backslashes: elsewhere `\` ends a name
+COMMAND_CD = re.compile(r"""\bcd\s+["']?([^\s"';&|]+)""")
 
 
-def record_edit(dep: Deployment, data: dict) -> str | None:
-    """`catalyst hook edit` (BUG-000098): note the file an agent's edit tool
-    just wrote — `tool_input.file_path`, or `notebook_path` — as the journal
-    names it, under the session id the agent sends, beside its baseline.
-    Returns the path recorded; None when the input names no session or no
-    file of this project, which records nothing (the hook never blocks)."""
-    from catalyst import journal
+def _tool_call(data: dict) -> tuple[str | None, str | None]:
+    """The file an agent's edit tool wrote and the text of its shell command
+    (or patch), from its after-tool hook input; None for what it lacks.
+    Claude Code sends `tool_input`, Copilot `toolName` and `toolArgs`."""
+    args = data.get("tool_input", data.get("toolArgs"))
+    if isinstance(args, str):  # a patch, sent as plain text
+        return None, args
+    if not isinstance(args, dict):
+        return None, None
+    wrote = args.get("file_path") or args.get("notebook_path")
+    if not wrote and data.get("toolName") in COPILOT_EDITS:
+        wrote = args.get("path")
+    command = args.get("command")
+    return (wrote if isinstance(wrote, str) and wrote else None), (command if isinstance(command, str) else None)
 
-    session = session_of(data)
-    tool_input = data.get("tool_input")
-    raw = None
-    if isinstance(tool_input, dict):
-        raw = tool_input.get("file_path") or tool_input.get("notebook_path")
-    if session is None or not isinstance(raw, str) or not raw:
-        return None
-    try:
-        path = journal.canonical(dep, raw)
-    except (journal.JournalError, OSError, ValueError):
-        return None
+
+def _words(command: str, windows: bool = os.name == "nt") -> list[str]:
+    """What in a command may name a file, each once, in order. On Windows a path is also read whole, with its drive
+    and backslashes (`D:\\project\\app.py`)."""
+    words = COMMAND_WORD.findall(command)[:MAX_WORDS]
+    if windows:
+        words += WINDOWS_WORD.findall(command)[:MAX_WORDS]
+    return list(dict.fromkeys(words))
+
+
+def _shell_writes(dep: Deployment, data: dict, command: str) -> set[str]:
+    """The files of the project a command names and that changed as it ran
+    (their modification time says so). A file it wrote without naming it (a
+    generator's output) is not found."""
+    import time
+
+    took = data.get("duration_ms")
+    since = time.time() - SHELL_SLACK - (took / 1000 if isinstance(took, int | float) else 0)
+    cwd = Path(data["cwd"]) if isinstance(data.get("cwd"), str) else dep.project_root
+    folders = {cwd, dep.project_root, *(cwd / Path(d).expanduser() for d in COMMAND_CD.findall(command))}
+    out: set[str] = set()
+    for word in _words(command):
+        for folder in folders:
+            try:
+                file = folder / Path(word).expanduser()
+                if file.is_file() and file.stat().st_mtime >= since:
+                    out.add(journal.canonical(dep, str(file)))
+            except (journal.JournalError, OSError, ValueError, RuntimeError):
+                continue
+    return out
+
+
+def _record(dep: Deployment, session: str, kind: str, paths: set[str]) -> None:
+    """Add files to one of a session's records, each once."""
+    new = sorted(paths - _recorded(dep, session, kind))
+    if not new:
+        return
     folder = _baselines(dep)
     folder.mkdir(parents=True, exist_ok=True)
-    target = folder / f"{session}{EDITS}"
-    if path not in edits_of(dep, session):
-        with target.open("a", encoding="utf-8") as fh:
-            fh.write(path + "\n")
-    return path
+    with (folder / f"{session}{kind}").open("a", encoding="utf-8") as fh:
+        fh.write("".join(f"{path}\n" for path in new))
 
 
-def edits_of(dep: Deployment, session: str) -> set[str]:
-    """The files this session's edit hook recorded."""
+def _recorded(dep: Deployment, session: str, kind: str) -> set[str]:
     try:
-        text = (_baselines(dep) / f"{session}{EDITS}").read_text(encoding="utf-8")
+        text = (_baselines(dep) / f"{session}{kind}").read_text(encoding="utf-8")
     except OSError:
         return set()
     return {line for line in text.splitlines() if line}
 
 
-def others_edits(dep: Deployment, session: str) -> set[str]:
-    """The files every other session's edit hook recorded (the last
-    BASELINE_DAYS days' records, like the baselines)."""
+def record_edit(dep: Deployment, data: dict) -> str | None:
+    """`catalyst hook edit`: note the files an agent's tool just wrote, as the
+    journal names them, under the session id the agent sends, beside its
+    baseline. An edit tool names its file (BUG-000098); of a shell command,
+    the files it names that changed as it ran are noted apart, as weaker
+    evidence (BUG-000116). Only paths are kept, never the command. Returns
+    the edit tool's path; None when there is none in this project (the hook
+    never blocks)."""
+    session = session_of(data)
+    if session is None:
+        return None
+    seen(dep, session)
+    raw, command = _tool_call(data)
+    if command:
+        _record(dep, session, SHELL, _shell_writes(dep, data, command))
+    if raw is None:
+        return None
+    try:
+        path = journal.canonical(dep, raw)
+    except (journal.JournalError, OSError, ValueError):
+        return None
+    _record(dep, session, EDITS, {path})
+    return path
+
+
+def seen(dep: Deployment, session: str) -> None:
+    """Mark a session as at work now: its baseline's modification time."""
+    with contextlib.suppress(OSError):  # it has no baseline: its records still say when it last wrote
+        os.utime(_baselines(dep) / f"{session}.json")
+
+
+def edits_of(dep: Deployment, session: str) -> set[str]:
+    """The files this session's edit tools wrote."""
+    return _recorded(dep, session, EDITS)
+
+
+def shell_writes_of(dep: Deployment, session: str) -> set[str]:
+    """The files this session's shell commands named and changed."""
+    return _recorded(dep, session, SHELL)
+
+
+def others_at_work(dep: Deployment, session: str, since: float = 0) -> set[str]:
+    """Every other session with a record touched at or after `since`."""
     out: set[str] = set()
-    for record in _baselines(dep).glob(f"*{EDITS}"):
-        if record.name != f"{session}{EDITS}":
-            out |= edits_of(dep, record.name.removesuffix(EDITS))
+    for record in _baselines(dep).glob("*"):
+        if record.suffix not in (".json", EDITS, SHELL) or record.stem == session:
+            continue
+        try:
+            if record.stat().st_mtime >= since:
+                out.add(record.stem)
+        except OSError:  # removed meanwhile
+            continue
     return out
 
 
-def anothers(line: str, mine: set[str], theirs: set[str]) -> bool:
-    """A failure line another session caused: an unjournaled file another
-    session's edit hook recorded writing and this one's did not. Anything
-    else stays this session's (a file written outside an edit tool, by a
-    shell command, is attributed to no one, so it still blocks)."""
-    found = UNJOURNALED_LINE.search(line)
-    return bool(found) and found["path"] in theirs and found["path"] not in mine
+@dataclass
+class Writers:
+    """Who wrote what while a session ran, as far as the hooks recorded it."""
+
+    mine: set[str] = field(default_factory=set)
+    my_shell: set[str] = field(default_factory=set)
+    theirs: set[str] = field(default_factory=set)
+    their_shell: set[str] = field(default_factory=set)
+    company: bool = False  # another session was at work beside this one
+
+    def of(self, line: str) -> str:
+        """Whose a new failure line is: `mine`, `theirs` or `unknown`. Only an
+        unjournaled file can be another's. An edit tool's record outweighs a
+        shell's. A file in no record is this session's when it was alone."""
+        found = UNJOURNALED_LINE.search(line)
+        if not found or found["path"] in self.mine:
+            return "mine"
+        path = found["path"]
+        if path in self.theirs:
+            return "theirs"
+        if path in self.my_shell:
+            return "mine"
+        if path in self.their_shell:
+            return "theirs"
+        return "unknown" if self.company else "mine"
+
+
+def writers(dep: Deployment, session: str, base: dict) -> Writers:
+    """The records of a session and of those at work beside it: one last seen
+    well before this session started cannot have caused what is new in it."""
+    try:
+        since = datetime.datetime.fromisoformat(str(base.get("at"))).timestamp() - ACTIVE_SECONDS
+    except ValueError:
+        since = 0
+    others = others_at_work(dep, session, since)
+    return Writers(
+        mine=edits_of(dep, session),
+        my_shell=shell_writes_of(dep, session),
+        theirs=set().union(*(edits_of(dep, other) for other in others)),
+        their_shell=set().union(*(shell_writes_of(dep, other) for other in others)),
+        company=bool(others),
+    )
 
 
 def read_baseline(dep: Deployment, session: str | None) -> dict | None:
@@ -551,6 +671,9 @@ def hook_stop(dep: Deployment, data: dict | None = None, strict: bool = False, f
             file=sys.stderr,
         )
         return 0
+    session = session_of(data)
+    if session is not None:
+        seen(dep, session)
     try:
         report = run(dep)
     except Exception as exc:
@@ -562,7 +685,6 @@ def hook_stop(dep: Deployment, data: dict | None = None, strict: bool = False, f
         print("catalyst checks still failing (not blocking again):\n" + "\n".join(lines), file=sys.stderr)
         return 0
     # ADR-002: a session blocks on what it broke, not on what it found
-    session = session_of(data)
     base = read_baseline(dep, session)
     if base is None:
         why = (
@@ -579,23 +701,34 @@ def hook_stop(dep: Deployment, data: dict | None = None, strict: bool = False, f
     known = {f"ERROR   {e}" for e in base.get("errors") or []} | {f"WARNING {w}" for w in base.get("warnings") or []}
     new = [line for line in lines if line not in known]
     found = [line for line in lines if line in known]
-    # BUG-000098: a failure that appeared mid-session about a file another session wrote, and this one did not, is
-    # that session's to fix (ADR-002 / ADR-000026); it is reported, never blocked on
-    mine, theirs = (edits_of(dep, session), others_edits(dep, session)) if session else (set(), set())
-    others = [line for line in new if anothers(line, mine, theirs)]
-    new = [line for line in new if line not in others]
+    # BUG-000098, BUG-000116: an unjournaled file another session wrote is that session's to fix (ADR-000026), and one
+    # no session is recorded for is nobody's to be told to fix; both are reported, never blocked on
+    who = writers(dep, session, base) if session else Writers()
+    others = [line for line in new if who.of(line) == "theirs"]
+    unknown = [line for line in new if who.of(line) == "unknown"]
+    new = [line for line in new if who.of(line) == "mine"]
+    nobodys = (
+        "about files no session is recorded as writing, while another session was at work here "
+        "(journal one only if you wrote it)"
+    )
     if not new:
         notes = []
         if found:
             notes.append(f"{len(found)} failure(s) were already there when this session started")
         if others:
             notes.append(f"{len(others)} are about files another session wrote")
-        print(f"catalyst: {'; '.join(notes)}; not blocking:\n" + "\n".join(found + others), file=sys.stderr)
+        if unknown:
+            notes.append(f"{len(unknown)} are {nobodys}")
+        print(f"catalyst: {'; '.join(notes)}; not blocking:\n" + "\n".join(found + others + unknown), file=sys.stderr)
         return 0
     tails = []
     if found:
         tails.append(f"{len(found)} more were already there when this session started")
     if others:
         tails.append(f"{len(others)} more are about files another session wrote")
+    if unknown:
+        tails.append(
+            f"{len(unknown)} more are {nobodys}: " + ", ".join(UNJOURNALED_LINE.search(u)["path"] for u in unknown)
+        )
     tail = f"\n({'; '.join(tails)})" if tails else ""
     return hook_block("catalyst checks failed — fix these before stopping:\n" + "\n".join(new) + tail, fmt)

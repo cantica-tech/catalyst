@@ -313,10 +313,10 @@ for them, by hand), retires the command files and hooks older versions
 wrote into the project (one edited locally is reported, never deleted), creates definitions for new
 types only (INV-23), sets the versions and journals the sync. Then carry out, in the
 order the plan lists them, each migration's judgment steps, add a
-`DEPLOYMENT.md` history line, run `catalyst check`, and do the four-eyes
-verification: one sub-agent verifies the deployment against
-`INSTANTIATION-GUIDE.md` and the framework rules, a second independently;
-the sync is complete only when both approve.
+`DEPLOYMENT.md` history line, run `catalyst check`, and, unless `sync apply`
+waives it, the four-eyes verification: two independent sub-agents check it
+against `INSTANTIATION-GUIDE.md` and the framework rules; complete only when
+both approve, journaled as it prints.
 
 When the user enters `/check-rules`, start with `catalyst check`: it
 reports the mechanical findings — deployment structure, missing rule

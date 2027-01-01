@@ -129,6 +129,10 @@
       "additionalProperties": { "type": "array", "items": { "type": "string" } },
       "description": "On the entry of a merge catalyst made: for each path whose merged versions had several authors, their names; none of them approves that version (REQ-000144)."
     },
+    "verification": {
+      "enum": ["required", "waived"],
+      "description": "On the entry of `catalyst sync apply`: whether the sync needs the four-eyes verification (catalyst > 0.143.0); its approval is a later entry whose artifact is `four-eyes verification of kernel <version> approved`."
+    },
     "writer": {
       "type": "string",
       "description": "`catalyst/<version>`: the catalyst that wrote the entry."

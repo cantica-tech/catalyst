@@ -202,6 +202,7 @@ EXTERNAL_FLAGS = {
     "--no-verify",
     "--shared",
     "--allow-tool",
+    "--excluded-tools",
     "--add-dir",
     "--output-format",
     "--scope",

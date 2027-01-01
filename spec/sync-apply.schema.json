@@ -104,6 +104,10 @@
         }
       }
     },
+    "verification": {
+      "enum": ["required", "waived"],
+      "description": "Whether the sync needs the four-eyes verification: `waived` when only the CLI and the version change and no migration applies (catalyst > 0.143.0)."
+    },
     "touched": {
       "type": "array",
       "items": {

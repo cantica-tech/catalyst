@@ -8,7 +8,8 @@ and runs from the project's root under the user's own agent settings:
 catalyst passes no flag that widens its permissions (laws L3, L4), so a tool
 the settings do not allow is refused, and reported as denied. One exception:
 an upgrade (`/sync-framework`) with Copilot CLI allows catalyst's own MCP
-server, and reading and editing the project's criterion, for that run only.
+server, and reading and editing the project's criterion, for that run only,
+and hides the shell from it.
 Copilot denies in `-p` mode whatever no rule allows, so without it an upgrade
 could never run catalyst, nor carry out a migration's judgment steps.
 
@@ -23,7 +24,9 @@ Each agent's output is normalized by its adapter to the same events
 - `end`: `ok`, the turns, token `usage`, `cost_usd`, `duration_ms`, the
   tools the agent was `denied`, and its final `result`. A run the user's
   settings denied a tool is not `ok`: it did not do its work, whatever the
-  agent says.
+  agent says. An upgrade is judged by what it left instead (`sync.unfinished`,
+  BUG-000114): a refused call the agent made good another way does not fail
+  it, and a missing sync or verification does, whatever the agent says.
 
 Each adapter reads the stream its agent documents (owner decision B2 names
 the three): Claude Code's stream-json; Gemini CLI's stream-json (its tools,
@@ -57,12 +60,15 @@ UPGRADE_COMMAND = "sync-framework"
 """The one command whose run may add to the agent's permissions (`upgrade_permissions`)."""
 
 UPGRADE_NOTE = (
-    "This run cannot ask anyone, and the shell is refused unless the person's settings allow it. Do not try the shell: "
+    "This run cannot ask anyone, and has no shell: "
     "run every catalyst command with the `catalyst` tool of the `catalyst` MCP server, and read, search and edit files "
     "with your file tools. Tell each sub-agent the same, word for word, with the folder to pass as `cwd`: it can run "
     "`catalyst check`, `catalyst migrate` and `catalyst journal verify` that way."
 )
-"""Said to Copilot with an upgrade's procedure: without it, its reviewers try the shell and verify nothing."""
+"""Said to Copilot with an upgrade's procedure: without it, its reviewers look for a shell and verify nothing."""
+
+SHELLS = ("bash", "powershell")
+"""Copilot's shell tools, hidden from an upgrade and its sub-agents: told only not to use them, it did (BUG-000114)."""
 
 
 class RunError(Exception):
@@ -99,6 +105,8 @@ class ClaudeCode:
     """Claude Code in print mode, its output as stream-json."""
 
     binary: str = "claude"
+    denial_fails: bool = True
+    """Whether a refused tool fails the run; not for an upgrade, judged by its outcome."""
     _tools: dict[str, str] = field(default_factory=dict)  # tool_use id -> tool name
     _ended: bool = False
 
@@ -135,7 +143,9 @@ class ClaudeCode:
             yield {
                 "event": "end",
                 # a run the user's settings stopped did not do its work, whatever the agent says
-                "ok": not raw.get("is_error") and raw.get("subtype") == "success" and not denied,
+                "ok": not raw.get("is_error")
+                and raw.get("subtype") == "success"
+                and not (denied and self.denial_fails),
                 "turns": int(raw.get("num_turns") or 0),
                 "usage": _usage(raw.get("usage") or {}),
                 "cost_usd": raw.get("total_cost_usd"),
@@ -192,6 +202,8 @@ class Gemini:
     one `text` per reply; a tool its policy refused is denied."""
 
     binary: str = "gemini"
+    denial_fails: bool = True
+    """Whether a refused tool fails the run; not for an upgrade, judged by its outcome."""
     _tools: dict[str, str] = field(default_factory=dict)  # tool_id -> tool name
     _reply: list[str] = field(default_factory=list)
     _replies: int = 0
@@ -241,7 +253,7 @@ class Gemini:
         elif kind == "result":
             stats = _dict(raw.get("stats"))
             error = _dict(raw.get("error"))
-            ok = raw.get("status") == "success" and not self._denied
+            ok = raw.get("status") == "success" and not (self._denied and self.denial_fails)
             reason = str(error.get("message") or "") or "\n".join(self._errors)
             self._ended = True
             yield {
@@ -277,6 +289,8 @@ class Copilot:
     permission events to its session file)."""
 
     binary: str = "copilot"
+    denial_fails: bool = True
+    """Whether a refused tool fails the run; not for an upgrade, judged by its outcome."""
     permissions: tuple[str, ...] = ()
     """The permission flags this run adds to the user's own settings; none but for an upgrade."""
     note: str = ""
@@ -346,7 +360,7 @@ class Copilot:
                 self._duration = _int(usage.get("sessionDurationMs"))
 
     def close(self, code: int, stderr: str) -> Iterator[Event]:
-        ok = code == 0 and not self._errors and not self._denied
+        ok = code == 0 and not self._errors and not (self._denied and self.denial_fails)
         reason = "\n".join(self._errors) or stderr.strip() or f"the agent exited {code}"
         yield {
             "event": "end",
@@ -408,12 +422,12 @@ ADAPTERS: dict[str, Callable[[], Adapter]] = {
 
 def upgrade_permissions(criterion: Path | None) -> tuple[str, ...]:
     """Copilot's flags for an upgrade (BUG-000109): catalyst's MCP server, and
-    the files of `criterion`, which lies outside the project. Never the shell,
-    nor the criterion's `.git` and `.venv`: what is written there runs later,
+    the files of `criterion`, which lies outside the project. The shell is
+    hidden (`SHELLS`), even one the user allows. Never the criterion's `.git` and `.venv`: what is written there runs later,
     as a hook or as catalyst itself."""
     from catalyst.agents import SERVER
 
-    flags = [f"--allow-tool={SERVER}"]
+    flags = [f"--allow-tool={SERVER}", *(f"--excluded-tools={shell}" for shell in SHELLS)]
     if criterion is not None:
         real = os.path.realpath(criterion)
         # a rule's path is a glob, its separator `/`: what a folder's name holds of a glob is taken literally
@@ -440,9 +454,17 @@ def adapter_for(
     if found is None:
         raise RunError(f"the {agent} CLI (`{adapter.binary}`) is not on PATH")
     adapter.binary = found
-    if isinstance(adapter, Copilot) and command.lstrip("/") == UPGRADE_COMMAND:
-        adapter.permissions = upgrade_permissions(criterion)
-        adapter.note = UPGRADE_NOTE
+    if command.lstrip("/") == UPGRADE_COMMAND:
+        if not isinstance(adapter, PlainText):  # which reports no denial
+            adapter.denial_fails = False
+        if isinstance(adapter, Copilot):
+            adapter.permissions = upgrade_permissions(criterion)
+            adapter.note = UPGRADE_NOTE
+            if criterion is not None:  # it lies outside the project, where its file tools do not look
+                adapter.note += (
+                    f" The project's criterion, `.criterion/` in what catalyst prints, is the folder {criterion}: "
+                    "`DEPLOYMENT.md` and the framework's documents are there."
+                )
     return adapter
 
 
@@ -473,10 +495,12 @@ def run(
     cwd: Path,
     on_event: Callable[[Event], None],
     popen: Callable[..., subprocess.Popen] = subprocess.Popen,
+    unfinished: Callable[[], str | None] | None = None,
 ) -> Event:
     """Dispatch `prompt` to the agent from `cwd`, call `on_event` with each
     event as it arrives, and return the `end` event (one is made up when the
-    agent stops without saying how it went)."""
+    agent stops without saying how it went). `unfinished`, when given, is asked
+    once a run ends `ok` what its work still lacks: an answer fails the run."""
     on_event({"event": "start", "agent": agent, "command": command.lstrip("/"), "arguments": arguments})
     end: Event | None = None
     with popen(
@@ -492,18 +516,34 @@ def run(
         assert proc.stdout is not None  # noqa: S101 (PIPE above)
         for event in stream(adapter, proc.stdout):
             if event["event"] == "end":
-                end = event
-            on_event(event)
+                end = _judged(event, unfinished)
+            on_event(end if event["event"] == "end" and end is not None else event)
         stderr = proc.stderr.read() if proc.stderr else ""
         code = proc.wait()
     for event in adapter.close(code, stderr):  # what the stream still owes: a held reply, the end
         if event["event"] == "end":
             if end is not None:
                 continue
-            end = event
-        on_event(event)
+            end = _judged(event, unfinished)
+            on_event(end)
+        else:
+            on_event(event)
     assert end is not None  # noqa: S101 (every adapter's close ends the run)
     return end
+
+
+def _judged(end: Event, unfinished: Callable[[], str | None] | None) -> Event:
+    """The `end` of a run the agent finished, failed with the reason when `unfinished` says its work lacks something."""
+    lacks = unfinished() if unfinished is not None and end["ok"] else None
+    if lacks is None:
+        return end
+    return {**end, "ok": False, "result": f"{lacks}\n{end['result']}".strip()[:2000]}
+
+
+def upgrade_target(arguments: str) -> str | None:
+    """The version `/sync-framework`'s arguments name, or None (`latest`, or none given)."""
+    first = (arguments.split() or [""])[0]
+    return first if re.fullmatch(r"\d+\.\d+\.\d+", first) else None
 
 
 # --- the run log -------------------------------------------------------------
@@ -587,7 +627,11 @@ def render(event: Event) -> str | None:
         if event["denied"]:
             lines.append(
                 f"catalyst: denied by your agent settings: {', '.join(map(str, event['denied']))}"  # type: ignore[arg-type]
-                " — allow them there for a run to use them; catalyst widens no permission"
+                + (
+                    " — the run was completed without them"
+                    if event["ok"]
+                    else " — allow them there for a run to use them; catalyst widens no permission"
+                )
             )
         if not event["ok"] and event.get("result"):
             lines.append(f"catalyst: {event['result']}")

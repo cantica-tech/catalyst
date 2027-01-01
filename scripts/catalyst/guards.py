@@ -1,6 +1,8 @@
 """Guards on entering a state (rr-META-021, module v3 M2): a type's
 `workflow.guards` maps a state to conditions — `children_closed: <field>`
-(every artifact the field cites is closed), `nonempty: <field>`,
+(every artifact the field cites is closed), `children_status: <field> /
+<status>[, <status>]` (every artifact it cites has one of these statuses,
+where closed is not enough), `nonempty: <field>`,
 `section_written: <heading>` (the section's text differs from the type's
 template's), `holds: <condition>` (a field condition, `catalyst.conditions`:
 `Classification at least Confidential`), `subsections_have: <section> /
@@ -22,6 +24,7 @@ from collections.abc import Callable
 
 from catalyst.corpus import Artifact, Corpus, is_unset, norm_field, ref_values
 from catalyst.deployment import Deployment
+from module_loader import ETD
 
 
 def _section(text: str, heading: str) -> str:
@@ -40,7 +43,7 @@ def _template_section(dep: Deployment, prefix: str, heading: str) -> str:
         return ""
 
 
-CONDITIONS = ("children_closed", "nonempty", "section_written", "holds", "subsections_have")
+CONDITIONS = ("children_closed", "children_status", "nonempty", "section_written", "holds", "subsections_have")
 _SINCE = re.compile(r"^(.*?)\s+since\s+(\S+)\s*$", re.S)
 # A link, an autolink or a code span: what a `- **<label>**:` item must hold to name something.
 _NAMES_SOMETHING = re.compile(r"\[[^\]]+\]\([^)]+\)|<[a-z]+://[^>]+>|`[^`]+`")
@@ -66,6 +69,47 @@ def split_subsections(arg: str) -> tuple[str, str]:
     return section.strip(), label.strip()
 
 
+def split_children_status(arg: str) -> tuple[str, list[str]]:
+    """`<field> / <status>[, <status>]` of a `children_status` guard. Raises ValueError."""
+    name, sep, rest = arg.partition(" / ")
+    statuses = [s.strip() for s in rest.split(",")]
+    if not sep or not name.strip() or not all(statuses):
+        raise ValueError(f"`children_status: {arg}` is not `<field> / <status>[, <status>]`")
+    return name.strip(), statuses
+
+
+def children_status_problems(dep: Deployment, etd: ETD, arg: str) -> list[str]:
+    """What a well-formed `children_status` names that does not exist: a
+    reference field of `etd`, and statuses of the type that field cites."""
+    name, statuses = split_children_status(split_since(arg)[0])
+    fd = next((f for f in etd.fields if norm_field(f.name) == norm_field(name)), None)
+    if fd is None:
+        return [f"`children_status` names `{name}`, which is not one of its fields"]
+    if fd.kind not in ("ref", "ref-list"):
+        return [f"`children_status` names `{name}`, a field of kind `{fd.kind}`, not a reference"]
+    child = dep.etds.get(fd.target_type or "")
+    known = _statuses(child) if child is not None else []
+    return [
+        f"`children_status`: `{s}` is not a status of {fd.target_type}" for s in statuses if known and s not in known
+    ]
+
+
+def _statuses(etd: ETD) -> list[str]:
+    """The statuses a type allows (empty: it lists none)."""
+    fd = next((f for f in etd.fields if norm_field(f.name) == norm_field("Status")), None)
+    return list(fd.allowed_values) if fd is not None else []
+
+
+def _children(corpus: Corpus, art: Artifact, name: str) -> list[Artifact]:
+    """The artifacts `art`'s field `name` cites; an ID without its userid finds the one it begins."""
+    return [
+        child
+        for token in ref_values(art.get(name) or "")
+        for child in corpus.artifacts.get(token, [])
+        or [a for i, defs in corpus.artifacts.items() if i.startswith(token + "-") for a in defs][:1]
+    ]
+
+
 def problems(cond: str, arg: str) -> list[str]:
     """What is wrong with one guard's declaration (the `holds` condition itself
     is checked against its type by `workflows.definition_problems`)."""
@@ -75,6 +119,8 @@ def problems(cond: str, arg: str) -> list[str]:
         bare, _ = split_since(arg)
         if cond == "subsections_have":
             split_subsections(bare)
+        if cond == "children_status":
+            split_children_status(bare)
     except ValueError as exc:
         return [str(exc)]
     return []
@@ -146,15 +192,22 @@ def failures(
             if is_unset(art.get(arg), fd.allowed_values if fd is not None and fd.kind == "enum" else ()):
                 out.append(f"`{arg}` is empty")
         elif cond == "children_closed":
-            for token in ref_values(art.get(arg) or ""):
-                for child in (
-                    corpus.artifacts.get(token, [])
-                    or [a for i, defs in corpus.artifacts.items() if i.startswith(token + "-") for a in defs][:1]
-                ):
-                    child_etd = dep.etds.get(child.prefix)
-                    closed = set(child_etd.workflow.closed_states) if child_etd else set()
-                    if _status(child) not in closed:
-                        out.append(f"{child.id} (in `{arg}`) is {_status(child) or 'without a status'}, not closed")
+            for child in _children(corpus, art, arg):
+                child_etd = dep.etds.get(child.prefix)
+                closed = set(child_etd.workflow.closed_states) if child_etd else set()
+                if _status(child) not in closed:
+                    out.append(f"{child.id} (in `{arg}`) is {_status(child) or 'without a status'}, not closed")
+        elif cond == "children_status":
+            try:
+                name, statuses = split_children_status(arg)
+            except ValueError as exc:
+                out.append(str(exc))
+                continue
+            for child in _children(corpus, art, name):
+                if _status(child) not in statuses:
+                    out.append(
+                        f"{child.id} (in `{name}`) is {_status(child) or 'without a status'}, not {' or '.join(statuses)}"
+                    )
         elif cond == "section_written":
             text = _section(art.file.read_text(encoding="utf-8"), arg)
             if not text or text == _template_section(dep, art.prefix, arg):

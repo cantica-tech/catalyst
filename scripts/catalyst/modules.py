@@ -662,6 +662,7 @@ def install(dep, kernel: Path, spec: str, actor: str, intent: list[str]) -> dict
         if clash:
             raise ModuleError(f"{which} cannot be installed here: {clash}")
         params = compose.deployed_params(root, installed[0].id if installed else "")
+        params.kernel = sync.composed(dep)  # adding the module's part leaves the kernel's as it is (BUG-000117)
         if not installed:
             params.module_id = manifest.id
         have = dep.module_dirs()

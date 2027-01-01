@@ -407,14 +407,15 @@ parts of design 34 §3 are still to come (REQ-000123).
 - No provider token is written into the profile; it stays in the provider's
   own CLI or the OS keychain.
 
-### `catalyst recompose --base-kernel <dir> --base-module <dir> --kernel <dir> [--module-dir <dir>] [--check]`
+### `catalyst recompose --base-kernel <dir> [--base-module <dir>] --kernel <dir> [--module-dir <dir>] [--check]`
 
 Brings the deployed `CODE-OF-CONDUCT.md`, `rules/Rules-of-Rules.md`,
 `ACCESS-CONTROL.md` and `Taskfile.common.yml` up to new kernel and module
 templates without losing the deployment's own edits: it composes each
 document from the old templates (`--base-*`, the versions the deployment
 was built from) and from the new ones, and merges the difference into the
-deployed file (`git merge-file`). The composition parameters (meta-rule
+deployed file (`git merge-file`). `--base-module` is required when the
+deployment has a module; without one, the kernel's part alone is merged. The composition parameters (meta-rule
 signer, rule documents) are read back from the deployment. A conflict is
 left marked (`<<<<<<<`) and reported; exit `1` if any remains. `--check`
 changes nothing and exits `1` if a document would change. Used by
@@ -539,11 +540,15 @@ counts the older ones. Without a session id or a baseline, every failure
 blocks, and the message says why.
 
 A failure that appeared while the session ran is still another session's
-when it is about a file another session's edit hook recorded writing and
-this one's did not (`catalyst hook edit`, below; BUG-000098): it is
-reported, not blocked on. A file written outside an edit tool — by a shell
-command, say — is recorded by no one, so it blocks every session as before;
-so does a file both sessions wrote.
+when it is about an unjournaled file that session is recorded as writing
+(`catalyst hook edit`, below; BUG-000098, BUG-000116): it is reported, not
+blocked on. The first record that names the file decides: this session's
+edit tool, another's edit tool, this session's shell, another's shell. A
+file both edit tools wrote so blocks both sessions. A file in no record
+blocks a session that was alone; when another session was at work here (a
+hook of its ran at most an hour before this one started, or later), it is
+reported as nobody's, to journal only by whoever wrote it. Every other new
+failure blocks.
 
 While `catalyst.toml` says `governance = "suspended"` (an owner's
 decision), it reports that and exits `0` without checking.
@@ -582,12 +587,17 @@ prints nothing, for an agent whose session already carries the laws
 
 ### `catalyst hook edit`
 
-The agent's after-edit hook (Claude Code's `PostToolUse`, for `Edit`,
-`Write`, `MultiEdit` and `NotebookEdit`, which `catalyst agent install
-claude-code` and the Claude Code plugin wire): reads the hook input's
-session id and the file its tool wrote (`tool_input.file_path`, or
-`notebook_path`) and records it, as the journal names it, beside the
-session's baseline, for `catalyst hook stop` (BUG-000098). It prints
+The agent's after-tool hook, wired by `catalyst agent install claude-code`
+(and the Claude Code plugin) and `catalyst agent install copilot`: records
+the files a session writes, as the journal names them, beside the session's
+baseline, for `catalyst hook stop` (BUG-000098). An edit tool names its
+file. Of a shell command it records the files the command names that changed
+as it ran, apart from the others and never the command itself (BUG-000116);
+a file a command writes without naming it, such as a generator's output, is
+not found. A Copilot sub-agent's files are its parent session's. After a
+shell command it runs in the background, so the command does not wait for it
+(Copilot in PowerShell aside). No other agent is wired with it: what its
+sessions write is in no record. It prints
 nothing and always exits `0`: input naming no session or no file of the
 project records nothing, and a failure only leaves that file attributed to
 no one.
@@ -704,8 +714,9 @@ allow is refused and reported as denied (laws L3, L4). One exception:
 criterion (`--add-dir`, `--allow-tool=write(…)`), for that run only. Copilot
 denies in `-p` mode whatever no rule allows, so an upgrade could neither run
 catalyst nor carry out a migration's judgment steps. The criterion's `.git` and
-`.venv` stay closed to its edits; the shell, and edits in the project, stay the
-user's to allow.
+`.venv` stay closed to its edits; edits in the project stay the user's to
+allow. The shell is hidden from that run and its sub-agents
+(`--excluded-tools`), even where the user allows it.
 
 An upgrade is started by the newest runtime on the machine when the project's
 own catalyst is older: the launcher runs it for `agent run sync-framework` and
@@ -719,7 +730,12 @@ token `usage` (`input`, `output`, `cache_read`, `cache_write`),
 `cost_usd`, `duration_ms`, the `denied` tools and the agent's last word.
 A run whose agent the user's settings denied a tool is not `ok`: it did not
 do its work, whatever the agent says; the tools are named, to be allowed in
-the agent's own settings.
+the agent's own settings. An upgrade (`/sync-framework`), with any agent, is
+judged by the deployment instead: it is `ok` when the agent finished, the
+version asked for is deployed, the sync is journaled and the four-eyes
+verification, unless waived (`SYNCHRONIZE.md`), is journaled as approved. A
+refused tool is then still named but fails nothing; what is missing is the
+first line of `result`.
 `--json` prints them one per line; without it, a person reads them, the
 cost last. Exit `0` when the agent reports success, `1` when it does not
 (or stops without a result, whose reason is the `end` event's) or cannot
@@ -732,8 +748,8 @@ its policy refused (`policy_violation`) as denied, and its token usage
 and duration; it reports no cost, so `cost_usd` is null. GitHub Copilot's
 reads its JSONL of session events (`copilot -p … --output-format json`):
 its replies, tools, a denied permission, turns and duration; its `end` is
-made when it exits (`ok` on `0` with no `session.error` and nothing
-denied), with `measured: false` unless it wrote token usage
+made when it exits (`ok` on `0` with no `session.error` and, but for an
+upgrade, nothing denied), with `measured: false` unless it wrote token usage
 (`assistant.usage`), and `cost_usd` null (Copilot bills premium requests,
 not dollars). A line an adapter cannot read is skipped. An unmeasured run's
 summary says its tokens were not reported, and the run log keeps
@@ -1228,7 +1244,10 @@ it, and reused from there; a file that is not a release zip of the version
 asked for is refused and removed (REQ-000139). The base the deployment was
 composed from is found next to a release zip
 (`…/v<deployed>/kernel-v<deployed>.zip`), or from the checkout's git tag of
-the deployed version; `--base-kernel` names it otherwise.
+the deployed version; `--base-kernel` names it otherwise. The governing
+documents are merged from the kernel they were last composed from
+(`composition.json`), which is an older one when an earlier sync could not
+recompose them; a base that is not found is a `skip` in the plan.
 
 - `plan` lists what would change — CLI, invariants, the kernel documents
   copied as they are (`ANALYSIS-PLAYBOOK.md`, `definitions/README.md`), module
@@ -1241,7 +1260,8 @@ the deployed version; `--base-kernel` names it otherwise.
 - With several modules installed, `--module` moves the one its source
   names and leaves the others as they are; a source naming a module that
   is not installed is refused. Without `--module`, the governing documents
-  are recomposed with every installed module. A command file catalyst wrote
+  are recomposed with every installed module, or from the kernel alone when
+  there is none. A command file catalyst wrote
   but that was edited locally, or a kernel document edited locally, is reported, never removed or overwritten; a recompose conflict stops
   the sync before anything is written; a file no release ships is never
   touched.
@@ -1611,11 +1631,16 @@ machine: `docker compose up -d`, run without a shell in the checkout
 `compose.yaml` beside `keycloak/realm-catalyst.json` is refused), then
 waits up to `--wait` seconds (default 90; `0` does not wait) for the realm
 to answer: `--issuer`, else the deployment's, else
-`http://localhost:8080/realms/catalyst`. Needs no deployment. Every start
+`http://localhost:8080/realms/catalyst`. When Docker does not answer, it
+first opens Docker Desktop (`docker desktop start`) and waits up to 90
+seconds for it (REQ-000154); it opens nothing when `DOCKER_HOST` or the
+docker context names another Docker. If Docker still does not answer, it
+says so and runs nothing. Needs no deployment. Every start
 is logged in `$CATALYST_HOME/services/catalyst-users/logs/runs.log`, one
 JSON object per line, the last the latest: `at`, `how`, `user`, `cwd`,
-`config`, `command` (the argument list), `exit` (`127`: docker missing),
-`started_at` (Docker's), `ready`, and `error` when it failed. A start made
+`config`, `command` (the argument list), `exit` (`127`: docker missing;
+null: not run, Docker did not answer), `started_at` (Docker's), `ready`,
+`opened_docker` when it opened Docker Desktop, and `error` when it failed. A start made
 outside catalyst is appended by `identity start` and `identity status` as
 `how: observed`, from Docker's record of the container, with `command`
 null: catalyst did not see it, and never guesses it. `--last` prints the
@@ -3173,7 +3198,7 @@ Every command's arguments and options, generated from the CLI's own parser; `cat
 |  | `--as` `AS_USER` | --decline: you, as logged in (fw-IDENTITY-000002) |
 |  | `--json` | machine-readable output |
 | `catalyst recompose` | `--base-kernel` `BASE_KERNEL` | framework/kernel the deployment was composed from (the old version) |
-|  | `--base-module` `BASE_MODULE` | the module directory it was composed from |
+|  | `--base-module` `BASE_MODULE` | the module directory it was composed from (required when the deployment has a module) |
 |  | `--kernel` `KERNEL` | the new framework/kernel |
 |  | `--module-dir` `MODULE_DIR` | the new module directory (default: the deployed one) |
 |  | `--check` | change nothing; exit 1 if anything would change |

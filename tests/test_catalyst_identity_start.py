@@ -1,5 +1,5 @@
 """`catalyst identity start`, `catalyst identity stop` and the catalyst-users runs log (fw-IDENTITY-000018, REQ-000130,
-REQ-000137).
+REQ-000137, REQ-000154).
 
 Docker is never run: `services.start` and `services.containers` take the runner, and the CLI's tests patch it.
 `CATALYST_HOME` is a fresh directory per test (conftest), so the log starts empty.
@@ -38,8 +38,13 @@ class Docker:
         started: str | None = STARTED,
         missing: bool = False,
         running: bool = False,
+        daemon: bool = True,
+        desktop: bool = True,
+        context: str = "desktop-linux",
     ):
-        """`running`: the container is already up (started by hand) before any `compose up`."""
+        """`running`: the container is already up (started by hand) before any `compose up`. `daemon`: Docker answers;
+        when not, it does once Docker Desktop is started, if `desktop` (installed). `context`: the docker context."""
+        self.daemon, self.desktop, self.context = daemon, desktop, context
         self.cwd, self.up, self.started, self.missing, self.running = cwd, up, started, missing, running
         self.calls: list[tuple[list[str], str | None]] = []
 
@@ -47,6 +52,13 @@ class Docker:
         self.calls.append((list(argv), cwd))
         if self.missing:
             raise FileNotFoundError("docker")
+        if argv[:2] == ["docker", "version"]:
+            return SimpleNamespace(returncode=0 if self.daemon else 1, stdout="", stderr="")
+        if argv[:2] == ["docker", "context"]:
+            return SimpleNamespace(returncode=0, stdout=self.context + "\n", stderr="")
+        if argv[:2] == ["docker", "desktop"]:
+            self.daemon = self.daemon or self.desktop
+            return SimpleNamespace(returncode=0 if self.desktop else 1, stdout="", stderr="")
         if argv[:2] == ["docker", "compose"]:
             if argv[2:] == ["stop"]:  # the stop answers what `up` was told to; a successful one ends the container
                 self.running = self.running and self.up != 0
@@ -67,6 +79,16 @@ class Docker:
 
 def _always(_issuer, _wait):
     return True
+
+
+def _always_docker(_run):
+    return True
+
+
+@pytest.fixture(autouse=True)
+def _no_docker_host(monkeypatch):
+    """The machine's own DOCKER_HOST never decides a test."""
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
 
 
 def test_a_start_runs_compose_in_the_checkout_and_is_logged(tmp_path):
@@ -159,7 +181,9 @@ def test_the_cli_starts_logs_and_prints_the_last_run(tmp_path, monkeypatch, caps
     monkeypatch.setattr(subprocess, "run", Docker(cwd=where))
     monkeypatch.setattr(services.shutil, "which", lambda _n: "/usr/bin/docker")
     monkeypatch.setattr(services, "realm_ready", _always)
-    monkeypatch.setattr(services.start, "__defaults__", (services.DEFAULT_ISSUER, 90.0, subprocess.run, _always))
+    monkeypatch.setattr(
+        services.start, "__defaults__", (services.DEFAULT_ISSUER, 90.0, subprocess.run, _always, _always_docker)
+    )
     monkeypatch.setattr(services.containers, "__defaults__", (subprocess.run,))
     monkeypatch.setattr(services.record_observed, "__defaults__", (subprocess.run,))
     monkeypatch.chdir(tmp_path)
@@ -176,6 +200,91 @@ def test_the_cli_says_when_nothing_is_logged(tmp_path, monkeypatch, capsys):
     assert "no catalyst-users start is logged" in capsys.readouterr().err
     assert main(["identity", "start"]) == 1
     assert "--dir" in capsys.readouterr().err
+
+
+# Docker not running (REQ-000154-yCNjAMXO)
+
+DESKTOP_START = ["docker", "desktop", "start", "--detach"]
+UP = ["docker", "compose", "up", "-d"]
+
+
+def _ran(docker: Docker) -> list[list[str]]:
+    """The commands `docker` was given, without where they ran."""
+    return [argv for argv, _ in docker.calls]
+
+
+def test_a_start_with_docker_down_opens_docker_desktop_then_starts(tmp_path):
+    where = _checkout(tmp_path / "catalyst-users")
+    docker = Docker(cwd=where, daemon=False)
+    entry = services.start(where, run=docker, ready=_always)
+    ran = _ran(docker)
+    assert ran.index(DESKTOP_START) < ran.index(UP)
+    assert entry["exit"] == 0 and entry["ready"] is True and entry["opened_docker"] is True
+    assert services.runs() == [entry]
+
+
+def test_a_start_with_docker_running_never_opens_docker_desktop(tmp_path):
+    where = _checkout(tmp_path / "catalyst-users")
+    docker = Docker(cwd=where)
+    entry = services.start(where, run=docker, ready=_always)
+    assert DESKTOP_START not in _ran(docker) and "opened_docker" not in entry
+
+
+def test_docker_that_cannot_be_opened_is_said_plainly_and_nothing_runs(tmp_path):
+    where = _checkout(tmp_path / "catalyst-users")
+    docker = Docker(cwd=where, daemon=False, desktop=False)
+    entry = services.start(where, run=docker, ready=_always)
+    assert UP not in _ran(docker)
+    assert entry["exit"] is None and entry["error"] == services.DOCKER_DOWN and "opened_docker" not in entry
+    assert services.runs() == [entry]
+
+
+def test_docker_opened_but_never_answering_is_said_plainly_and_nothing_runs(tmp_path):
+    where = _checkout(tmp_path / "catalyst-users")
+    docker = Docker(cwd=where, daemon=False)
+    entry = services.start(where, run=docker, ready=_always, docker_ready=lambda _run: False)
+    assert UP not in _ran(docker)
+    assert entry["exit"] is None and entry["error"] == services.DOCKER_DOWN and entry["opened_docker"] is True
+
+
+@pytest.mark.parametrize(("context", "host"), [("colima", ""), ("remote-host", ""), ("default", "ssh://elsewhere")])
+def test_docker_desktop_is_not_opened_for_another_docker(monkeypatch, context, host):
+    if host:
+        monkeypatch.setenv("DOCKER_HOST", host)
+    docker = Docker(daemon=False, context=context)
+    assert services.open_docker_desktop(docker) is False
+    assert DESKTOP_START not in _ran(docker)
+
+
+def test_waiting_for_docker_asks_until_it_answers_or_the_time_is_up():
+    docker = Docker(daemon=False)
+
+    def appear(_seconds):
+        docker.daemon = True
+
+    assert services.wait_for_docker(docker, 10, sleep=appear, clock=lambda: 0.0) is True
+    clock = iter([0.0, 2.0, 5.0])
+    down = Docker(daemon=False)
+    assert services.wait_for_docker(down, 4, sleep=lambda _s: None, clock=lambda: next(clock)) is False
+
+
+def test_a_docker_that_holds_the_question_does_not_answer():
+    def hang(argv, **_):
+        raise subprocess.TimeoutExpired(argv, 5)
+
+    assert services.docker_answers(hang) is False
+
+
+def test_the_cli_says_docker_is_not_running(tmp_path, monkeypatch, capsys):
+    where = _checkout(tmp_path / "catalyst-users")
+    docker = Docker(cwd=where, daemon=False, desktop=False)
+    monkeypatch.setattr(
+        services.start, "__defaults__", (services.DEFAULT_ISSUER, 90.0, docker, _always, _always_docker)
+    )
+    monkeypatch.chdir(tmp_path)
+    assert main(["identity", "start", "--dir", str(where)]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith(f"catalyst: {services.DOCKER_DOWN}\n") and "docker compose" not in err
 
 
 # `catalyst identity stop` (REQ-000137-yCNjAMXO; TEST-000285-yCNjAMXO, TEST-000287-yCNjAMXO)

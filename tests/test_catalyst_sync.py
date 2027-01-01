@@ -1,6 +1,7 @@
 """`catalyst sync plan|apply` (roadmap R2 W4)."""
 
 import json
+import shlex
 import shutil
 import subprocess
 import sys
@@ -393,3 +394,140 @@ def test_the_cli_is_built_from_a_checkout_when_packaging_is_not_importable(tmp_p
     monkeypatch.setitem(sys.modules, "package_release", None)  # `import package_release` raises ImportError
     built = Sources._find_cli(SimpleNamespace(kernel=KERNEL, tmp=tmp_path))  # type: ignore[arg-type]
     assert built == tmp_path / "catalyst.pyz" and zipfile.is_zipfile(built)
+
+
+def test_the_four_eyes_verification_is_waived_only_for_the_cli_and_the_version(tmp_path, capsys, monkeypatch):
+    """BUG-000114: the plan, the apply and the journal entry say the same."""
+    plan = sync.Plan(
+        "1.0.0", "1.0.1", "2.0.0", None, [sync.Action("cli", "x", "update"), sync.Action("version", "y", "update")]
+    )
+    assert plan.verification == "waived" and "not needed" in sync.render(plan)
+    plan.migrations = [{"owner": "kernel", "file": "m.md", "from": "1.0.0", "to": "1.0.1"}]
+    assert plan.verification == "required"
+    plan.migrations, plan.actions = [], [*plan.actions, sync.Action("document", "z", "skip")]
+    assert plan.verification == "required"
+
+    project, deployed = _deployment(tmp_path)
+    base, light, full = _release(tmp_path, deployed), _release(tmp_path, "9.9.8"), _release(tmp_path, "9.9.9")
+    assert main(["--project", str(project), "sync", "apply", "--kernel", str(light), "--base-kernel", str(base)]) == 0
+    assert "Four-eyes verification: not needed" in capsys.readouterr().out
+    assert journal_entries(project / ".criterion")[-1]["verification"] == "waived"
+
+    invariants = full / "INVARIANTS.md"
+    invariants.write_text(invariants.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    assert main(["--project", str(project), "sync", "apply", "--kernel", str(full), "--base-kernel", str(light)]) == 0
+    out = capsys.readouterr().out
+    assert "Four-eyes verification: needed" in out and f'--artifact "{sync.approval("9.9.9")}"' in out
+    assert journal_entries(project / ".criterion")[-1]["verification"] == "required"
+    dep = load(project)
+    assert "not recorded as approved" in (sync.unfinished(dep, "9.9.9", deployed) or "")
+
+    # the command it prints, run as printed, is what records the approval
+    said = next(line for line in out.splitlines() if "catalyst journal append" in line).split("catalyst ", 1)[1]
+    monkeypatch.chdir(project)  # where the agent runs it
+    (project / ".criterion" / "DEPLOYMENT.md").write_text("# Deployment\n", encoding="utf-8")
+    assert main(shlex.split(said)) == 0, capsys.readouterr().err
+    assert sync.unfinished(dep, "9.9.9", deployed) is None
+
+
+# --- a deployment with no module (BUG-000117) -----------------------------------
+def _bare(tmp_path) -> tuple[Path, Path, Path, str]:
+    """A deployment with no module, its criterion, the kernel it was installed from, and that kernel's version."""
+    req = request(tmp_path, module_id=None, module=None)
+    init(req)
+    root = req.project / ".criterion"
+    deployed = (root / "version.txt").read_text(encoding="utf-8").strip()
+    return req.project, root, _release(tmp_path, deployed), deployed
+
+
+def _changed(tmp_path, version: str, *lines: str) -> Path:
+    """A kernel release at `version` whose development rules end with `lines`."""
+    out = _release(tmp_path, version)
+    rod = out / "rules-of-development.template.md"
+    rod.write_text(rod.read_text(encoding="utf-8") + "".join(f"\n<!-- {x} -->\n" for x in lines), encoding="utf-8")
+    return out
+
+
+def _apply(project: Path, new: Path, base: Path) -> int:
+    return main(["--project", str(project), "sync", "apply", "--kernel", str(new), "--base-kernel", str(base)])
+
+
+def _composed_with(root: Path) -> str | None:
+    return json.loads((root / "composition.json").read_text(encoding="utf-8")).get("kernel")
+
+
+def test_a_sync_with_no_module_brings_the_governing_documents_up_and_keeps_local_edits(tmp_path, capsys):
+    project, root, base, deployed = _bare(tmp_path)
+    assert _composed_with(root) == deployed
+    conduct = root / "CODE-OF-CONDUCT.md"
+    title, rest = conduct.read_text(encoding="utf-8").split("\n", 1)
+    conduct.write_text(f"{title} (ours)\n{rest}", encoding="utf-8")
+    assert _apply(project, _changed(tmp_path, "9.9.8", "new in 9.9.8"), base) == 0
+    assert "Four-eyes verification: needed" in capsys.readouterr().out
+    text = conduct.read_text(encoding="utf-8")
+    assert "new in 9.9.8" in text and text.startswith(f"{title} (ours)\n")
+    assert _composed_with(root) == "9.9.8"
+    assert ".criterion/composition.json" in [f["path"] for f in journal_entries(root)[-1]["files"]]
+    assert main(["--project", str(project), "check"]) in (0, 1)
+    assert "composition.json" not in capsys.readouterr().out  # what the sync wrote, it journaled
+
+    (tmp_path / "again").mkdir()
+    same = _changed(tmp_path / "again", "9.9.9", "new in 9.9.8")
+    dep = load(project)
+    src = sync.Sources(dep, same, None, tmp_path / "kernel-9.9.8", None)
+    p = sync.plan(dep, src, None)
+    src.close()
+    assert "document" not in {a.kind for a in p.actions} and p.verification == "waived"
+
+
+def _left_behind(tmp_path) -> tuple[Path, Path, Path, Path]:
+    """A project whose documents an older catalyst left at the version installed while it synced to 9.9.8."""
+    project, root, base, _ = _bare(tmp_path)
+    old = {f: (root / f).read_text(encoding="utf-8") for f in ("CODE-OF-CONDUCT.md", "composition.json")}
+    behind = _changed(tmp_path, "9.9.8", "new in 9.9.8")
+    assert _apply(project, behind, base) == 0
+    (root / "CODE-OF-CONDUCT.md").write_text(old["CODE-OF-CONDUCT.md"], encoding="utf-8")
+    params = json.loads(old["composition.json"])
+    del params["kernel"]  # it recorded none
+    (root / "composition.json").write_text(json.dumps(params, indent=2), encoding="utf-8")
+    return project, root, base, behind
+
+
+def test_the_next_sync_repairs_a_project_left_behind_even_at_its_own_version(tmp_path, capsys):
+    project, root, base, behind = _left_behind(tmp_path)
+    dep = load(project)
+    assert sync.composed(dep) == base.name.removeprefix("kernel-")  # from the journal: what it was installed at
+    assert _apply(project, behind, base) == 0
+    assert "new in 9.9.8" in (root / "CODE-OF-CONDUCT.md").read_text(encoding="utf-8")
+    assert _composed_with(root) == "9.9.8" and sync.composed(dep) == "9.9.8"
+
+
+def test_a_project_left_behind_gets_every_change_since_not_only_the_last(tmp_path, capsys):
+    project, root, base, _ = _left_behind(tmp_path)
+    assert _apply(project, _changed(tmp_path, "9.9.9", "new in 9.9.8", "new in 9.9.9"), base) == 0
+    text = (root / "CODE-OF-CONDUCT.md").read_text(encoding="utf-8")
+    assert "new in 9.9.8" in text and "new in 9.9.9" in text and "<<<<<<<" not in text
+
+
+def test_a_base_that_is_not_the_documents_own_is_not_merged_from_and_stays_recorded(tmp_path, capsys):
+    """Given the deployed version's kernel for documents that are older: said as a skip, and not forgotten."""
+    project, root, base, behind = _left_behind(tmp_path)
+    assert _apply(project, _changed(tmp_path, "9.9.9", "new in 9.9.8", "new in 9.9.9"), behind) == 0
+    installed = base.name.removeprefix("kernel-")
+    out = capsys.readouterr().out
+    assert f"no base kernel {installed} found" in out and "Four-eyes verification: needed" in out
+    assert _composed_with(root) == installed
+    assert _apply(project, tmp_path / "kernel-9.9.9", base) == 0  # with the right one, the same version repairs it
+    assert "new in 9.9.9" in (root / "CODE-OF-CONDUCT.md").read_text(encoding="utf-8")
+
+
+def test_recompose_needs_a_base_module_only_when_there_is_a_module(tmp_path, capsys):
+    project, root, base, _ = _bare(tmp_path)
+    new = _changed(tmp_path, "9.9.8", "new in 9.9.8")
+    argv = ["recompose", "--base-kernel", str(base), "--kernel", str(new)]
+    assert main(["--project", str(project), *argv]) == 0
+    assert "new in 9.9.8" in (root / "CODE-OF-CONDUCT.md").read_text(encoding="utf-8")
+    (tmp_path / "with").mkdir()
+    other, _ = _deployment(tmp_path / "with")
+    capsys.readouterr()
+    assert main(["--project", str(other), *argv]) == 2 and "--base-module" in capsys.readouterr().err

@@ -57,7 +57,7 @@ Capabilities (use them per `BOOTSTRAP.md §1`):
 - **Tool approval:** Copilot asks before it runs a tool unless the user
   allowed it; run by `catalyst agent run` it cannot ask, and denies. There,
   catalyst allows its own MCP server, and the files of the project's
-  criterion, for an upgrade (`/sync-framework`) only; never the shell.
+  criterion, for an upgrade (`/sync-framework`) only, and hides the shell from it.
   Never pass `--allow-all-tools` or widen permissions for the user; a refused
   tool is reported as denied (laws L3, L4).
 
