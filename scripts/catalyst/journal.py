@@ -527,13 +527,12 @@ def entry_path(dep: Deployment, entry: dict, f: dict) -> str:
     return _NORMAL[key]
 
 
-_CHECKED: dict[tuple, list] = {}
+_KEPT: dict[tuple, list] = {}
+_CHECKED: set[tuple] = set()
 
 
-def read_checked(dep: Deployment) -> list[tuple[str, dict | None, str]]:
-    """`read`, with every blob the entries name looked up in one
-    `cat-file --batch-check` per repository; kept for the process while no
-    source changes (check, verify and unrecorded all read the journal)."""
+def _read_kept(dep: Deployment) -> tuple[tuple, list[tuple[str, dict | None, str]]]:
+    """`read`, kept for the process while no source changes, with the key that says which state it is of."""
     stamps = []
     for rel in sources(dep):
         try:
@@ -542,8 +541,20 @@ def read_checked(dep: Deployment) -> list[tuple[str, dict | None, str]]:
         except OSError:
             stamps.append((rel, -1, -1))
     key = (str(dep.root), str(dep.project_root), tuple(stamps))
-    if key not in _CHECKED:
+    if key not in _KEPT:
         entries = read(dep)
+        _KEPT.clear()  # one deployment's journal at a time
+        _CHECKED.clear()
+        _KEPT[key] = entries
+    return key, _KEPT[key]
+
+
+def read_checked(dep: Deployment) -> list[tuple[str, dict | None, str]]:
+    """`read`, with every blob the entries name looked up in one
+    `cat-file --batch-check` per repository; kept for the process while no
+    source changes (check, verify and unrecorded all read the journal)."""
+    key, entries = _read_kept(dep)
+    if key not in _CHECKED:
         shas = {
             f.get(k)
             for _, e, _ in entries
@@ -553,14 +564,15 @@ def read_checked(dep: Deployment) -> list[tuple[str, dict | None, str]]:
         }
         for repo in (dep.root, dep.project_root):
             prefetch(repo, shas)
-        _CHECKED.clear()  # one deployment's journal at a time
-        _CHECKED[key] = entries
-    return _CHECKED[key]
+        _CHECKED.add(key)
+    return entries
 
 
 def last_after(dep: Deployment) -> dict[str, str | None]:
+    """Each journaled path's blob after its last entry. It looks up no blob: every write asks this, and the lookup takes
+    longer with every entry the journal ever had."""
     last: dict[str, str | None] = {}
-    entries = read_checked(dep)
+    _, entries = _read_kept(dep)
     for _, entry, _ in entries:
         for f in (entry or {}).get("files", []) or []:
             # a superseded file is history recorded after the fact, not the file's current state
@@ -628,10 +640,16 @@ def pinned(repo: Path) -> set[str]:
     run from a project below the repository's top level (a monorepo) lists
     only that subfolder's entries, so every pin would read as missing.
     """
-    if not git(repo, "rev-parse", "--verify", "-q", PIN_REF, check=False):
-        return set()
-    listing = git(repo, "ls-tree", "--full-tree", PIN_REF)
-    return {line.split("\t", 1)[1] for line in listing.splitlines() if "\t" in line}
+    return _pins(repo)[1]
+
+
+def _pins(repo: Path) -> tuple[str, set[str]]:
+    """The pin ref's commit ("" without one) and the blobs that very commit pins."""
+    parent = git(repo, "rev-parse", "--verify", "-q", PIN_REF, check=False)
+    if not parent:
+        return "", set()
+    listing = git(repo, "ls-tree", "--full-tree", parent)
+    return parent, {line.split("\t", 1)[1] for line in listing.splitlines() if "\t" in line}
 
 
 _EXISTS: dict[tuple[str, str], bool] = {}
@@ -678,14 +696,14 @@ def current_hashes(repo: Path, rels: list[str], store: bool = False) -> dict[str
 
 def pin(repo: Path, shas: set[str]) -> int:
     """Add blobs to refs/catalyst/journal; returns how many were new."""
-    have = pinned(repo)
+    parent, have = _pins(repo)
     gone = redacted_in(repo)  # never pinned again once redacted
     new = {s for s in shas if s and s not in have and s not in gone and blob_exists(repo, s)}
     if not new:
         return 0
-    for _ in range(5):  # compare-and-swap: a concurrent pin never loses blobs
-        parent = git(repo, "rev-parse", "--verify", "-q", PIN_REF, check=False)
-        have = pinned(repo)
+    for attempt in range(5):  # compare-and-swap: a concurrent pin never loses blobs
+        if attempt:  # another writer moved the ref since it was read
+            parent, have = _pins(repo)
         tree_in = "".join(f"100644 blob {s}\t{s}\n" for s in sorted(have | new))
         tree = git(repo, "mktree", input=tree_in)
         cmd = ["-c", "user.name=catalyst", "-c", "user.email=catalyst@localhost", "commit-tree", tree]
@@ -886,7 +904,8 @@ def _append(dep: Deployment, req: AppendRequest) -> dict:
         by_repo.setdefault(repo, []).append(rel)
     # one git process per repository, not two per file: an install names every file it writes (BUG-000107)
     hashes = {repo: current_hashes(repo, rels, store=True) for repo, rels in by_repo.items()}
-    committed = {repo: has_commit(repo) for repo in by_repo}
+    # asked only of a repository with a file the journal does not know yet
+    committed = {repo: has_commit(repo) for repo in {r for p, (_, r, _) in wanted.items() if p not in previous}}
     for path, (raw, repo, rel) in wanted.items():
         if path in previous:
             before = previous[path]

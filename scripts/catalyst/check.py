@@ -508,8 +508,8 @@ def _words(command: str, windows: bool = os.name == "nt") -> list[str]:
     return list(dict.fromkeys(words))
 
 
-def _shell_writes(dep: Deployment, data: dict, command: str) -> set[str]:
-    """The files of the project a command names and that changed as it ran
+def _shell_writes(dep: Deployment, data: dict, command: str) -> set[Path]:
+    """The files a command names and that changed as it ran
     (their modification time says so). A file it wrote without naming it (a
     generator's output) is not found."""
     import time
@@ -518,16 +518,33 @@ def _shell_writes(dep: Deployment, data: dict, command: str) -> set[str]:
     since = time.time() - SHELL_SLACK - (took / 1000 if isinstance(took, int | float) else 0)
     cwd = Path(data["cwd"]) if isinstance(data.get("cwd"), str) else dep.project_root
     folders = {cwd, dep.project_root, *(cwd / Path(d).expanduser() for d in COMMAND_CD.findall(command))}
-    out: set[str] = set()
+    out: set[Path] = set()
     for word in _words(command):
         for folder in folders:
             try:
                 file = folder / Path(word).expanduser()
                 if file.is_file() and file.stat().st_mtime >= since:
-                    out.add(journal.canonical(dep, str(file)))
-            except (journal.JournalError, OSError, ValueError, RuntimeError):
+                    out.add(file)
+            except (OSError, ValueError, RuntimeError):
                 continue
     return out
+
+
+def _home_of(dep: Deployment, file: Path) -> tuple[Deployment, str] | None:
+    """The project a written file belongs to, and its journal path there: the
+    session's own, else the one that governs the file's folder (BUG-000118);
+    None when no project does."""
+    from catalyst.deployment import DeploymentNotFound, load
+
+    try:
+        return dep, journal.canonical(dep, str(file))
+    except (journal.JournalError, OSError, ValueError):
+        pass
+    try:
+        other = load(file.parent)
+        return other, journal.canonical(other, str(file))
+    except (DeploymentNotFound, journal.JournalError, OSError, ValueError):
+        return None
 
 
 def _record(dep: Deployment, session: str, kind: str, paths: set[str]) -> None:
@@ -554,30 +571,35 @@ def record_edit(dep: Deployment, data: dict) -> str | None:
     journal names them, under the session id the agent sends, beside its
     baseline. An edit tool names its file (BUG-000098); of a shell command,
     the files it names that changed as it ran are noted apart, as weaker
-    evidence (BUG-000116). Only paths are kept, never the command. Returns
-    the edit tool's path; None when there is none in this project (the hook
-    never blocks)."""
+    evidence (BUG-000116). A file of another project is noted in that one
+    (BUG-000118). Only paths are kept, never the command. Returns the edit
+    tool's path; None when no project governs it (the hook never blocks)."""
     session = session_of(data)
     if session is None:
         return None
     seen(dep, session)
     raw, command = _tool_call(data)
-    if command:
-        _record(dep, session, SHELL, _shell_writes(dep, data, command))
-    if raw is None:
+    for file in _shell_writes(dep, data, command) if command else ():
+        if home := _home_of(dep, file):
+            _record(home[0], session, SHELL, {home[1]})
+    if raw is None or (home := _home_of(dep, Path.cwd() / raw)) is None:
         return None
-    try:
-        path = journal.canonical(dep, raw)
-    except (journal.JournalError, OSError, ValueError):
-        return None
-    _record(dep, session, EDITS, {path})
-    return path
+    _record(home[0], session, EDITS, {home[1]})
+    return home[1]
 
 
 def seen(dep: Deployment, session: str) -> None:
-    """Mark a session as at work now: its baseline's modification time."""
-    with contextlib.suppress(OSError):  # it has no baseline: its records still say when it last wrote
-        os.utime(_baselines(dep) / f"{session}.json")
+    """Mark a session as at work here now, by the modification time of its
+    baseline; one that started in another project has none here, so its shell
+    record is marked, made empty if need be."""
+    folder = _baselines(dep)
+    baseline = folder / f"{session}.json"
+    with contextlib.suppress(OSError):  # not marked: its records still say when it last wrote
+        if baseline.is_file():
+            os.utime(baseline)
+        else:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"{session}{SHELL}").touch()
 
 
 def edits_of(dep: Deployment, session: str) -> set[str]:
@@ -631,13 +653,18 @@ class Writers:
         return "unknown" if self.company else "mine"
 
 
-def writers(dep: Deployment, session: str, base: dict) -> Writers:
+def writers(dep: Deployment, session: str, base: dict | None) -> Writers:
     """The records of a session and of those at work beside it: one last seen
-    well before this session started cannot have caused what is new in it."""
+    well before this session started cannot have caused what is new in it.
+    With no baseline (`base` None) when it started is not known: only the
+    sessions seen lately count."""
+    import time
+
     try:
-        since = datetime.datetime.fromisoformat(str(base.get("at"))).timestamp() - ACTIVE_SECONDS
+        started = datetime.datetime.fromisoformat(str((base or {}).get("at"))).timestamp()
     except ValueError:
-        since = 0
+        started = time.time()
+    since = started - ACTIVE_SECONDS
     others = others_at_work(dep, session, since)
     return Writers(
         mine=edits_of(dep, session),
@@ -685,25 +712,29 @@ def hook_stop(dep: Deployment, data: dict | None = None, strict: bool = False, f
         print("catalyst checks still failing (not blocking again):\n" + "\n".join(lines), file=sys.stderr)
         return 0
     # ADR-002: a session blocks on what it broke, not on what it found
-    base = read_baseline(dep, session)
-    if base is None:
-        why = (
-            "no session id from the agent"
-            if session is None
-            else "no baseline for this session (`catalyst agent install <agent>` adds the session-start hook)"
-        )
+    if session is None:
         return hook_block(
             "catalyst checks failed — fix these before stopping:\n"
             + "\n".join(lines)
-            + f"\n({why}: every failure counts)",
+            + "\n(no session id from the agent: every failure counts)",
             fmt,
         )
-    known = {f"ERROR   {e}" for e in base.get("errors") or []} | {f"WARNING {w}" for w in base.get("warnings") or []}
+    # BUG-000118: with no baseline nothing is known to be older than the session, but who wrote which file still is
+    base = read_baseline(dep, session)
+    why = ""
+    if base is None:
+        why = (
+            "no baseline for this session here: it started in another project, or its agent has no session-start hook "
+            "(`catalyst agent install <agent>`), so older failures count too"
+        )
+    known = {f"ERROR   {e}" for e in (base or {}).get("errors") or []} | {
+        f"WARNING {w}" for w in (base or {}).get("warnings") or []
+    }
     new = [line for line in lines if line not in known]
     found = [line for line in lines if line in known]
     # BUG-000098, BUG-000116: an unjournaled file another session wrote is that session's to fix (ADR-000026), and one
     # no session is recorded for is nobody's to be told to fix; both are reported, never blocked on
-    who = writers(dep, session, base) if session else Writers()
+    who = writers(dep, session, base)
     others = [line for line in new if who.of(line) == "theirs"]
     unknown = [line for line in new if who.of(line) == "unknown"]
     new = [line for line in new if who.of(line) == "mine"]
@@ -730,5 +761,7 @@ def hook_stop(dep: Deployment, data: dict | None = None, strict: bool = False, f
         tails.append(
             f"{len(unknown)} more are {nobodys}: " + ", ".join(UNJOURNALED_LINE.search(u)["path"] for u in unknown)
         )
+    if why:
+        tails.append(why)
     tail = f"\n({'; '.join(tails)})" if tails else ""
     return hook_block("catalyst checks failed — fix these before stopping:\n" + "\n".join(new) + tail, fmt)

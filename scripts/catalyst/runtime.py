@@ -3,8 +3,12 @@
 One runtime per catalyst version, built once per machine in
 `$CATALYST_HOME/runtimes/<version>/`: a virtual environment (uv's
 `--relocatable` when uv is installed, else Python's own `venv`) whose
-site-packages holds `catalyst.pyz` and a `catalyst.pth` naming it, so
-`python -m catalyst` runs it — nothing is installed, nothing is activated.
+site-packages holds `catalyst.pyz`, its code unpacked and compiled in
+`catalyst-app/`, and a `catalyst.pth` naming that directory, so `python -m
+catalyst` runs it — nothing is installed, nothing is activated. The code is
+unpacked because Python never keeps what it compiles from a zip: run from
+`catalyst.pyz`, every command would compile all of catalyst again. The file
+itself stays, for what copies or reads it (`bundle.running_pyz`).
 Creating or loading a criterion copies that runtime into `<criterion>/.venv`;
 several criteria pinned to different versions run side by side.
 
@@ -23,9 +27,11 @@ import re
 import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import project_file
+from catalyst import bundle
 
 MARKER = "catalyst-version"
 MIN_PYTHON = (3, 13)
@@ -73,6 +79,23 @@ def _create_venv(target: Path) -> None:
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(target)], check=True, capture_output=True)
 
 
+def _unpack(pyz: Path, venv: Path) -> None:
+    """`pyz`'s code in `venv`'s site-packages, compiled, where `python -m catalyst` finds it. The bundled kernel stays in
+    the file: commands read it from there."""
+    site = site_packages(venv)
+    app = site / bundle.APP
+    with zipfile.ZipFile(pyz) as zf:
+        zf.extractall(app, [n for n in zf.namelist() if n != "__main__.py" and not n.startswith(bundle.PREFIX)])
+    # By the runtime's own Python, whose version the compiled files are for. `unchecked-hash`: they stay valid when the
+    # runtime is copied, whatever happens to the files' dates. Should it fail, Python compiles each module at first use.
+    subprocess.run(
+        [str(venv_python(venv)), "-m", "compileall", "-q", "--invalidation-mode", "unchecked-hash", str(app)],
+        capture_output=True,
+        check=False,
+    )
+    (site / "catalyst.pth").write_text(f"{bundle.APP}\n", encoding="utf-8")
+
+
 def ensure_runtime(version: str, pyz: Path) -> Path:
     """The runtime for `version`, built from `pyz` when missing."""
     target = runtimes() / version
@@ -82,9 +105,8 @@ def ensure_runtime(version: str, pyz: Path) -> Path:
     shutil.rmtree(staging, ignore_errors=True)
     staging.parent.mkdir(parents=True, exist_ok=True)
     _create_venv(staging)
-    site = site_packages(staging)
-    shutil.copyfile(pyz, site / "catalyst.pyz")
-    (site / "catalyst.pth").write_text("catalyst.pyz\n", encoding="utf-8")
+    shutil.copyfile(pyz, site_packages(staging) / "catalyst.pyz")
+    _unpack(pyz, staging)
     (staging / MARKER).write_text(version + "\n", encoding="utf-8")
     shutil.rmtree(target, ignore_errors=True)
     staging.rename(target)
@@ -283,9 +305,8 @@ def install_launcher() -> Path:
 
 def own_pyz(tmp: Path) -> Path:
     """The catalyst.pyz this process runs from, or one built from this checkout."""
-    for candidate in (Path(sys.argv[0]), *Path(__file__).parents):
-        if candidate.suffix == ".pyz" and candidate.is_file():  # run as a zipapp, or from a runtime's .pth
-            return candidate
+    if running := bundle.running_pyz():
+        return running
     import package_release
 
     return package_release.build_cli(Path(package_release.ROOT), tmp / "catalyst.pyz")

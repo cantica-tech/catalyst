@@ -51,6 +51,35 @@ def test_a_runtime_is_built_once_and_copied_into_each_criterion(tmp_path, pyz):
     assert sorted(p.name for p in rt.runtimes().iterdir()) == ["1.0.0", "2.0.0"]  # both kept
 
 
+def test_a_runtime_keeps_catalyst_compiled(tmp_path, pyz):
+    """Python keeps nothing it compiles from a zip, so a runtime that ran from catalyst.pyz compiled all of catalyst at
+    every command. Its code is unpacked and compiled once, and a criterion's copy uses the same compiled files."""
+    _, criterion = _home_project(tmp_path)
+    venv, _ = rt.install_into(criterion, "1.0.0", pyz)
+    ran = _run(rt.venv_python(venv), "-v", "-m", "catalyst", "where", "--help")
+    assert ran.returncode == 0, ran.stderr
+    code = [line for line in ran.stderr.splitlines() if line.startswith("# code object from")]
+    own = [line for line in code if "catalyst-app" in line or "catalyst.pyz" in line]
+    assert not [line for line in own if ".pyc" not in line], "compiled again"
+    assert [line for line in ran.stderr.splitlines() if "catalyst-app" in line and "matches" in line]
+
+
+def test_an_unpacked_runtime_still_knows_its_catalyst_pyz(tmp_path, pyz):
+    """What vendors the CLI or reads the bundled kernel needs the file itself, unchanged."""
+    _, criterion = _home_project(tmp_path)
+    venv, _ = rt.install_into(criterion, "1.0.0", pyz)
+    code = (
+        "from pathlib import Path; from catalyst import bundle, runtime; import sys;"
+        "print(bundle.running_pyz()); print(runtime.own_pyz(Path('.')));"
+        "print(bundle.default_kernel(Path(sys.argv[1])))"
+    )
+    out = _run(rt.venv_python(venv), "-c", code, str(tmp_path / "k"))
+    assert out.returncode == 0, out.stderr
+    running, own, kernel = map(Path, out.stdout.splitlines())
+    assert running == own and running.read_bytes() == pyz.read_bytes()
+    assert (kernel / "rules-of-rules.template.md").is_file()
+
+
 def test_the_launcher_runs_the_projects_criterion_or_a_legacy_vendored_cli(tmp_path, pyz):
     project, criterion = _home_project(tmp_path)
     rt.install_into(criterion, "1.0.0", pyz)
