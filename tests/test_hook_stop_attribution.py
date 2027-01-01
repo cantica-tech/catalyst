@@ -3,7 +3,8 @@ another session broke while it ran (ADR-002 / ADR-000026). Each session's
 edit hook (`catalyst hook edit`, Claude Code's PostToolUse) records the files
 it writes; at stop, a new unjournaled file another session recorded, and this
 one did not, is reported, not blocked on. A shell command's files are recorded
-too; one in no record blocks only a session that was alone."""
+too; one in no record blocks only a session that was alone. BUG-000121: a
+record of a write that was journaled since charges nobody."""
 
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ import time
 
 import pytest
 
-from catalyst import check
+from catalyst import check, journal
 from catalyst.__main__ import main
 from catalyst.deployment import load
 from catalyst_fixtures import make_project, write
@@ -33,11 +34,16 @@ def _journaled_source(tmp_path, monkeypatch, capsys):
     project = make_project(tmp_path, git=True)
     monkeypatch.chdir(project)
     source = write(project / "src" / "app.py", "x = 1\n")
+    _journal(project, source, capsys)
+    return project, source
+
+
+def _journal(project, source, capsys, *more: str) -> None:
+    """Journal a file's current state."""
     args = ["--project", str(project), "journal", "append", "--command", "chore", "--action", "update"]
     args += ["--artifact", "app", "--intent", "the app", "--file", str(source), "--tier", "chore", "--as", "ada"]
-    assert main(args) == 0
+    assert main([*args, *more]) == 0
     capsys.readouterr()
-    return project, source
 
 
 def _edit(project, session: str, path) -> str | None:
@@ -158,7 +164,9 @@ def test_a_shell_commands_files_are_found_however_it_names_them(tmp_path, monkey
     _shell(project, "s", command.replace("{root}", str(project)))
     assert check.shell_writes_of(load(project), "s") == {"src/app.py"}
     records = [f.read_text(encoding="utf-8") for f in check._baselines(load(project)).glob("s.*")]
-    assert records == ["src/app.py\n"]  # the path alone: a command may hold a secret
+    path, at, blob = "".join(records).removesuffix("\n").split("\t")  # never the command: it may hold a secret
+    assert path == "src/app.py" and int(at) == int((project / path).stat().st_mtime)
+    assert blob == journal.current_hashes(project, [path])[path]
 
 
 def test_a_windows_path_is_read_whole_on_windows_only():
@@ -256,8 +264,11 @@ def test_record_edit_needs_a_session_and_a_file_of_the_project(tmp_path, monkeyp
     assert check.record_edit(dep, {"session_id": "s", "tool_input": {"file_path": str(criterion_file)}}) == (
         ".criterion/notes.md"
     )
+    write(source, "x = 2\n")
     _edit(project, "s", source)
-    _edit(project, "s", source)  # recorded once
+    _edit(project, "s", source)  # the same write: recorded once
+    record = (check._baselines(dep) / f"s{check.EDITS}").read_text(encoding="utf-8")
+    assert record.count("src/app.py") == 1
     assert check.edits_of(dep, "s") == {"nb.ipynb", ".criterion/notes.md", "src/app.py"}
     assert (
         check.writers(dep, "t", {}).theirs == check.edits_of(dep, "s") and check.writers(dep, "s", {}).theirs == set()
@@ -343,3 +354,117 @@ def test_a_file_of_another_project_is_recorded_in_that_one(tmp_path, monkeypatch
     read = check.shell_writes_of if by_shell else check.edits_of
     assert read(load(other), "s") == {"src/app.py"} and read(load(here), "s") == set()
     assert _stop(other, monkeypatch, capsys, "s")[0] == 2
+
+
+# --- a write journaled since (BUG-000121) ---------------------------------------
+
+
+def _write_as(project, source, session: str, tool: str, text: str) -> None:
+    """Change the source with an agent's edit tool or its shell, or with nothing a hook sees (`nobody`)."""
+    write(source, text)
+    if tool == "edit":
+        assert _edit(project, session, source) == "src/app.py"
+    elif tool == "shell":
+        _shell(project, session, "echo > src/app.py")
+
+
+@pytest.mark.parametrize("apart", [0, 30], ids=["same-second", "later"])
+@pytest.mark.parametrize("then", ["edit", "shell", "nobody"])
+@pytest.mark.parametrize("first", ["edit", "shell"])
+def test_a_journaled_write_no_longer_charges_its_session(
+    tmp_path, monkeypatch, capsys, only_unjournaled, first, then, apart
+):
+    """What changes the file afterwards is charged to the session that did it, or to nobody."""
+    project, source = _journaled_source(tmp_path, monkeypatch, capsys)
+    _two_sessions(project, monkeypatch, capsys)
+    _write_as(project, source, "mine", first, "x = 2\n")
+    assert _stop(project, monkeypatch, capsys)[0] == 2
+    _journal(project, source, capsys)
+    assert _stop(project, monkeypatch, capsys)[0] == 0
+    write(source, "x = 3\n")
+    later = time.time() + apart
+    monkeypatch.setattr(check, "write_time", lambda file: int(later))
+    _write_as(project, source, "theirs", then, "x = 3\n")
+    code, err = _stop(project, monkeypatch, capsys)
+    assert code == 0 and "src/app.py" in err
+    assert ("no session is recorded as writing" if then == "nobody" else "another session wrote") in err
+    assert _stop(project, monkeypatch, capsys, "theirs")[0] == (0 if then == "nobody" else 2)
+
+
+@pytest.mark.parametrize("again", ["edit", "shell"])
+@pytest.mark.parametrize("first", ["edit", "shell"])
+def test_a_session_that_writes_again_after_journaling_is_charged(
+    tmp_path, monkeypatch, capsys, only_unjournaled, first, again
+):
+    project, source = _journaled_source(tmp_path, monkeypatch, capsys)
+    _two_sessions(project, monkeypatch, capsys)
+    _write_as(project, source, "mine", first, "x = 2\n")
+    _journal(project, source, capsys)
+    _write_as(project, source, "mine", again, "x = 3\n")
+    assert _stop(project, monkeypatch, capsys)[0] == 2
+    assert _stop(project, monkeypatch, capsys, "theirs")[0] == 0
+
+
+def test_a_write_older_than_the_last_entry_is_over_whatever_it_held(tmp_path, monkeypatch, capsys, only_unjournaled):
+    """Changed by another session before the entry: the journal has both writes, and its blob is the second's."""
+    project, source = _journaled_source(tmp_path, monkeypatch, capsys)
+    _two_sessions(project, monkeypatch, capsys)
+    write(source, "x = 2\n")
+    earlier = time.time() - 30
+    os.utime(source, (earlier, earlier))
+    _edit(project, "mine", source)
+    _write_as(project, source, "theirs", "edit", "x = 3\n")
+    _journal(project, source, capsys)
+    _write_as(project, source, "theirs", "edit", "x = 4\n")
+    assert _stop(project, monkeypatch, capsys)[0] == 0
+    assert _stop(project, monkeypatch, capsys, "theirs")[0] == 2
+
+
+def test_a_hook_that_runs_after_the_entry_records_the_write_not_itself(tmp_path, monkeypatch, capsys, only_unjournaled):
+    """After a shell command the hook runs in the background: the same command may have journaled the file."""
+    project, source = _journaled_source(tmp_path, monkeypatch, capsys)
+    _two_sessions(project, monkeypatch, capsys)
+    write(source, "x = 2\n")
+    _journal(project, source, capsys)
+    _shell(project, "mine", "echo > src/app.py && catalyst journal append")
+    write(source, "x = 3\n")
+    assert _stop(project, monkeypatch, capsys)[0] == 0
+
+
+def test_many_files_of_one_command_take_one_git_call(tmp_path, monkeypatch, capsys):
+    project, _ = _journaled_source(tmp_path, monkeypatch, capsys)
+    names = [f"f{i}.txt" for i in range(5)]
+    for name in names:
+        write(project / name, name)
+    asked, real = [], journal.current_hashes
+    monkeypatch.setattr(journal, "current_hashes", lambda repo, rels, **k: asked.append(rels) or real(repo, rels, **k))
+    _shell(project, "s", f"touch {' '.join(names)}")
+    assert asked == [names] and check.shell_writes_of(load(project), "s") == set(names)
+
+
+def test_a_record_of_an_older_catalyst_still_charges_its_session(tmp_path, monkeypatch, capsys, only_unjournaled):
+    """It is the path alone, so nothing says it is over, until the session writes the file again."""
+    project, source = _journaled_source(tmp_path, monkeypatch, capsys)
+    _two_sessions(project, monkeypatch, capsys)
+    dep = load(project)
+    (check._baselines(dep) / f"mine{check.EDITS}").write_text("src/app.py\n", encoding="utf-8")
+    write(source, "x = 2\n")
+    assert check.edits_of(dep, "mine") == {"src/app.py"}
+    assert _stop(project, monkeypatch, capsys)[0] == 2
+    _edit(project, "mine", source)
+    _journal(project, source, capsys)
+    write(source, "x = 3\n")
+    assert _stop(project, monkeypatch, capsys)[0] == 0
+
+
+def test_an_unreadable_journal_keeps_every_record(tmp_path, monkeypatch, capsys):
+    """Fail closed: what cannot be compared still counts."""
+    project, source = _journaled_source(tmp_path, monkeypatch, capsys)
+    _edit(project, "s", source)
+    assert check.writers(load(project), "s", {}).mine == set()  # as journaled
+
+    def broken(dep):
+        raise journal.JournalError("unreadable")
+
+    monkeypatch.setattr(journal, "last_entries", broken)
+    assert check.writers(load(project), "s", {}).mine == {"src/app.py"}

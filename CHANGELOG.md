@@ -13,6 +13,11 @@ messages.
   agent install vibe` now adds a third hook, `catalyst hook edit` after each tool that writes a file, and a sub-agent's
   files count as its parent session's. Run it again on a machine already wired, which `catalyst agent status`
   reports as incomplete until then (BUG-000120).
+- Fixed: a session is no longer told to fix a file it already journaled when something else changes it later. The stop
+  hook kept only the paths a session wrote, for as long as the session lasted, so the later change was charged to it,
+  and the session that made the change through its shell could end its turn. Each write is now recorded with its time
+  and the file's blob, and counts only until it is journaled. What a session wrote before the upgrade keeps counting
+  until it writes the file again (BUG-000121).
 
 ## 0.144.1 — 2027-01-01
 

@@ -569,15 +569,20 @@ def read_checked(dep: Deployment) -> list[tuple[str, dict | None, str]]:
 
 
 def last_after(dep: Deployment) -> dict[str, str | None]:
-    """Each journaled path's blob after its last entry. It looks up no blob: every write asks this, and the lookup takes
-    longer with every entry the journal ever had."""
-    last: dict[str, str | None] = {}
+    """Each journaled path's blob after its last entry."""
+    return {path: after for path, (after, _) in last_entries(dep).items()}
+
+
+def last_entries(dep: Deployment) -> dict[str, tuple[str | None, str]]:
+    """Each journaled path's blob after its last entry, and that entry's timestamp as written. It looks up no blob:
+    every write asks this, and the lookup takes longer with every entry the journal ever had."""
+    last: dict[str, tuple[str | None, str]] = {}
     _, entries = _read_kept(dep)
     for _, entry, _ in entries:
         for f in (entry or {}).get("files", []) or []:
             # a superseded file is history recorded after the fact, not the file's current state
             if isinstance(f, dict) and "path" in f and not f.get("superseded"):
-                last[entry_path(dep, entry, f)] = f.get("after")
+                last[entry_path(dep, entry, f)] = (f.get("after"), str(entry.get("timestamp", "")))
     return last
 
 
