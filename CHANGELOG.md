@@ -14,8 +14,9 @@ messages.
   now recorded in the project it belongs to (BUG-000118).
 - Fixed: every command compiled all of catalyst again, because Python keeps nothing it compiles from a zip. A runtime
   built from now on holds the code of its `catalyst.pyz` unpacked and compiled once, beside the file itself. A command
-  that only reads takes about a third of the processor time it did. An existing runtime changes at its next version
-  (BUG-000119).
+  that only reads takes about a third of the processor time it did. The catalyst that runs an upgrade builds the
+  runtime, so one from 0.144.0 or older still builds it the old way: run `python3 catalyst.pyz runtime install` with
+  this version's file first, and the upgrades on that machine use its runtime (BUG-000119).
 - Fixed: a write no longer looks up every blob the journal ever named, reads the pins once instead of three times, and
   asks for a commit only when it needs one: 7 git calls instead of 13 for an edit. With the above, the two writes of a
   finding's triage take well under half the time they did (BUG-000119).
