@@ -6,7 +6,7 @@ that `/sync-framework` applies to an existing deployment. Versions before
 0.37.0 are described by that migrations index and by the tagged commit
 messages.
 
-## 0.144.2 — unreleased
+## 0.144.2 — 2027-01-02
 
 - Fixed: a Mistral Vibe session is told to fix the unjournaled files it wrote when another session is at work in the
   project too. Nothing recorded what Vibe wrote, so its files were reported as nobody's and its turn ended. `catalyst
