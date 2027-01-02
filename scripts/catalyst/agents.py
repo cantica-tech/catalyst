@@ -86,6 +86,7 @@ class Change:
 EDIT_TOOLS = "Edit|Write|MultiEdit|NotebookEdit"  # Claude Code's tools that write a file their input names
 SHELL_TOOLS = "Bash|PowerShell"  # Claude Code's shells: the hook looks for the files a command names (BUG-000116)
 COPILOT_WRITES = "edit|create|apply_patch|bash|powershell"  # Copilot's tools that write a file
+VIBE_WRITES = "re:edit|write_file|bash|git_bash|windows_shell|powershell"  # Mistral Vibe's, the last three on Windows
 
 
 def _hook(command: str, **extra) -> dict:
@@ -508,6 +509,14 @@ def toml_blocks(agent: str) -> list[TomlBlock]:
                 f"command = {json.dumps(_cmd('hook', 'start', '--format', 'vibe'))}\ntimeout = 60\n"
                 'description = "catalyst: record the session baseline, inject the project state and the laws"\n',
             ),
+            # the files its tools write (BUG-000120); Vibe stops what a hook leaves in the background, so it waits
+            TomlBlock(
+                home / "hooks.toml",
+                "[[hooks]]",
+                f'name = "catalyst-edit"\ntype = "post_tool"\nmatch = "{VIBE_WRITES}"\n'
+                f"command = {json.dumps(_cmd('hook', 'edit'))}\ntimeout = 30\n"
+                'description = "catalyst: record the files the session writes"\n',
+            ),
             TomlBlock(
                 home / "hooks.toml",
                 "[[hooks]]",
@@ -530,10 +539,11 @@ def _toml_apply(file: Path, blocks: list[TomlBlock], install: bool) -> str:
     return f"{file}: {'set' if install else 'removed'} " + ", ".join(sorted(headers))
 
 
-def _toml_present(file: Path, header: str) -> bool:
+def _toml_present(file: Path, header: str, wanted: int) -> bool:
+    """Whether the file holds all of catalyst's blocks under a header: one wired before a hook was added does not."""
     if not file.is_file():
         return False
-    return any(_toml_ours(c, {header}) for c in _toml_chunks(file.read_text(encoding="utf-8")))
+    return sum(_toml_ours(c, {header}) for c in _toml_chunks(file.read_text(encoding="utf-8"))) >= wanted
 
 
 def vibe_home() -> Path:
@@ -641,8 +651,9 @@ def status(which: Callable[[str], str | None] = shutil.which) -> list[dict]:
             parts["mcp_servers.catalyst"] = file.is_file() and bool(
                 CODEX_TABLE.search(file.read_text(encoding="utf-8"))
             )
-        for block in toml_blocks(agent):
-            parts[f"{block.file.name} {block.header}"] = _toml_present(block.file, block.header)
+        blocks = [(b.file, b.header) for b in toml_blocks(agent)]
+        for file, header in blocks:
+            parts[f"{file.name} {header}"] = _toml_present(file, header, blocks.count((file, header)))
         for file in text_files(agent):
             parts[f"{file.parent.name}/{file.name}"] = _text_present(file)
         if agent == "claude-code":

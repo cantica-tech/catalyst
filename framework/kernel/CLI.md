@@ -547,7 +547,10 @@ when it is about an unjournaled file that session is recorded as writing
 (`catalyst hook edit`, below; BUG-000098, BUG-000116): it is reported, not
 blocked on. The first record that names the file decides: this session's
 edit tool, another's edit tool, this session's shell, another's shell. A
-file both edit tools wrote so blocks both sessions. A file in no record
+file both edit tools wrote so blocks both sessions. A record counts only
+while its write is not journaled: once the file's last entry has it, a later
+change is charged to the session recorded as making it, or to nobody
+(BUG-000121). A file in no record
 blocks a session that was alone; when another session was at work here (a
 hook of its ran at most an hour before this one started, or later), it is
 reported as nobody's, to journal only by whoever wrote it. Every other new
@@ -591,17 +594,20 @@ prints nothing, for an agent whose session already carries the laws
 ### `catalyst hook edit`
 
 The agent's after-tool hook, wired by `catalyst agent install claude-code`
-(and the Claude Code plugin) and `catalyst agent install copilot`: records
+(and the Claude Code plugin), `copilot` and `vibe`: records
 the files a session writes, as the journal names them, beside the session's
 baseline, for `catalyst hook stop` (BUG-000098). An edit tool names its
 file. Of a shell command it records the files the command names that changed
 as it ran, apart from the others and never the command itself (BUG-000116);
 a file a command writes without naming it, such as a generator's output, is
-not found. A file of another governed project is recorded in that one
-(BUG-000118). A Copilot sub-agent's files are its parent session's. After a
-shell command it runs in the background, so the command does not wait for it
-(Copilot in PowerShell aside). No other agent is wired with it: what its
-sessions write is in no record. It prints
+not found. Each write is recorded with the file's modification time and its
+blob, which tell whether it was journaled since (BUG-000121). A file of
+another governed project is recorded in that one
+(BUG-000118). A Copilot or Mistral Vibe sub-agent's files are its parent
+session's. After a shell command it runs in the background, so the command
+does not wait for it, but for Copilot in PowerShell and Mistral Vibe, which
+stops what a hook leaves running (BUG-000120). No other agent is wired with
+it: what its sessions write is in no record. It prints
 nothing and always exits `0`: input naming no session or no file of the
 project records nothing, and a failure only leaves that file attributed to
 no one.
@@ -672,7 +678,8 @@ catalyst did not write is left alone), `vscode`
 Stop and SessionStart hooks in `hooks.json`, both in `$CODEX_HOME`, else
 `~/.codex`), `gemini` (`~/.gemini/settings.json`), `vibe` (Mistral Vibe:
 a `[[mcp_servers]]` table in `config.toml`, and `[[hooks]]` tables
-`session_start` — `hook start --format vibe` — and `post_agent` — `hook stop
+`session_start` — `hook start --format vibe` —, `post_tool` — `hook edit`,
+after a tool that writes a file — and `post_agent` — `hook stop
 --format gemini` — in `hooks.toml`, both in `$VIBE_HOME`, else `~/.vibe`),
 `qwen` (`~/.qwen/settings.json`), `junie` (`~/.junie/mcp/mcp.json`,
 `~/.junie/config.json`), `devin` (Devin Desktop and CLI, formerly Windsurf:

@@ -3,8 +3,10 @@ a project (roadmap R3.1c)."""
 
 import json
 import os
+import re
 import subprocess
 import time
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -188,14 +190,32 @@ def test_vibe_gets_its_server_and_hooks_in_toml_and_keeps_the_users_own(home):
     hooks = (vibe / "hooks.toml").read_text(encoding="utf-8")
     assert config.count("[[mcp_servers]]") == 2 and config.count('name = "catalyst"') == 1
     assert config.startswith(mine.rstrip("\n"))
-    assert hooks.count("[[hooks]]") == 3 and 'name = "mine"' in hooks
+    assert hooks.count("[[hooks]]") == 4 and 'name = "mine"' in hooks
     assert "hook start --format vibe" in hooks and "hook stop --format gemini" in hooks
+    edit = next(h for h in tomllib.loads(hooks)["hooks"] if h["type"] == "post_tool")  # BUG-000120
+    assert edit["command"] == f"{agents.launcher()} hook edit"
+    pattern = re.compile(edit["match"].removeprefix("re:"))  # Vibe matches the whole name
+    writes = ("edit", "write_file", "bash", "git_bash", "windows_shell", "powershell")
+    assert all(pattern.fullmatch(name) for name in writes)
+    assert not any(pattern.fullmatch(name) for name in ("read_file", "grep", "bash_output", "mcp_catalyst.catalyst"))
     assert (vibe / "config.toml.before-catalyst").read_text(encoding="utf-8") == mine
     assert [r["installed"] for r in agents.status() if r["agent"] == "vibe"] == [True]
     agents.run("vibe", install=False)
     assert (vibe / "config.toml").read_text(encoding="utf-8") == mine
     assert "catalyst" not in (vibe / "hooks.toml").read_text(encoding="utf-8")
     assert [r["installed"] for r in agents.status() if r["agent"] == "vibe"] == [False]
+
+
+def test_vibe_wired_before_the_edit_hook_is_reported_as_incomplete(home):
+    """BUG-000120: one of catalyst's hooks missing, and `agent status` says to install again."""
+    agents.run("vibe", install=True)
+    file = home / ".vibe" / "hooks.toml"
+    chunks = agents._toml_chunks(file.read_text(encoding="utf-8"))
+    file.write_text("".join(c for c in chunks if "post_tool" not in c), encoding="utf-8")
+    parts = next(r for r in agents.status() if r["agent"] == "vibe")["parts"]
+    assert parts == {"config.toml [[mcp_servers]]": True, "hooks.toml [[hooks]]": False}
+    agents.run("vibe", install=True)
+    assert next(r for r in agents.status() if r["agent"] == "vibe")["installed"]
 
 
 def test_vibe_home_is_honoured(home, tmp_path, monkeypatch):

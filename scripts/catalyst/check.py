@@ -443,6 +443,18 @@ def session_of(data: dict) -> str | None:
     return None
 
 
+def writer_of(data: dict) -> str | None:
+    """The session an after-tool hook's files are recorded for. Mistral Vibe
+    names a sub-agent's parent session beside its own (BUG-000120): its files
+    are the parent's work, as with Copilot. Only in a tool's hook: elsewhere a
+    forked session names the one it came from there."""
+    if data.get("hook_event_name") == "post_tool" and (
+        parent := session_of({"session_id": data.get("parent_session_id")})
+    ):
+        return parent
+    return session_of(data)
+
+
 def _baselines(dep: Deployment) -> Path:
     from catalyst import lock
 
@@ -467,9 +479,11 @@ def record_baseline(dep: Deployment, session: str, report: Report) -> Path:
     return path
 
 
-# --- which files each session wrote (BUG-000098, BUG-000116) ---------------------
+# --- which files each session wrote (BUG-000098, BUG-000116, BUG-000121) ---------
 
-EDITS = ".edits"  # sessions/<session>.edits: one journal path per line, as the agent's edit tool named it
+# sessions/<session>.edits: a line per write by the agent's edit tool: the file's journal path, its modification time in
+# whole seconds and its blob, tab-separated (the path alone before 0.144.2)
+EDITS = ".edits"
 SHELL = ".shell"  # sessions/<session>.shell: the same for files a shell command named and that changed as it ran
 UNJOURNALED_LINE = re.compile(
     r"journal unjournaled: \S+?:\d+: (?P<path>.+) (?:changed|deleted) since its last journal entry$"
@@ -486,7 +500,7 @@ COMMAND_CD = re.compile(r"""\bcd\s+["']?([^\s"';&|]+)""")
 def _tool_call(data: dict) -> tuple[str | None, str | None]:
     """The file an agent's edit tool wrote and the text of its shell command
     (or patch), from its after-tool hook input; None for what it lacks.
-    Claude Code sends `tool_input`, Copilot `toolName` and `toolArgs`."""
+    Claude Code and Mistral Vibe send `tool_input`, Copilot `toolName` and `toolArgs`."""
     args = data.get("tool_input", data.get("toolArgs"))
     if isinstance(args, str):  # a patch, sent as plain text
         return None, args
@@ -547,23 +561,74 @@ def _home_of(dep: Deployment, file: Path) -> tuple[Deployment, str] | None:
         return None
 
 
+@dataclass(frozen=True)
+class Write:
+    """A session's last recorded write of a file: when, in whole seconds as the journal counts them, and the blob it
+    left (None when not known). `at` is None in a record of a catalyst before 0.144.2, which kept the path alone."""
+
+    at: int | None = None
+    blob: str | None = None
+
+    def journaled(self, last: tuple[str | None, str] | None) -> bool:
+        """Whether the file's last entry (`journal.last_entries`) has this write: it left what the entry recorded, or
+        it is older than the entry. One of the same second that left something else is taken as later."""
+        if last is None or self.at is None:
+            return False
+        after, timestamp = last
+        if self.blob is not None and self.blob == after:
+            return True
+        try:
+            return self.at < int(journal.parse_time(timestamp).timestamp())
+        except journal.JournalError:
+            return False
+
+
+def write_time(file: Path) -> int:
+    """When a file was last written, by its own modification time: the hook may run well after the write, even after
+    the file was journaled. Now, when the file is gone."""
+    import time
+
+    try:
+        return int(file.stat().st_mtime)
+    except OSError:
+        return int(time.time())
+
+
 def _record(dep: Deployment, session: str, kind: str, paths: set[str]) -> None:
-    """Add files to one of a session's records, each once."""
-    new = sorted(paths - _recorded(dep, session, kind))
-    if not new:
+    """Add files' writes to one of a session's records, but for a write already recorded last for its file."""
+    by_repo: dict[Path, dict[str, str]] = {}
+    for path in sorted(paths):
+        if where := journal.locate(dep, path):
+            by_repo.setdefault(where[0], {})[where[1]] = path
+    known = _recorded(dep, session, kind)
+    lines = []
+    for repo, rels in by_repo.items():
+        times = {rel: write_time(repo / rel) for rel in rels}
+        for rel, blob in journal.current_hashes(repo, list(rels)).items():
+            if known.get(rels[rel]) != Write(times[rel], blob):
+                lines.append(f"{rels[rel]}\t{times[rel]}\t{blob or '-'}\n")
+    if not lines:
         return
     folder = _baselines(dep)
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / f"{session}{kind}").open("a", encoding="utf-8") as fh:
-        fh.write("".join(f"{path}\n" for path in new))
+        fh.write("".join(lines))
 
 
-def _recorded(dep: Deployment, session: str, kind: str) -> set[str]:
+def _recorded(dep: Deployment, session: str, kind: str) -> dict[str, Write]:
+    """The last write of each file in one of a session's records."""
     try:
         text = (_baselines(dep) / f"{session}{kind}").read_text(encoding="utf-8")
     except OSError:
-        return set()
-    return {line for line in text.splitlines() if line}
+        return {}
+    out: dict[str, Write] = {}
+    for line in filter(None, text.splitlines()):
+        path, *rest = line.rsplit("\t", 2)
+        if len(rest) == 2 and rest[0].isdecimal():
+            out[path] = Write(int(rest[0]), None if rest[1] == "-" else rest[1])
+        else:
+            out[line] = Write()
+    return out
 
 
 def record_edit(dep: Deployment, data: dict) -> str | None:
@@ -572,16 +637,21 @@ def record_edit(dep: Deployment, data: dict) -> str | None:
     baseline. An edit tool names its file (BUG-000098); of a shell command,
     the files it names that changed as it ran are noted apart, as weaker
     evidence (BUG-000116). A file of another project is noted in that one
-    (BUG-000118). Only paths are kept, never the command. Returns the edit
-    tool's path; None when no project governs it (the hook never blocks)."""
-    session = session_of(data)
+    (BUG-000118). Each write is kept with its time and the file's blob, so
+    that one journaled since no longer counts (BUG-000121); the command never
+    is. Returns the edit tool's path; None when no project governs it (the
+    hook never blocks)."""
+    session = writer_of(data)
     if session is None:
         return None
     seen(dep, session)
     raw, command = _tool_call(data)
+    homes: dict[Path, tuple[Deployment, set[str]]] = {}
     for file in _shell_writes(dep, data, command) if command else ():
         if home := _home_of(dep, file):
-            _record(home[0], session, SHELL, {home[1]})
+            homes.setdefault(home[0].root, (home[0], set()))[1].add(home[1])
+    for owner, paths in homes.values():
+        _record(owner, session, SHELL, paths)
     if raw is None or (home := _home_of(dep, Path.cwd() / raw)) is None:
         return None
     _record(home[0], session, EDITS, {home[1]})
@@ -603,13 +673,13 @@ def seen(dep: Deployment, session: str) -> None:
 
 
 def edits_of(dep: Deployment, session: str) -> set[str]:
-    """The files this session's edit tools wrote."""
-    return _recorded(dep, session, EDITS)
+    """The files this session's edit tools wrote, journaled since or not."""
+    return set(_recorded(dep, session, EDITS))
 
 
 def shell_writes_of(dep: Deployment, session: str) -> set[str]:
-    """The files this session's shell commands named and changed."""
-    return _recorded(dep, session, SHELL)
+    """The files this session's shell commands named and changed, journaled since or not."""
+    return set(_recorded(dep, session, SHELL))
 
 
 def others_at_work(dep: Deployment, session: str, since: float = 0) -> set[str]:
@@ -628,7 +698,7 @@ def others_at_work(dep: Deployment, session: str, since: float = 0) -> set[str]:
 
 @dataclass
 class Writers:
-    """Who wrote what while a session ran, as far as the hooks recorded it."""
+    """Who wrote what while a session ran and did not journal it, as far as the hooks recorded it."""
 
     mine: set[str] = field(default_factory=set)
     my_shell: set[str] = field(default_factory=set)
@@ -657,7 +727,8 @@ def writers(dep: Deployment, session: str, base: dict | None) -> Writers:
     """The records of a session and of those at work beside it: one last seen
     well before this session started cannot have caused what is new in it.
     With no baseline (`base` None) when it started is not known: only the
-    sessions seen lately count."""
+    sessions seen lately count. A write the file's last journal entry has is
+    over: whatever changed the file since was not that write (BUG-000121)."""
     import time
 
     try:
@@ -666,11 +737,20 @@ def writers(dep: Deployment, session: str, base: dict | None) -> Writers:
         started = time.time()
     since = started - ACTIVE_SECONDS
     others = others_at_work(dep, session, since)
+    try:
+        last = journal.last_entries(dep)
+    except Exception:  # the check has failed on it already: compare nothing, every record counts
+        last = {}
+
+    def pending(kind: str, *sessions: str) -> set[str]:
+        """The files of these sessions' records whose write is not journaled."""
+        return {p for s in sessions for p, w in _recorded(dep, s, kind).items() if not w.journaled(last.get(p))}
+
     return Writers(
-        mine=edits_of(dep, session),
-        my_shell=shell_writes_of(dep, session),
-        theirs=set().union(*(edits_of(dep, other) for other in others)),
-        their_shell=set().union(*(shell_writes_of(dep, other) for other in others)),
+        mine=pending(EDITS, session),
+        my_shell=pending(SHELL, session),
+        theirs=pending(EDITS, *others),
+        their_shell=pending(SHELL, *others),
         company=bool(others),
     )
 
