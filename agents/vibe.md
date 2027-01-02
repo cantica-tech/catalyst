@@ -21,12 +21,13 @@ catalyst init --kernel <catalyst>/framework/kernel --name <name> \
 Once per machine, at user level, never in the project:
 
 - `catalyst agent install vibe` adds a `[[mcp_servers]]` table named
-  `catalyst` to `config.toml` and two `[[hooks]]` tables to `hooks.toml`,
+  `catalyst` to `config.toml` and three `[[hooks]]` tables to `hooks.toml`,
   in `$VIBE_HOME`, else `~/.vibe`: `session_start` runs `catalyst hook
   start --format vibe` (where the project stands, and the laws, as
-  additional context) and `post_agent` runs `catalyst hook stop --format
-  gemini` (denies the end of a turn while the check fails on what the
-  session broke; Vibe retries with the reason).
+  additional context), `post_tool` runs `catalyst hook edit` after a tool
+  that writes a file (which session wrote it) and `post_agent` runs
+  `catalyst hook stop --format gemini` (denies the end of a turn while the
+  check fails on what the session broke; Vibe retries with the reason).
 - `catalyst open --agent vibe` records Mistral Vibe as this user's agent
   for a project.
 
